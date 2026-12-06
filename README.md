@@ -555,7 +555,12 @@ BlackBoxOptimization/
 │   ├── swarm_algorithms_1.mbt    # 群体智能算法（Firefly..SSA）
 │   ├── swarm_algorithms_2.mbt    # 群体智能算法（HHO..KH）
 │   ├── meta_algorithms.mbt       # 物理/人文启发算法（ICA..GBPSO）
-│   ├── recent_algorithms.mbt     # 新一代算法（MSA..HGSO）
+│   ├── recent_algorithms_1.mbt   # 近现代算法（按注册顺序分片，1/6）
+│   ├── recent_algorithms_2.mbt   # 近现代算法（2/6）
+│   ├── recent_algorithms_3.mbt   # 近现代算法（3/6）
+│   ├── recent_algorithms_4.mbt   # 近现代算法（4/6）
+│   ├── recent_algorithms_5.mbt   # 近现代算法（5/6）
+│   ├── recent_algorithms_6.mbt   # 近现代算法（6/6，含 CC..DG2）
 │   └── benchmark.mbt             # 测试函数 + 基准框架 + 算法注册表
 ├── main/                         # 主程序入口
 │   ├── moon.pkg                  # 包配置
