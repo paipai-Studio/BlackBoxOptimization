@@ -113,6 +113,30 @@ pub fn abs_val(x : Double) -> Double {
   }
 }
 
+///|
+/// 标准 Box-Muller 变换：由两个 (0,1) 均匀分布样本生成标准正态样本。
+pub fn box_muller(u1 : Double, u2 : Double) -> Double {
+  let safe_u1 = if u1 <= 0.0 { 1.0e-300 } else { u1 }
+  let sqrt_val = (-2.0 * @math.ln(safe_u1)).sqrt()
+  sqrt_val * @math.cos(2.0 * PI * u2)
+}
+
+///|
+/// 返回按 `values` 升序排列的下标（不修改原数组）。
+/// 使用标准库 O(n log n) 排序；等值时按（当前）下标确定次序。
+pub fn sort_indices(values : Array[Double]) -> Array[Int32] {
+  let indices = Array::makei(values.length(), fn(i) { i })
+  indices.sort_by(fn(a, b) {
+    let cmp = values[a].compare(values[b])
+    if cmp == 0 {
+      a.compare(b)
+    } else {
+      cmp
+    }
+  })
+  indices
+}
+
 // ===== 核心类型定义 =====
 
 ///|
@@ -124,6 +148,12 @@ pub struct Bounds {
 ///|
 pub fn make_bounds(min : Double, max : Double) -> Bounds {
   Bounds::{ min, max, }
+}
+
+///|
+/// 将数值裁剪到 `[self.min, self.max]`。
+pub fn Bounds::clamp(self : Bounds, x : Double) -> Double {
+  max(self.min, min(self.max, x))
 }
 
 ///|
@@ -191,10 +221,10 @@ pub fn random_solution_mb(
   rng : RNG,
 ) -> Array[Double] {
   let n = min_int(dim, mb.mins.length())
-  let solution : Array[Double] = []
+  let solution = Array::make(n, 0.0)
   for i in 0..<n {
     let r = RNG::next(rng)
-    solution.push(mb.mins[i] + r * (mb.maxs[i] - mb.mins[i]))
+    solution[i] = mb.mins[i] + r * (mb.maxs[i] - mb.mins[i])
   }
   solution
 }
@@ -222,11 +252,11 @@ pub fn random_solution(
   bounds : Bounds,
   rng : RNG,
 ) -> Array[Double] {
-  let solution : Array[Double] = []
-  for _i in 0..<dim {
+  let solution = Array::make(dim, 0.0)
+  let range = bounds.max - bounds.min
+  for i in 0..<dim {
     let r = RNG::next(rng)
-    let rand_val : Double = bounds.min + r * (bounds.max - bounds.min)
-    solution.push(rand_val)
+    solution[i] = bounds.min + r * range
   }
   solution
 }

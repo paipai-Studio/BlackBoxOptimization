@@ -75,7 +75,7 @@ pub fn moth_search_algorithm(
           (bounds.max - bounds.min) *
           ((1.0 - iter) * (1.0 - iter))
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       // Greedy acceptance: discarding worse moves keeps the swarm from being
@@ -170,7 +170,7 @@ pub fn pathfinder_algorithm(
       } else {
         best_pos[d] + 2.0 * (r3 - 0.5) * (best_pos[d] - worst_pos[d])
       }
-      pf_new.push(max(bounds.min, min(bounds.max, pos)))
+      pf_new.push(bounds.clamp(pos))
     }
 
     let pf_val = evaluate(f, pf_new)
@@ -202,7 +202,7 @@ pub fn pathfinder_algorithm(
         let pos = animals[i][d] +
           (best_pos[d] - animals[i][d]) * r4 +
           (r5 - 0.5) * (bounds.max - bounds.min) * 0.1 * (1.0 - iter)
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       animals[i] = new_pos
@@ -309,7 +309,7 @@ pub fn colony_predation_algorithm(
           r1 * (best_pos[d] - tigers[i][d]) +
           (r2 - 0.5) * 0.5 * (1.0 - iter)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       tigers[i] = new_pos
@@ -408,7 +408,7 @@ pub fn bacteria_colony_optimization(
         let pos = bacteria[i][d] +
           chem * r1 * (best_pos[d] - bacteria[i][d]) +
           (r2 - 0.5) * chem
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       bacteria[i] = new_pos
@@ -516,7 +516,7 @@ pub fn flying_fox_optimization(
           r1 * (best_pos[d] - foxes[i][d]) +
           (r2 - 0.5) * (bounds.max - bounds.min) * 0.3 * (1.0 - iter)
         let pos = foxes[i][d] + velocities[i][d] * r3
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       foxes[i] = new_pos
@@ -648,7 +648,7 @@ pub fn artificial_fish_swarm(
             let center = neighbor_sum[d] / neighbor_count.to_double()
             let r = RNG::next(current_rng)
             let pos = fish[i][d] + step * r * (center - fish[i][d]) / visual
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         } else if best_neighbor_idx >= 0 && best_neighbor_val < values[i] {
           // Follow behavior: move towards best neighbor
@@ -656,14 +656,14 @@ pub fn artificial_fish_swarm(
             let r = RNG::next(current_rng)
             let pos = fish[i][d] +
               step * r * (fish[best_neighbor_idx][d] - fish[i][d]) / visual
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         } else {
           // Prey behavior: random search in visual range
           for d in 0..<dim {
             let r = RNG::next(current_rng)
             let pos = fish[i][d] + (r - 0.5) * 2.0 * visual
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         }
       } else {
@@ -671,7 +671,7 @@ pub fn artificial_fish_swarm(
         for d in 0..<dim {
           let r = RNG::next(current_rng)
           let pos = fish[i][d] + (r - 0.5) * 2.0 * visual
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -794,7 +794,7 @@ pub fn fireworks_algorithm(
           let r = RNG::next(current_rng)
           let gauss = box_muller(r, r * 0.5 + 0.1)
           let pos = fireworks[i][d] + amplitude * gauss
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         let new_val = evaluate(f, new_pos)
@@ -914,7 +914,7 @@ pub fn brain_storm_optimization(
           (bounds.max - bounds.min) *
           0.1
         let pos = center[d] + perturbation
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1027,7 +1027,7 @@ pub fn backtracking_search_algorithm(
         let scale = 3.0 * r2
         let trial = population[i][d] +
           direction * scale * (old_population[old_idx][d] - population[i][d])
-        new_pos.push(max(bounds.min, min(bounds.max, trial)))
+        new_pos.push(bounds.clamp(trial))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1129,7 +1129,7 @@ pub fn pigeon_inspired_optimization(
           velocities[i][d] = velocities[i][d] * map_factor +
             r * (best_pos[d] - pigeons[i][d])
           let pos = pigeons[i][d] + velocities[i][d]
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         pigeons[i] = new_pos
@@ -1170,7 +1170,7 @@ pub fn pigeon_inspired_optimization(
         for d in 0..<dim {
           let r = RNG::next(current_rng)
           let pos = pigeons[i][d] + r * (center[d] - pigeons[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         pigeons[i] = new_pos
@@ -1288,7 +1288,7 @@ pub fn arithmetic_optimization_algorithm(
           best_pos[d] * (1.0 - mop) +
           mop * ((bounds.max - bounds.min) * r2 + bounds.min) * 0.1
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       positions[i] = new_pos
@@ -1398,7 +1398,7 @@ pub fn honey_badger_algorithm(
           positions[i][d] +
           (r3 - 0.5) * 2.0 * (best_pos[d] - positions[i][d]) * (1.0 - r4)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       positions[i] = new_pos
@@ -1491,7 +1491,7 @@ pub fn pelican_optimization_algorithm(
         } else {
           pelicans[i][d] + r2 * (pelicans[i][d] - prey[d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1516,7 +1516,7 @@ pub fn pelican_optimization_algorithm(
         let r3 = RNG::next(current_rng)
         let pos2 = pelicans[i][d] +
           (r3 - 0.5) * 2.0 * (bounds.max - bounds.min) * (1.0 - iter) * 0.5
-        new_pos2.push(max(bounds.min, min(bounds.max, pos2)))
+        new_pos2.push(bounds.clamp(pos2))
       }
 
       let new_val2 = evaluate(f, new_pos2)
@@ -1614,7 +1614,7 @@ pub fn tuna_swarm_optimization(
           // Foraging behavior: random walk with best guidance
           tuna[i][d] + aa * z * (bounds.max - bounds.min) * (r3 - 0.5) * 2.0
         }
-        new_pos.push(max(bounds.min, min(bounds.max, t)))
+        new_pos.push(bounds.clamp(t))
       }
 
       tuna[i] = new_pos
@@ -1708,7 +1708,7 @@ pub fn golden_jackal_optimization(
         let dist_female = second_pos[d] - jackals[i][d]
         // Average position with energy-based step size and random levy
         let pos = jackals[i][d] + e1 * r1 * dist_male + e1 * r2 * dist_female
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1732,34 +1732,6 @@ pub fn golden_jackal_optimization(
     best_value: best_val,
     evaluations,
   }
-}
-
-///|
-fn box_muller(u1 : Double, u2 : Double) -> Double {
-  let safe_u1 = if u1 <= 0.0 { 1.0e-300 } else { u1 }
-  let sqrt_val = (-2.0 * @math.ln(safe_u1)).sqrt()
-  sqrt_val * @math.cos(2.0 * PI * u2)
-}
-
-///|
-fn sort_indices(values : Array[Double]) -> Array[Int32] {
-  let n = values.length()
-  let indices : Array[Int32] = []
-  for i in 0..<n {
-    indices.push(i)
-  }
-
-  for i in 0..<n {
-    for j in (i + 1)..<n {
-      if values[indices[j]] < values[indices[i]] {
-        let temp = indices[i]
-        indices[i] = indices[j]
-        indices[j] = temp
-      }
-    }
-  }
-
-  indices
 }
 
 // ===== Grasshopper Optimization Algorithm (GOA) =====
@@ -1838,7 +1810,7 @@ pub fn grasshopper_optimization_algorithm(
           }
         }
         let pos = c * sum_val + best_pos[d]
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -1926,7 +1898,7 @@ pub fn seagull_optimization_algorithm(
           cos_approx(2.0 * PI * r3) *
           (best_pos[d] - seagulls[i][d])
         let pos = b * (best_pos[d] - seagulls[i][d]) + spiral + seagulls[i][d]
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2021,7 +1993,7 @@ pub fn cat_swarm_optimization(
           let new_vel = w * velocities[i][d] +
             c1 * r1 * (best_pos[d] - cats[i][d])
           let pos = cats[i][d] + new_vel
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
           velocities[i][d] = max(
             bounds.min * 0.1,
             min(bounds.max * 0.1, new_vel),
@@ -2045,7 +2017,7 @@ pub fn cat_swarm_optimization(
           if d < cdc {
             p = p + (r2 - 0.5) * srd
           }
-          new_pos.push(max(bounds.min, min(bounds.max, p)))
+          new_pos.push(bounds.clamp(p))
         }
         let new_val = evaluate(f, new_pos)
         evaluations = evaluations + 1
@@ -2137,7 +2109,7 @@ pub fn gorilla_troops_optimizer(
           let j = (r3 * n.to_double()).to_int() % n
           gorillas[i][d] + c * rand_val * (gorillas[j][d] - gorillas[i][d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2362,7 +2334,7 @@ pub fn water_cycle_algorithm(
         let pos = raindrops[i][d] +
           r1 * intensity * (target - raindrops[i][d]) +
           (r2 - 0.5) * 0.1 * (bounds.max - bounds.min)
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2438,7 +2410,7 @@ pub fn slime_mould_algorithm(
           0.05 *
           max(0.0, 1.0 - 2.0 * iter)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2511,7 +2483,7 @@ pub fn aquila_optimizer(
           let y = (best_pos[d] + eagles[i][d]) / 2.0
           eagles[i][d] - r3 * (y - eagles[i][d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2580,16 +2552,10 @@ pub fn chimp_optimization_algorithm(
           let rd1 = RNG::next(current_rng)
           let rd2 = RNG::next(current_rng)
           cand_a.push(
-            max(
-              bounds.min,
-              min(bounds.max, best_pos[d] + rd1 * (best_pos[d] - chimps[i][d])),
-            ),
+            bounds.clamp(best_pos[d] + rd1 * (best_pos[d] - chimps[i][d])),
           )
           cand_b.push(
-            max(
-              bounds.min,
-              min(bounds.max, best_pos[d] + rd2 * (best_pos[d] - chimps[i][d])),
-            ),
+            bounds.clamp(best_pos[d] + rd2 * (best_pos[d] - chimps[i][d])),
           )
         }
         let val_a = evaluate(f, cand_a)
@@ -2611,7 +2577,7 @@ pub fn chimp_optimization_algorithm(
             // exploitation
             chimps[i][d] + r7 * (best_pos[d] - chimps[i][d])
           }
-          arr.push(max(bounds.min, min(bounds.max, pos)))
+          arr.push(bounds.clamp(pos))
         }
         arr
       }
@@ -2687,7 +2653,7 @@ pub fn dandelion_optimizer(
           r3 * (best_pos[d] - dandelions[i][d]) +
           (r2 - 0.5) * 2.0 * (bounds.max - bounds.min) * 0.02 * (1.0 - iter)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2755,7 +2721,7 @@ pub fn zebra_optimization_algorithm(
           r3 * (best_pos[d] - zebras[i][d]) +
           r4 * 0.1 * (bounds.max - bounds.min)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let new_val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -2858,7 +2824,7 @@ pub fn manta_ray_foraging_optimization(
           let pos = reference +
             r3 * (reference - rays[i][d]) +
             beta * (reference - rays[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Chain foraging: follow the previous ray toward the best
@@ -2870,7 +2836,7 @@ pub fn manta_ray_foraging_optimization(
           let pos = rays[i][d] +
             r2 * (prev - rays[i][d]) +
             alpha * (best_pos[d] - rays[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
       rays[i] = new_pos
@@ -2894,7 +2860,7 @@ pub fn manta_ray_foraging_optimization(
         let r3 = RNG::next(current_rng)
         let pos = rays[i][d] +
           somersault_factor * (r2 * best_pos[d] - r3 * rays[i][d])
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       rays[i] = new_pos
       let new_val = evaluate(f, new_pos)
@@ -3021,7 +2987,7 @@ pub fn hunger_games_search(
           w_core * (best_pos[d] - individuals[i][d]) +
           contraction * (individuals[j][d] - individuals[i][d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       individuals[i] = new_pos
@@ -3141,7 +3107,7 @@ pub fn reptile_search_algorithm(
           // Hunting cooperation (converges onto the best)
           best_pos[d] + eta * (1.0 - iter) * 4.0
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       reptiles[i] = new_pos
@@ -3240,7 +3206,7 @@ pub fn marine_predators_algorithm(
         for d in 0..<dim {
           let rb = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           let pos = prey[i][d] + 0.5 * rb * (best_pos[d] - rb * prey[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else if iter < 2.0 / 3.0 {
         if i < half {
@@ -3248,14 +3214,14 @@ pub fn marine_predators_algorithm(
           for d in 0..<dim {
             let rl = mpa_levy(current_rng)
             let pos = prey[i][d] + 0.5 * rl * (best_pos[d] - rl * prey[i][d])
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         } else {
           // Phase 2b: predator uses Brownian motion
           for d in 0..<dim {
             let rb = box_muller(RNG::next(current_rng), RNG::next(current_rng))
             let pos = best_pos[d] + 0.5 * cf * (rb * best_pos[d] - prey[i][d])
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         }
       } else {
@@ -3263,7 +3229,7 @@ pub fn marine_predators_algorithm(
         for d in 0..<dim {
           let rl = mpa_levy(current_rng)
           let pos = best_pos[d] + 0.5 * cf * (rl * best_pos[d] - prey[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
       let new_val = evaluate(f, new_pos)
@@ -3386,7 +3352,7 @@ pub fn golden_eagle_optimizer(
         let pos = eagles[i][d] +
           r1 * attack * (best_pos[d] - eagles[i][d]) +
           r2 * cruise * cd * norm_a
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       // Greedy acceptance keeps the swarm from being randomized
@@ -3507,7 +3473,7 @@ pub fn runge_kutta_optimizer(
           0.1 *
           (1.0 - tau)
         let pos = individuals[i][d] + dx + jitter
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       // Greedy acceptance keeps the swarm from being randomized
@@ -3624,7 +3590,7 @@ pub fn african_vultures_optimization(
         } else {
           guide[d] + (1.0 - af) * (2.0 * rnd - 1.0) * range * 0.1
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       // Greedy acceptance keeps the swarm from being randomized
@@ -3736,7 +3702,7 @@ pub fn white_shark_optimizer(
           let rnd = RNG::next(current_rng)
           sharks[i][d] - vel + (2.0 * rnd - 1.0) * range * 0.1 * (1.0 - tau)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       // Greedy acceptance keeps the swarm from being randomized
@@ -3839,7 +3805,7 @@ pub fn coati_optimization_algorithm(
           let g = bounds.min + RNG::next(current_rng) * range
           coatis[i][d] + r * (g - i_factor * coatis[i][d])
         }
-        new1.push(max(bounds.min, min(bounds.max, pos)))
+        new1.push(bounds.clamp(pos))
       }
       if evaluations < max_evals {
         let v1 = evaluate(f, new1)
@@ -3864,7 +3830,7 @@ pub fn coati_optimization_algorithm(
           let lb_local = (bounds.min - coatis[i][d]) / t
           let ub_local = (bounds.max - coatis[i][d]) / t
           let pos = coatis[i][d] + r2 * (lb_local + r3 * (ub_local - lb_local))
-          new2.push(max(bounds.min, min(bounds.max, pos)))
+          new2.push(bounds.clamp(pos))
         }
         let v2 = evaluate(f, new2)
         evaluations = evaluations + 1
@@ -3987,7 +3953,7 @@ pub fn jde_algorithm(
       for j in 0..<dim {
         let mutant = population[a][j] +
           f_i * (population[b][j] - population[c][j])
-        let clamped = max(bounds.min, min(bounds.max, mutant))
+        let clamped = bounds.clamp(mutant)
         if RNG::next(current_rng) < cr_i {
           trial.push(clamped)
         } else {
@@ -4179,7 +4145,7 @@ pub fn shade_algorithm(
         let mutant = population[i][j] +
           f_i * (pbest[j] - population[i][j]) +
           f_i * (population[r1][j] - r2_pos[j])
-        let clamped = max(bounds.min, min(bounds.max, mutant))
+        let clamped = bounds.clamp(mutant)
         if RNG::next(current_rng) < cr_i || j == jrand {
           trial.push(clamped)
         } else {
@@ -4326,7 +4292,7 @@ pub fn evolutionary_programming(
       for j in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
         let pos = population[i][j] + sig * g
-        trial.push(max(bounds.min, min(bounds.max, pos)))
+        trial.push(bounds.clamp(pos))
       }
       let val = evaluate(f, trial)
       evaluations = evaluations + 1
@@ -4445,7 +4411,7 @@ pub fn osprey_optimization_algorithm(
       let new1 : Array[Double] = []
       for d in 0..<dim {
         let pos = ospreys[i][d] + r1 * (fish[d] - i_factor * ospreys[i][d])
-        new1.push(max(bounds.min, min(bounds.max, pos)))
+        new1.push(bounds.clamp(pos))
       }
       if evaluations < max_evals {
         let v1 = evaluate(f, new1)
@@ -4471,7 +4437,7 @@ pub fn osprey_optimization_algorithm(
             0.1 *
             (1.0 - iter)
           let pos = ospreys[i][d] + r2 * (best_pos[d] - ospreys[i][d]) + jitter
-          new2.push(max(bounds.min, min(bounds.max, pos)))
+          new2.push(bounds.clamp(pos))
         }
         let v2 = evaluate(f, new2)
         evaluations = evaluations + 1
@@ -4573,7 +4539,7 @@ pub fn tasmanian_devil_optimization(
           prey[d]
         }
         let pos = devils[i][d] + r1 * (target - i_factor * devils[i][d])
-        new1.push(max(bounds.min, min(bounds.max, pos)))
+        new1.push(bounds.clamp(pos))
       }
       if evaluations < max_evals {
         let v1 = evaluate(f, new1)
@@ -4599,7 +4565,7 @@ pub fn tasmanian_devil_optimization(
             0.1 *
             (1.0 - iter)
           let pos = devils[i][d] + r2 * (best_pos[d] - devils[i][d]) + jitter
-          new2.push(max(bounds.min, min(bounds.max, pos)))
+          new2.push(bounds.clamp(pos))
         }
         let v2 = evaluate(f, new2)
         evaluations = evaluations + 1
@@ -4703,7 +4669,7 @@ pub fn prairie_dog_optimization(
           // Phase 4: peaceful - fine search around the best
           best_pos[d] + (2.0 * rnd - 1.0) * range * 0.05 * (1.0 - iter)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -4792,7 +4758,7 @@ pub fn northern_goshawk_optimization(
       let p1 : Array[Double] = []
       for d in 0..<dim {
         let pos = hawks[i][d] + r1 * (prey[d] - i_factor * hawks[i][d])
-        p1.push(max(bounds.min, min(bounds.max, pos)))
+        p1.push(bounds.clamp(pos))
       }
       let v1 = evaluate(f, p1)
       evaluations = evaluations + 1
@@ -4813,7 +4779,7 @@ pub fn northern_goshawk_optimization(
       for d in 0..<dim {
         let rnd = RNG::next(current_rng)
         let pos = hawks[i][d] + radius * (2.0 * rnd - 1.0) * hawks[i][d]
-        p2.push(max(bounds.min, min(bounds.max, pos)))
+        p2.push(bounds.clamp(pos))
       }
       let v2 = evaluate(f, p2)
       evaluations = evaluations + 1
@@ -4913,7 +4879,7 @@ pub fn beluga_whale_optimization(
           // exploitation: feed around the incumbent best
           best_pos[d] + r2 * (best_pos[d] - curr) + r3 * (whales[r][d] - curr)
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -5029,7 +4995,7 @@ pub fn gradient_based_optimizer(
           mu1 * (2.0 * dx * pop[i][d]) / denom_safe +
           mu2 * (xbest[d] - pop[i][d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -5121,7 +5087,7 @@ pub fn growth_optimizer(
         let pos = pop[i][d] +
           r1 * (best_pos[d] - pop[i][d]) +
           reflect_scale * r2 * (pop[r][d] - pop[i][d])
-        learned.push(max(bounds.min, min(bounds.max, pos)))
+        learned.push(bounds.clamp(pos))
       }
       let lv = evaluate(f, learned)
       evaluations = evaluations + 1
@@ -5141,9 +5107,7 @@ pub fn growth_optimizer(
       let reflected : Array[Double] = []
       for d in 0..<dim {
         let gauss = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        reflected.push(
-          max(bounds.min, min(bounds.max, best_pos[d] + sigma * gauss)),
-        )
+        reflected.push(bounds.clamp(best_pos[d] + sigma * gauss))
       }
       let rv = evaluate(f, reflected)
       evaluations = evaluations + 1
@@ -5245,7 +5209,7 @@ pub fn walrus_optimizer(
           // escaping a predator: withdraw with a shrinking step
           pop[i][d] - r2 * safety * (pop[r][d] - pop[i][d])
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       let val = evaluate(f, new_pos)
       evaluations = evaluations + 1
@@ -5344,7 +5308,7 @@ pub fn clonal_selection_algorithm(
         for d in 0..<dim {
           let gauss = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           let pos = pop[idx][d] + sigma * gauss
-          clone.push(max(bounds.min, min(bounds.max, pos)))
+          clone.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, clone)
         evaluations = evaluations + 1
@@ -5455,13 +5419,7 @@ pub fn artificial_bee_colony(
       let pos = pop[i][j] + phi * (pop[i][j] - pop[k][j])
       let candidate : Array[Double] = []
       for d in 0..<dim {
-        candidate.push(
-          if d == j {
-            max(bounds.min, min(bounds.max, pos))
-          } else {
-            pop[i][d]
-          },
-        )
+        candidate.push(if d == j { bounds.clamp(pos) } else { pop[i][d] })
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -5510,13 +5468,7 @@ pub fn artificial_bee_colony(
       let pos = pop[sel][j] + phi * (pop[sel][j] - pop[k][j])
       let candidate : Array[Double] = []
       for d in 0..<dim {
-        candidate.push(
-          if d == j {
-            max(bounds.min, min(bounds.max, pos))
-          } else {
-            pop[sel][d]
-          },
-        )
+        candidate.push(if d == j { bounds.clamp(pos) } else { pop[sel][d] })
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -5663,7 +5615,7 @@ pub fn electromagnetism_like_mechanism(
         } else {
           pop[i][d] + (2.0 * RNG::next(current_rng) - 1.0) * radius * 0.1
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -5770,26 +5722,26 @@ pub fn dung_beetle_optimizer(
             dir * 0.1 * rb * (old[d] - prev[i][d]) +
             0.3 * (2.0 * RNG::next(current_rng) - 1.0) * range * 0.05 * rb
           }
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       } else if i < brood_end {
         let half = range * 0.5 * rb
         for d in 0..<dim {
           let pos = x_best[d] + (2.0 * RNG::next(current_rng) - 1.0) * half
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       } else if i < forage_end {
         for d in 0..<dim {
           let pos = old[d] +
             RNG::next(current_rng) * (x_best[d] - old[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * range * 0.2 * rb
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       } else {
         for d in 0..<dim {
           let pos = x_best[d] +
             0.5 * (2.0 * RNG::next(current_rng) - 1.0) * range * 0.1 * rb
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       }
       let cv = evaluate(f, candidate)
@@ -5889,7 +5841,7 @@ pub fn tunicate_swarm_algorithm(
         let pos = pop[i][d] +
           rb *
           (jet_c * (x_best[d] - pop[i][d]) + c2 * (peer[d] - pop[i][d]) * 0.5)
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -5987,7 +5939,7 @@ pub fn kookaburra_optimization_algorithm(
         } else {
           x_best[d] + (2.0 * RNG::next(current_rng) - 1.0) * range * 0.3 * rb
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6090,7 +6042,7 @@ pub fn fire_hawk_optimizer(
           0.1 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6209,7 +6161,7 @@ pub fn rime_optimization_algorithm(
           x_best[d] +
           sigma * box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6306,7 +6258,7 @@ pub fn info_optimization_algorithm(
         let pos = pop[i][d] +
           scale * rb * (mean - pop[i][d]) +
           (2.0 * RNG::next(current_rng) - 1.0) * range * 0.1 * rb
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6440,7 +6392,7 @@ pub fn snake_optimizer(
           rb *
           (pop[other_rand][d] - pop[same_rand][d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6559,7 +6511,7 @@ pub fn mountain_gazelle_optimizer(
           0.15 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6678,7 +6630,7 @@ pub fn coronavirus_herd_immunity_optimization(
             0.5 * r2 * (pop[i][d] - corona[d])
           )
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6804,7 +6756,7 @@ pub fn political_optimizer(
             r2 * (x_best[d] - pop[i][d]) +
             r3 * (other[d] - pop[i][d])
           )
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -6905,7 +6857,7 @@ pub fn sand_cat_swarm_optimization(
           // search for prey: move toward a random cat
           pop[i][d] + r * (pop[k][d] - pop[i][d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7010,7 +6962,7 @@ pub fn subtraction_average_based_optimizer(
           range *
           0.05 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7123,7 +7075,7 @@ pub fn hunter_prey_optimizer(
           0.15 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7217,20 +7169,20 @@ pub fn artificial_hummingbird_algorithm(
           let dir = if RNG::next(current_rng) < 0.5 { 1.0 } else { -1.0 }
           let pos = pop[i][d] +
             dir * RNG::next(current_rng) * (x_best[d] - pop[i][d])
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       } else if behavior < 0.98 {
         // territorial foraging: shrinking local search around itself
         for d in 0..<dim {
           let pos = pop[i][d] +
             (2.0 * RNG::next(current_rng) - 1.0) * range * 0.1 * rb
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       } else {
         // migration: rare random repositioning
         for _d in 0..<dim {
           let pos = bounds.min + RNG::next(current_rng) * range
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
       }
       let cv = evaluate(f, candidate)
@@ -7332,7 +7284,7 @@ pub fn black_winged_kite_algorithm(
           // migration: lead toward the best habitat
           pop[i][d] + r * (x_best[d] - pop[i][d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7439,7 +7391,7 @@ pub fn artificial_rabbits_optimization(
           0.1 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7544,7 +7496,7 @@ pub fn fox_optimizer(
           // close prey: fine local refinement
           x_best[d] + (2.0 * RNG::next(current_rng) - 1.0) * range * 0.05 * rb
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7641,7 +7593,7 @@ pub fn dwarf_mongoose_optimization(
           // scouting: decaying local exploration
           pop[i][d] + (2.0 * RNG::next(current_rng) - 1.0) * range * 0.2 * rb
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7739,7 +7691,7 @@ pub fn rat_swarm_optimizer(
           0.1 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7837,7 +7789,7 @@ pub fn egyptian_vulture_optimization(
           // exploitation: fine local search around the best
           x_best[d] + rb * range * 0.1 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -7938,7 +7890,7 @@ pub fn electric_eel_foraging_optimization(
           RNG::next(current_rng) * (x_best[d] - pop[i][d]) +
           RNG::next(current_rng) * rb * (pop[j][d] - pop[i][d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8043,7 +7995,7 @@ pub fn golden_sine_algorithm(
           0.1 *
           box_muller(RNG::next(current_rng), RNG::next(current_rng))
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8140,7 +8092,7 @@ pub fn yellow_saddle_goatfish_algorithm(
           RNG::next(current_rng) * (x_prey[d] - pop[i][d]) +
           rb * range * 0.05 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8240,7 +8192,7 @@ pub fn forensic_based_investigation(
           RNG::next(current_rng) * (x_best[d] - pop[i][d]) +
           rb * range * 0.05 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8340,7 +8292,7 @@ pub fn capuchin_search_algorithm(
           // climbing/foraging: local walk around itself
           pop[i][d] + rb * range * 0.2 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8441,7 +8393,7 @@ pub fn spider_wasp_optimizer(
           // nest: shrinking local search around the best
           x_best[d] + rb * range * 0.15 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8537,7 +8489,7 @@ pub fn green_anaconda_optimization(
           // coil: shrinking ring around the prey
           x_prey[d] + rb * range * 0.25 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8635,7 +8587,7 @@ pub fn mexican_axolotl_optimization(
           // regenerate: shrinking local search around the best
           x_best[d] + rb * range * 0.15 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -8724,7 +8676,7 @@ pub fn univariate_marginal_distribution_algorithm(
       for d in 0..<dim {
         let sample = mean[d] +
           sigma[d] * box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        sol.push(max(bounds.min, min(bounds.max, sample)))
+        sol.push(bounds.clamp(sample))
       }
       let v = evaluate(f, sol)
       evaluations = evaluations + 1
@@ -8832,7 +8784,7 @@ pub fn compact_genetic_algorithm(
       for d in 0..<dim {
         let sample = mean[d] +
           sigma[d] * box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        sol.push(max(bounds.min, min(bounds.max, sample)))
+        sol.push(bounds.clamp(sample))
       }
       let v = evaluate(f, sol)
       evaluations = evaluations + 1
@@ -8958,7 +8910,7 @@ pub fn cultural_algorithm(
           RNG::next(current_rng) * (x_best[d] - pop[i][d]) +
           rb * range * 0.05 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -9074,7 +9026,7 @@ pub fn coyote_optimization_algorithm(
             r1 * (pop[alpha][d] - pop[c][d]) +
             r2 * rb * (tendency[d] - pop[c][d]) +
             rb * range * 0.03 * (2.0 * RNG::next(current_rng) - 1.0)
-          candidate.push(max(bounds.min, min(bounds.max, pos)))
+          candidate.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, candidate)
         evaluations = evaluations + 1
@@ -9096,7 +9048,7 @@ pub fn coyote_optimization_algorithm(
           let pos = pop[alpha][d] +
             RNG::next(current_rng) * (pop[mate][d] - pop[alpha][d]) +
             rb * range * 0.1 * (2.0 * RNG::next(current_rng) - 1.0)
-          pup.push(max(bounds.min, min(bounds.max, pos)))
+          pup.push(bounds.clamp(pos))
         }
         let pv = evaluate(f, pup)
         evaluations = evaluations + 1
@@ -9210,7 +9162,7 @@ pub fn bald_eagle_search(
           RNG::next(current_rng) * (x_best[d] - pop[i][d]) +
           rb * range * 0.05 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -9311,7 +9263,7 @@ pub fn goose_optimization_algorithm(
           // migration: formation around the leader (best)
           x_best[d] + rb * range * 0.1 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -9418,7 +9370,7 @@ pub fn powell_conjugate_direction_method(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let pos = best_pos[d] + step * dirs[i][d]
-          cand.push(max(bounds.min, min(bounds.max, pos)))
+          cand.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -9430,7 +9382,7 @@ pub fn powell_conjugate_direction_method(
           let cand2 : Array[Double] = []
           for d in 0..<dim {
             let pos = best_pos[d] - step * dirs[i][d]
-            cand2.push(max(bounds.min, min(bounds.max, pos)))
+            cand2.push(bounds.clamp(pos))
           }
           let cv2 = evaluate(f, cand2)
           evaluations = evaluations + 1
@@ -9467,7 +9419,7 @@ pub fn powell_conjugate_direction_method(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let pos = best_pos[d] + step * dirv[d] / norm
-          cand.push(max(bounds.min, min(bounds.max, pos)))
+          cand.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -9479,7 +9431,7 @@ pub fn powell_conjugate_direction_method(
           let cand2 : Array[Double] = []
           for d in 0..<dim {
             let pos = best_pos[d] - step * dirv[d] / norm
-            cand2.push(max(bounds.min, min(bounds.max, pos)))
+            cand2.push(bounds.clamp(pos))
           }
           let cv2 = evaluate(f, cand2)
           evaluations = evaluations + 1
@@ -9607,7 +9559,7 @@ pub fn thermal_exchange_optimization(
           let pos = pop[worse][d] +
             RNG::next(current_rng) * rb * (pop[better][d] - pop[worse][d]) +
             rb * range * 0.05 * (2.0 * RNG::next(current_rng) - 1.0)
-          cand.push(max(bounds.min, min(bounds.max, pos)))
+          cand.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -9629,7 +9581,7 @@ pub fn thermal_exchange_optimization(
               (pop[worse][d] - pop[better][d]) *
               0.3 +
               rb * range * 0.03 * (2.0 * RNG::next(current_rng) - 1.0)
-            cand2.push(max(bounds.min, min(bounds.max, pos)))
+            cand2.push(bounds.clamp(pos))
           }
           let cv2 = evaluate(f, cand2)
           evaluations = evaluations + 1
@@ -9654,7 +9606,7 @@ pub fn thermal_exchange_optimization(
         for d in 0..<dim {
           let pos = x_best[d] +
             rb * range * 0.1 * (2.0 * RNG::next(current_rng) - 1.0)
-          cand.push(max(bounds.min, min(bounds.max, pos)))
+          cand.push(bounds.clamp(pos))
         }
         let cv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -9751,7 +9703,7 @@ pub fn spotted_hyena_optimizer(
           // attacking: an average position between the prey and the hyena
           x_prey[d] + RNG::next(current_rng) * rb * (pop[i][d] - x_prey[d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -9853,7 +9805,7 @@ pub fn remora_optimization_algorithm(
           // forage alone: shrinking local walk
           pop[i][d] + rb * range * 0.2 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -9956,7 +9908,7 @@ pub fn horse_herd_optimization(
           // fighting for dominance: shrinking neighbourhood of the best
           x_best[d] + rb * range * 0.15 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -10059,7 +10011,7 @@ pub fn black_widow_optimization_algorithm(
           RNG::next(current_rng) * (peer[d] - pop[i][d]) +
           rb * range * 0.1 * (2.0 * RNG::next(current_rng) - 1.0)
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -10164,7 +10116,7 @@ pub fn constriction_pso(
         let v_clamped = max(-v_max, min(v_max, v))
         nvel.push(v_clamped)
         let pos = positions[i][d] + v_clamped
-        npos.push(max(bounds.min, min(bounds.max, pos)))
+        npos.push(bounds.clamp(pos))
       }
       velocities[i] = nvel
       positions[i] = npos
@@ -10277,7 +10229,7 @@ pub fn local_best_pso(
         let v_clamped = max(-v_max, min(v_max, v))
         nvel.push(v_clamped)
         let pos = positions[i][d] + v_clamped
-        npos.push(max(bounds.min, min(bounds.max, pos)))
+        npos.push(bounds.clamp(pos))
       }
       velocities[i] = nvel
       positions[i] = npos
@@ -10385,7 +10337,7 @@ pub fn water_wave_optimization(
           0.1 *
           (2.0 * RNG::next(current_rng) - 1.0)
         }
-        cand.push(max(bounds.min, min(bounds.max, pos)))
+        cand.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -10488,7 +10440,7 @@ pub fn wild_horse_optimizer(
           // stallion drive: push the companion away from the territory
           pop[i][d] + RNG::next(current_rng) * rb * (pop[i][d] - peer[d])
         }
-        candidate.push(max(bounds.min, min(bounds.max, pos)))
+        candidate.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, candidate)
       evaluations = evaluations + 1
@@ -10576,7 +10528,7 @@ pub fn great_deluge_algorithm(
       } else {
         best_pos[d] + range * 0.1 * margin_ratio * gauss
       }
-      cand.push(max(bounds.min, min(bounds.max, pos)))
+      cand.push(bounds.clamp(pos))
     }
     let fv = evaluate(f, cand)
     evaluations = evaluations + 1
@@ -10659,7 +10611,7 @@ pub fn variable_neighborhood_search(
     let cand : Array[Double] = []
     for d in 0..<dim {
       let pos = x[d] + (2.0 * RNG::next(current_rng) - 1.0) * shake_amp
-      cand.push(max(bounds.min, min(bounds.max, pos)))
+      cand.push(bounds.clamp(pos))
     }
     let fv = evaluate(f, cand)
     evaluations = evaluations + 1
@@ -10670,7 +10622,7 @@ pub fn variable_neighborhood_search(
         let gauss = box_muller(RNG::next(current_rng), RNG::next(current_rng))
         let mid = (cand[d] + best_pos[d]) * 0.5
         let pos = mid + range * 0.05 * rb * gauss
-        refined.push(max(bounds.min, min(bounds.max, pos)))
+        refined.push(bounds.clamp(pos))
       }
       let fv2 = evaluate(f, refined)
       evaluations = evaluations + 1
@@ -10813,7 +10765,7 @@ pub fn rosenbrock_method(
       let s = steps[i]
       let pos1 : Array[Double] = []
       for d in 0..<dim {
-        pos1.push(max(bounds.min, min(bounds.max, x[d] + s * di[d])))
+        pos1.push(bounds.clamp(x[d] + s * di[d]))
       }
       let fv1 = evaluate(f, pos1)
       evaluations = evaluations + 1
@@ -10828,7 +10780,7 @@ pub fn rosenbrock_method(
       } else if evaluations < max_evals {
         let pos2 : Array[Double] = []
         for d in 0..<dim {
-          pos2.push(max(bounds.min, min(bounds.max, x[d] - s * di[d])))
+          pos2.push(bounds.clamp(x[d] - s * di[d]))
         }
         let fv2 = evaluate(f, pos2)
         evaluations = evaluations + 1
@@ -11044,7 +10996,7 @@ pub fn big_bang_big_crunch(
       let p : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        p.push(max(bounds.min, min(bounds.max, centre[d] + s_local * g)))
+        p.push(bounds.clamp(centre[d] + s_local * g))
       }
       let v = evaluate(f, p)
       evaluations = evaluations + 1
@@ -11166,12 +11118,7 @@ pub fn butterfly_optimization(
       if RNG::next(current_rng) < p_switch {
         let r2 = RNG::next(current_rng) * RNG::next(current_rng)
         for d in 0..<dim {
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, xi[d] + r2 * (best_pos[d] - xi[d]) * frag),
-            ),
-          )
+          cand.push(bounds.clamp(xi[d] + r2 * (best_pos[d] - xi[d]) * frag))
         }
       } else {
         let j = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
@@ -11179,12 +11126,7 @@ pub fn butterfly_optimization(
         let k = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
           pop_size
         for d in 0..<dim {
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, xi[d] + (pop[j][d] - pop[k][d]) * frag),
-            ),
-          )
+          cand.push(bounds.clamp(xi[d] + (pop[j][d] - pop[k][d]) * frag))
         }
       }
       let fv = evaluate(f, cand)
@@ -11205,9 +11147,7 @@ pub fn butterfly_optimization(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(
-          max(bounds.min, min(bounds.max, pop[w][d] + range * 0.05 * rb * g)),
-        )
+        cand.push(bounds.clamp(pop[w][d] + range * 0.05 * rb * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -11332,7 +11272,7 @@ pub fn mayfly_algorithm(
         let nv = a1 * r1 * (pbest[i][d] - xi[d]) +
           a2 * r2 * (best_pos[d] - xi[d])
         v[d] = nv
-        cand.push(max(bounds.min, min(bounds.max, xi[d] + nv)))
+        cand.push(bounds.clamp(xi[d] + nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -11378,7 +11318,7 @@ pub fn mayfly_algorithm(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(max(bounds.min, min(bounds.max, xi[d] + dance0 * rb * g)))
+          cand.push(bounds.clamp(xi[d] + dance0 * rb * g))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -11404,12 +11344,7 @@ pub fn mayfly_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let r2 = RNG::next(current_rng)
-        cand.push(
-          max(
-            bounds.min,
-            min(bounds.max, xi[d] + a2 * r2 * (pop[mate][d] - xi[d])),
-          ),
-        )
+        cand.push(bounds.clamp(xi[d] + a2 * r2 * (pop[mate][d] - xi[d])))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -11445,7 +11380,7 @@ pub fn mayfly_algorithm(
             let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
             v = v + mut_std * rb * g
           }
-          child.push(max(bounds.min, min(bounds.max, v)))
+          child.push(bounds.clamp(v))
         }
         let fv = evaluate(f, child)
         evaluations = evaluations + 1
@@ -11563,14 +11498,10 @@ pub fn secretary_bird_optimization(
             let r1 = RNG::next(current_rng)
             let r2 = RNG::next(current_rng)
             cand.push(
-              max(
-                bounds.min,
-                min(
-                  bounds.max,
-                  pop[i][d] +
-                  r1 * (best_pos[d] - pop[i][d]) +
-                  r2 * (pop[r][d] - pop[q][d]),
-                ),
+              bounds.clamp(
+                pop[i][d] +
+                r1 * (best_pos[d] - pop[i][d]) +
+                r2 * (pop[r][d] - pop[q][d]),
               ),
             )
           }
@@ -11580,24 +11511,14 @@ pub fn secretary_bird_optimization(
             let r1 = RNG::next(current_rng)
             let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
             let strike = r1 * (best_pos[d] - pop[i][d]) * @math.cos(phi).abs()
-            cand.push(
-              max(
-                bounds.min,
-                min(bounds.max, pop[i][d] + strike + range * 0.05 * rb * g),
-              ),
-            )
+            cand.push(bounds.clamp(pop[i][d] + strike + range * 0.05 * rb * g))
           }
         }
       } else {
         // escape/hunt: fading Gaussian refinement around the best
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, best_pos[d] + range * 0.1 * rb * rb * g),
-            ),
-          )
+          cand.push(bounds.clamp(best_pos[d] + range * 0.1 * rb * rb * g))
         }
       }
       let fv = evaluate(f, cand)
@@ -11696,15 +11617,13 @@ pub fn threshold_accepting(
       // threshold walk: neighbour step coupled to the current threshold
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        x_new.push(max(bounds.min, min(bounds.max, x[d] + 2.0 * t_thr * g)))
+        x_new.push(bounds.clamp(x[d] + 2.0 * t_thr * g))
       }
     } else {
       // refinement around the best with a fading Gaussian
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        x_new.push(
-          max(bounds.min, min(bounds.max, best_pos[d] + wander0 * rb * g)),
-        )
+        x_new.push(bounds.clamp(best_pos[d] + wander0 * rb * g))
       }
     }
     let fx_new = evaluate(f, x_new)
@@ -11867,7 +11786,7 @@ pub fn ant_colony_continuous(
         }
         let sigma = evap * dev / (k - 1).to_double() + range * 1.0e-9
         let gauss = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(max(bounds.min, min(bounds.max, arch[g][d] + sigma * gauss)))
+        cand.push(bounds.clamp(arch[g][d] + sigma * gauss))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -12003,7 +11922,7 @@ pub fn quantum_behaved_pso(
         let ltail = if lnu > 4.0 { 4.0 } else { lnu }
         let spread = beta * (mbest[d] - pop[i][d]).abs() * ltail
         let sign = if RNG::next(current_rng) < 0.5 { -1.0 } else { 1.0 }
-        cand.push(max(bounds.min, min(bounds.max, pd + sign * spread)))
+        cand.push(bounds.clamp(pd + sign * spread))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -12181,13 +12100,7 @@ pub fn self_adaptive_de(
       for d in 0..<dim {
         let use_mut = RNG::next(current_rng) < cr_v ||
           d == (RNG::next(current_rng) * dim.to_double()).to_int() % dim
-        trial.push(
-          if use_mut {
-            max(bounds.min, min(bounds.max, mut_trial[d]))
-          } else {
-            pop[i][d]
-          },
-        )
+        trial.push(if use_mut { bounds.clamp(mut_trial[d]) } else { pop[i][d] })
       }
       let fv_trial = evaluate(f, trial)
       evaluations = evaluations + 1
@@ -12321,12 +12234,7 @@ pub fn black_hole_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(
-          max(
-            bounds.min,
-            min(bounds.max, bh_pos[d] + range * 0.1 * rb * rb * g),
-          ),
-        )
+        cand.push(bounds.clamp(bh_pos[d] + range * 0.1 * rb * rb * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -12361,12 +12269,7 @@ pub fn black_hole_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let r = RNG::next(current_rng)
-        cand.push(
-          max(
-            bounds.min,
-            min(bounds.max, pop[i][d] + r * (bh_pos[d] - pop[i][d])),
-          ),
-        )
+        cand.push(bounds.clamp(pop[i][d] + r * (bh_pos[d] - pop[i][d])))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -12496,19 +12399,14 @@ pub fn lion_optimization(
         // king: fading Gaussian territory defence
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, best_pos[d] + range * 0.1 * rb * rb * g),
-            ),
-          )
+          cand.push(bounds.clamp(best_pos[d] + range * 0.1 * rb * rb * g))
         }
       } else if i <= n_fem {
         // lioness: cooperative encirclement of the prey (king)
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           let mid = (best_pos[d] + pop[i][d]) * 0.5
-          cand.push(max(bounds.min, min(bounds.max, mid * (1.0 + alpha * g))))
+          cand.push(bounds.clamp(mid * (1.0 + alpha * g)))
         }
         // cubs: half learn from a random adult + king, half roam
       } else if RNG::next(current_rng) < 0.5 {
@@ -12517,14 +12415,12 @@ pub fn lion_optimization(
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           let mid = (pop[m][d] + best_pos[d]) * 0.5
-          cand.push(max(bounds.min, min(bounds.max, mid * (1.0 + alpha * g))))
+          cand.push(bounds.clamp(mid * (1.0 + alpha * g)))
         }
       } else {
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(
-            max(bounds.min, min(bounds.max, pop[i][d] + alpha * range * g)),
-          )
+          cand.push(bounds.clamp(pop[i][d] + alpha * range * g))
         }
       }
       let fv = evaluate(f, cand)
@@ -12612,7 +12508,7 @@ pub fn basin_hopping(
     let xp : Array[Double] = []
     for d in 0..<dim {
       let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-      xp.push(max(bounds.min, min(bounds.max, x[d] + jump_cur * g)))
+      xp.push(bounds.clamp(x[d] + jump_cur * g))
     }
     let mut xr = xp
     let mut fr = evaluate(f, xp)
@@ -12626,7 +12522,7 @@ pub fn basin_hopping(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(max(bounds.min, min(bounds.max, xr[d] + sigma * g)))
+        cand.push(bounds.clamp(xr[d] + sigma * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -12785,7 +12681,7 @@ pub fn composite_de(
           } else {
             pop[i][d]
           }
-          cand.push(max(bounds.min, min(bounds.max, v)))
+          cand.push(bounds.clamp(v))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -12820,14 +12716,10 @@ pub fn composite_de(
       let cand : Array[Double] = []
       for d in 0..<dim {
         cand.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              donor[d] +
-              RNG::next(current_rng) * (best_pos[d] - donor[d]) +
-              1.0 * (pop[r1][d] - donor[d]),
-            ),
+          bounds.clamp(
+            donor[d] +
+            RNG::next(current_rng) * (best_pos[d] - donor[d]) +
+            1.0 * (pop[r1][d] - donor[d]),
           ),
         )
       }
@@ -12971,13 +12863,7 @@ pub fn opposition_de(
       for d in 0..<dim {
         let use_mut = RNG::next(current_rng) < cr ||
           (RNG::next(current_rng) * dim.to_double()).to_int() % dim == d
-        trial.push(
-          if use_mut {
-            max(bounds.min, min(bounds.max, mut_trial[d]))
-          } else {
-            pop[i][d]
-          },
-        )
+        trial.push(if use_mut { bounds.clamp(mut_trial[d]) } else { pop[i][d] })
       }
       let fv = evaluate(f, trial)
       evaluations = evaluations + 1
@@ -13126,9 +13012,7 @@ pub fn colliding_bodies_optimization(
           let vo = vel[i][d]
           let vn = (m2 * vo + (m1 - alpha * m2) * vs) / total
           newv.push(vn)
-          newx.push(
-            max(bounds.min, min(bounds.max, pop[ii][d] + vn * rb * range * 0.2)),
-          )
+          newx.push(bounds.clamp(pop[ii][d] + vn * rb * range * 0.2))
         }
         let fv = evaluate(f, newx)
         evaluations = evaluations + 1
@@ -13148,9 +13032,7 @@ pub fn colliding_bodies_optimization(
         let newx : Array[Double] = []
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          newx.push(
-            max(bounds.min, min(bounds.max, best_pos[d] + range * 0.1 * rb * g)),
-          )
+          newx.push(bounds.clamp(best_pos[d] + range * 0.1 * rb * g))
         }
         let fv = evaluate(f, newx)
         evaluations = evaluations + 1
@@ -13272,13 +13154,7 @@ pub fn teamwork_optimization(
           for d in 0..<dim {
             let r = RNG::next(current_rng)
             cand.push(
-              max(
-                bounds.min,
-                min(
-                  bounds.max,
-                  pop[i][d] + r * (pop[leaders[t]][d] - pop[i][d]),
-                ),
-              ),
+              bounds.clamp(pop[i][d] + r * (pop[leaders[t]][d] - pop[i][d])),
             )
           }
           let fv = evaluate(f, cand)
@@ -13309,12 +13185,8 @@ pub fn teamwork_optimization(
         let r = RNG::next(current_rng)
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
         cand.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              pop[i][d] + r * (best_pos[d] - pop[i][d]) + range * 0.02 * rb * g,
-            ),
+          bounds.clamp(
+            pop[i][d] + r * (best_pos[d] - pop[i][d]) + range * 0.02 * rb * g,
           ),
         )
       }
@@ -13436,7 +13308,7 @@ pub fn spiral_optimization(
         } else {
           r * rel
         }
-        cand.push(max(bounds.min, min(bounds.max, best_pos[d] + v)))
+        cand.push(bounds.clamp(best_pos[d] + v))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -13454,12 +13326,7 @@ pub fn spiral_optimization(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(
-          max(
-            bounds.min,
-            min(bounds.max, best_pos[d] + range * 0.05 * rb * rb * g),
-          ),
-        )
+        cand.push(bounds.clamp(best_pos[d] + range * 0.05 * rb * rb * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -13561,9 +13428,7 @@ pub fn red_tailed_hawk(
           let r1 = RNG::next(current_rng)
           let r2 = RNG::next(current_rng)
           let diff = pop[r][d] - 2.0 * r2 * pop[i][d]
-          cand.push(
-            max(bounds.min, min(bounds.max, pop[r][d] - r1 * diff.abs())),
-          )
+          cand.push(bounds.clamp(pop[r][d] - r1 * diff.abs()))
         }
       } else if rb > 0.55 {
         // high scan: interpolation toward the best (2x spread burned a
@@ -13571,12 +13436,7 @@ pub fn red_tailed_hawk(
         // the window is narrower now)
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, best_pos[d] + r1 * (pop[i][d] - best_pos[d])),
-            ),
-          )
+          cand.push(bounds.clamp(best_pos[d] + r1 * (pop[i][d] - best_pos[d])))
         }
       } else if rb > 0.35 {
         // swoop: best attraction plus peer difference
@@ -13584,14 +13444,10 @@ pub fn red_tailed_hawk(
           let r1 = RNG::next(current_rng)
           let r2 = RNG::next(current_rng)
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                best_pos[d] +
-                r1 * (best_pos[d] - pop[i][d]) +
-                0.5 * r2 * (pop[r][d] - pop[i][d]),
-              ),
+            bounds.clamp(
+              best_pos[d] +
+              r1 * (best_pos[d] - pop[i][d]) +
+              0.5 * r2 * (pop[r][d] - pop[i][d]),
             ),
           )
         }
@@ -13606,9 +13462,7 @@ pub fn red_tailed_hawk(
         }
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(
-            max(bounds.min, min(bounds.max, best_pos[d] + sigma_strike * g)),
-          )
+          cand.push(bounds.clamp(best_pos[d] + sigma_strike * g))
         }
       }
       let fv = evaluate(f, cand)
@@ -13739,9 +13593,7 @@ pub fn controlled_random_search(
       }
       let cand : Array[Double] = []
       for d in 0..<dim {
-        cand.push(
-          max(bounds.min, min(bounds.max, 2.0 * g[d] - pop[worst_i][d])),
-        )
+        cand.push(bounds.clamp(2.0 * g[d] - pop[worst_i][d]))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -13769,9 +13621,7 @@ pub fn controlled_random_search(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g2 = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(
-          max(bounds.min, min(bounds.max, best_pos[d] + range * 0.1 * rb * g2)),
-        )
+        cand.push(bounds.clamp(best_pos[d] + range * 0.1 * rb * g2))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -13940,7 +13790,7 @@ pub fn unified_pso(
           nv
         }
         vel[i][d] = nv_clamped
-        cand.push(max(bounds.min, min(bounds.max, xi[d] + nv_clamped)))
+        cand.push(bounds.clamp(xi[d] + nv_clamped))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -13972,7 +13822,7 @@ pub fn unified_pso(
         } else {
           range * 0.02
         }
-        cand.push(max(bounds.min, min(bounds.max, pbest[wi][d] + sigma_rs * g)))
+        cand.push(bounds.clamp(pbest[wi][d] + sigma_rs * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -14100,8 +13950,8 @@ pub fn real_coded_ga(
         }
         let m1 = 0.5 * ((1.0 + beta) * pop[p1][d] + (1.0 - beta) * pop[p2][d])
         let m2 = 0.5 * ((1.0 - beta) * pop[p1][d] + (1.0 + beta) * pop[p2][d])
-        c1.push(max(bounds.min, min(bounds.max, m1)))
-        c2.push(max(bounds.min, min(bounds.max, m2)))
+        c1.push(bounds.clamp(m1))
+        c2.push(bounds.clamp(m2))
       }
       // polynomial mutation per gene
       for child in [c1, c2] {
@@ -14113,10 +13963,7 @@ pub fn real_coded_ga(
             } else {
               1.0 - @math.pow(2.0 * (1.0 - u), 1.0 / (eta_m + 1.0))
             }
-            child[d] = max(
-              bounds.min,
-              min(bounds.max, child[d] + delta * range),
-            )
+            child[d] = bounds.clamp(child[d] + delta * range)
           }
         }
         let fv = evaluate(f, child)
@@ -14250,7 +14097,7 @@ pub fn interior_search(
       if RNG::next(current_rng) < mirror_ratio {
         // global mirror reflection about the best
         for d in 0..<dim {
-          cand.push(max(bounds.min, min(bounds.max, 2.0 * best_pos[d] - xi[d])))
+          cand.push(bounds.clamp(2.0 * best_pos[d] - xi[d]))
         }
       } else {
         // local recombination toward the best with fading jitter
@@ -14258,12 +14105,8 @@ pub fn interior_search(
           let r = RNG::next(current_rng)
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                xi[d] + r * (best_pos[d] - xi[d]) + range * 0.05 * rb * g,
-              ),
+            bounds.clamp(
+              xi[d] + r * (best_pos[d] - xi[d]) + range * 0.05 * rb * g,
             ),
           )
         }
@@ -14376,12 +14219,7 @@ pub fn barnacles_mating_optimizer(
         }
         for d in 0..<dim {
           let r = RNG::next(current_rng)
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, r * pop[p1][d] + (1.0 - r) * pop[p2][d]),
-            ),
-          )
+          cand.push(bounds.clamp(r * pop[p1][d] + (1.0 - r) * pop[p2][d]))
         }
       } else {
         // hard mating: blend with the incumbent best
@@ -14389,12 +14227,8 @@ pub fn barnacles_mating_optimizer(
           let r = RNG::next(current_rng)
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                r * best_pos[d] + (1.0 - r) * xi[d] + range * 0.06 * rb * g,
-              ),
+            bounds.clamp(
+              r * best_pos[d] + (1.0 - r) * xi[d] + range * 0.06 * rb * g,
             ),
           )
         }
@@ -14512,14 +14346,10 @@ pub fn newton_raphson_based_optimization(
           let r1 = RNG::next(current_rng)
           let r2 = RNG::next(current_rng)
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                pop[r][d] +
-                r1 * (best_pos[d] - pop[r][d]) +
-                r2 * (xi[d] - pop[r][d]),
-              ),
+            bounds.clamp(
+              pop[r][d] +
+              r1 * (best_pos[d] - pop[r][d]) +
+              r2 * (xi[d] - pop[r][d]),
             ),
           )
         }
@@ -14529,12 +14359,8 @@ pub fn newton_raphson_based_optimization(
           let r1 = RNG::next(current_rng)
           let r2 = RNG::next(current_rng)
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                xi[d] - r1 * (mean[d] - xi[d]) - r2 * (best_pos[d] - xi[d]) * rb,
-              ),
+            bounds.clamp(
+              xi[d] - r1 * (mean[d] - xi[d]) - r2 * (best_pos[d] - xi[d]) * rb,
             ),
           )
         }
@@ -14627,13 +14453,13 @@ pub fn simultaneous_perturbation_spa(
     }
     let x_plus : Array[Double] = []
     for d in 0..<dim {
-      x_plus.push(max(bounds.min, min(bounds.max, x[d] + c_k * delta[d])))
+      x_plus.push(bounds.clamp(x[d] + c_k * delta[d]))
     }
     let fp = evaluate(f, x_plus)
     evaluations = evaluations + 1
     let x_minus : Array[Double] = []
     for d in 0..<dim {
-      x_minus.push(max(bounds.min, min(bounds.max, x[d] - c_k * delta[d])))
+      x_minus.push(bounds.clamp(x[d] - c_k * delta[d]))
     }
     let fm = evaluate(f, x_minus)
     evaluations = evaluations + 1
@@ -14650,7 +14476,7 @@ pub fn simultaneous_perturbation_spa(
     let gnorm = gnorm2.sqrt() + 1.0e-300
     for d in 0..<dim {
       let g = (fp - fm) / (2.0 * c_k * delta[d])
-      x[d] = max(bounds.min, min(bounds.max, x[d] - step_k * g / gnorm))
+      x[d] = bounds.clamp(x[d] - step_k * g / gnorm)
     }
     fx = evaluate(f, x)
     evaluations = evaluations + 1
@@ -14671,7 +14497,7 @@ pub fn simultaneous_perturbation_spa(
       }
       for d in 0..<dim {
         let g2 = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(max(bounds.min, min(bounds.max, best_pos[d] + sigma_j * g2)))
+        cand.push(bounds.clamp(best_pos[d] + sigma_j * g2))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -15006,8 +14832,8 @@ pub fn memetic_algorithm(
         }
         let m1 = 0.5 * ((1.0 + beta) * pop[p1][d] + (1.0 - beta) * pop[p2][d])
         let m2 = 0.5 * ((1.0 - beta) * pop[p1][d] + (1.0 + beta) * pop[p2][d])
-        c1.push(max(bounds.min, min(bounds.max, m1)))
-        c2.push(max(bounds.min, min(bounds.max, m2)))
+        c1.push(bounds.clamp(m1))
+        c2.push(bounds.clamp(m2))
       }
       for child in [c1, c2] {
         for d in 0..<dim {
@@ -15018,10 +14844,7 @@ pub fn memetic_algorithm(
             } else {
               1.0 - @math.pow(2.0 * (1.0 - u), 1.0 / (eta_m + 1.0))
             }
-            child[d] = max(
-              bounds.min,
-              min(bounds.max, child[d] + delta * range),
-            )
+            child[d] = bounds.clamp(child[d] + delta * range)
           }
         }
         let mut fv = evaluate(f, child)
@@ -15038,7 +14861,7 @@ pub fn memetic_algorithm(
             let cand : Array[Double] = []
             for d in 0..<dim {
               let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-              cand.push(max(bounds.min, min(bounds.max, xr[d] + sigma * g)))
+              cand.push(bounds.clamp(xr[d] + sigma * g))
             }
             let fv2 = evaluate(f, cand)
             evaluations = evaluations + 1
@@ -15254,13 +15077,7 @@ pub fn jade(
       for d in 0..<dim {
         let use_mut = RNG::next(current_rng) < cr_v ||
           (RNG::next(current_rng) * dim.to_double()).to_int() % dim == d
-        trial.push(
-          if use_mut {
-            max(bounds.min, min(bounds.max, mut_trial[d]))
-          } else {
-            pop[i][d]
-          },
-        )
+        trial.push(if use_mut { bounds.clamp(mut_trial[d]) } else { pop[i][d] })
       }
       let fv_trial = evaluate(f, trial)
       evaluations = evaluations + 1
@@ -15401,13 +15218,7 @@ pub fn league_championship_algorithm(
       for d in 0..<dim {
         let r = RNG::next(current_rng) * 2.0
         w_new.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              pop[winner][d] + r * (pop[winner][d] - pop[loser][d]),
-            ),
-          ),
+          bounds.clamp(pop[winner][d] + r * (pop[winner][d] - pop[loser][d])),
         )
       }
       let fv_w = evaluate(f, w_new)
@@ -15426,13 +15237,7 @@ pub fn league_championship_algorithm(
         for d in 0..<dim {
           let r = RNG::next(current_rng) * 2.0
           l_new.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                pop[loser][d] + r * (pop[winner][d] - pop[loser][d]),
-              ),
-            ),
+            bounds.clamp(pop[loser][d] + r * (pop[winner][d] - pop[loser][d])),
           )
         }
         let fv_l = evaluate(f, l_new)
@@ -15454,9 +15259,7 @@ pub fn league_championship_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-        cand.push(
-          max(bounds.min, min(bounds.max, pop[w][d] + range * 0.05 * rb * g)),
-        )
+        cand.push(bounds.clamp(pop[w][d] + range * 0.05 * rb * g))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -15596,12 +15399,7 @@ pub fn henry_gas_solubility_optimization(
         // state flip: re-locate around the cluster best
         for d in 0..<dim {
           let g = box_muller(RNG::next(current_rng), RNG::next(current_rng))
-          cand.push(
-            max(
-              bounds.min,
-              min(bounds.max, pop[c_best_i[j]][d] + range * 0.1 * rb * g),
-            ),
-          )
+          cand.push(bounds.clamp(pop[c_best_i[j]][d] + range * 0.1 * rb * g))
         }
       } else if roll < 0.5 {
         // explore: dissolve toward a random peer scaled by solubility
@@ -15610,13 +15408,7 @@ pub fn henry_gas_solubility_optimization(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                xi[d] + solubility * r1 * 3.0 * (pop[r][d] - xi[d]),
-              ),
-            ),
+            bounds.clamp(xi[d] + solubility * r1 * 3.0 * (pop[r][d] - xi[d])),
           )
         }
       } else {
@@ -15624,12 +15416,8 @@ pub fn henry_gas_solubility_optimization(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           cand.push(
-            max(
-              bounds.min,
-              min(
-                bounds.max,
-                xi[d] + solubility * r1 * 3.0 * (pop[c_best_i[j]][d] - xi[d]),
-              ),
+            bounds.clamp(
+              xi[d] + solubility * r1 * 3.0 * (pop[c_best_i[j]][d] - xi[d]),
             ),
           )
         }
@@ -15779,7 +15567,7 @@ pub fn coot_optimization_algorithm(
           } else {
             step - best_pos[d]
           }
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if RNG::next(current_rng) < 0.5 {
         let j = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
@@ -15792,12 +15580,12 @@ pub fn coot_optimization_algorithm(
           let a = bvec - xj[d]
           let base = xi[d] + 2.0 * r2 * a
           let nv = if sign_flip { base - bvec } else { base + bvec }
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         let prev = pop[if i == 0 { pop_size - 1 } else { i - 1 }]
         for d in 0..<dim {
-          cand.push(max(bounds.min, min(bounds.max, (xi[d] + prev[d]) / 2.0)))
+          cand.push(bounds.clamp((xi[d] + prev[d]) / 2.0))
         }
       }
       let fv = evaluate(f, cand)
@@ -15927,7 +15715,7 @@ pub fn dingo_optimization_algorithm(
         }
         for d in 0..<dim {
           let nv = xi[d] + beta1 * acc[d] / pop_size.to_double()
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if strategy < 0.75 {
         // persecution: chase the global best
@@ -15936,7 +15724,7 @@ pub fn dingo_optimization_algorithm(
         let decay = @math.exp(-beta2)
         for d in 0..<dim {
           let nv = xi[d] + beta1 * decay * (best_pos[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // scavenging: reposition
@@ -15946,7 +15734,7 @@ pub fn dingo_optimization_algorithm(
           let pos_term = @math.exp(-beta2 * best_pos[d])
           let sign = if lambda { -1.0 } else { 1.0 }
           let nv = 0.5 * (pos_term - sign * xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16056,7 +15844,7 @@ pub fn sooty_tern_optimization_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = best_pos[d] + dst[d] * spiral
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -16165,13 +15953,13 @@ pub fn genghis_khan_shark_optimizer(
         let xr = pop[j]
         for d in 0..<dim {
           let nv = xi[d] + r2 * (xr[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < hunt_share + 0.3 {
         // encircling: close on the best, overshooting occasionally
         for d in 0..<dim {
           let nv = xi[d] + 2.0 * r2 * (best_pos[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attacking: lunge past the best with a self-scaled random sweep
@@ -16181,7 +15969,7 @@ pub fn genghis_khan_shark_optimizer(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * best_pos[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16293,13 +16081,13 @@ pub fn ficks_law_algorithm(
         let xj = pop[j]
         for d in 0..<dim {
           let nv = xi[d] + r2 * (xj[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < explore + 0.35 {
         // transition: gradient flux toward the equilibrium position
         for d in 0..<dim {
           let nv = xi[d] + 2.0 * r2 * (best_pos[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // steady state: settle around the equilibrium with a self-scaled scatter
@@ -16309,7 +16097,7 @@ pub fn ficks_law_algorithm(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * best_pos[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16420,13 +16208,13 @@ pub fn hippopotamus_optimization_algorithm(
         let xj = pop[j]
         for d in 0..<dim {
           let nv = xi[d] + r2 * (xj[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < forage + 0.35 {
         // defense: retreat toward the safest (best) position
         for d in 0..<dim {
           let nv = xi[d] + 2.0 * r2 * (best_pos[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // evading: settle around the best with a self-scaled scatter
@@ -16436,7 +16224,7 @@ pub fn hippopotamus_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * best_pos[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16546,7 +16334,7 @@ pub fn naked_mole_rat_algorithm(
         let xj = pop[j]
         for d in 0..<dim {
           let nv = xi[d] + r2 * (xj[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // breeder: settle around the best with a self-scaled scatter
@@ -16556,7 +16344,7 @@ pub fn naked_mole_rat_algorithm(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * best_pos[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16665,7 +16453,7 @@ pub fn fennec_fox_optimization_algorithm(
         let xj = pop[j]
         for d in 0..<dim {
           let nv = xi[d] + r2 * (xj[d] - xi[d])
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // jumping: leap around the best with a self-scaled scatter
@@ -16675,7 +16463,7 @@ pub fn fennec_fox_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * best_pos[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -16791,7 +16579,7 @@ pub fn emperor_penguin_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * heat * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // cold: huddle - spiral / encircling step around the colony centre
@@ -16805,7 +16593,7 @@ pub fn emperor_penguin_optimization_algorithm(
             -a * (2.0 * r4 - 1.0) * abs_val(dist)
           }
           let nv = best_pos[d] + step + (2.0 * r4 - 1.0) * span * heat * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -16920,7 +16708,7 @@ pub fn crested_porcupine_optimizer(
           let nv = xi[d] +
             r2 * (xj[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < tf * 0.5 + 0.2 {
         // sound: approach the best with a Tf-scaled scatter
@@ -16928,13 +16716,13 @@ pub fn crested_porcupine_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < tf * 0.5 + 0.35 {
         // smell: fine local walk with a Tf^2-scaled step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * tf * tf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // physical: drive from the current position onto the best
@@ -16942,7 +16730,7 @@ pub fn crested_porcupine_optimizer(
           let nv = xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17054,13 +16842,13 @@ pub fn mountaineering_team_based_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < tf * 0.4 + 0.3 {
         // camp: fine local probe with a tf^2-scaled step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * tf * tf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // ascent: climb onto the leader (best), contracting the team there
@@ -17068,7 +16856,7 @@ pub fn mountaineering_team_based_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17179,13 +16967,13 @@ pub fn crystal_structure_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < cf * 0.5 + 0.3 {
         // lattice: fine local arrangement with a cf^2-scaled step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * cf * cf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // growth: align onto the main crystal (best)
@@ -17193,7 +16981,7 @@ pub fn crystal_structure_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17307,13 +17095,13 @@ pub fn nutcracker_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * nf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < nf * 0.5 + 0.3 {
         // caching: fine sweep near the current find
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * nf * nf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // storage: carry the find onto the flock's best
@@ -17321,7 +17109,7 @@ pub fn nutcracker_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * nf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17433,13 +17221,13 @@ pub fn egret_swarm_optimization_algorithm(
           let nv = xi[d] +
             r2 * (target - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * af * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < af * 0.5 + 0.3 {
         // ambush: sit-and-wait fine sweep
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * af * af
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // escape: dart onto the flock's best
@@ -17447,7 +17235,7 @@ pub fn egret_swarm_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * af * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17553,7 +17341,7 @@ pub fn meerkat_optimization_algorithm(
         // sentinel: wide scan walk from the current burrow
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * mf * 0.2
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < mf * 0.5 + 0.3 {
         // foraging: differential chase across the mob
@@ -17567,7 +17355,7 @@ pub fn meerkat_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // regroup: return onto the mob's safest point (best)
@@ -17575,7 +17363,7 @@ pub fn meerkat_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17690,13 +17478,13 @@ pub fn atomic_orbital_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * kf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < kf * 0.45 + 0.25 {
         // orbital: fine sweep in the current shell
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * kf * kf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // collapse: fall radially onto the nucleus
@@ -17704,7 +17492,7 @@ pub fn atomic_orbital_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * kf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17825,7 +17613,7 @@ pub fn mayfly_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * df * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < df * 0.45 + 0.25 {
         // personal: return onto the mayfly's own best
@@ -17834,7 +17622,7 @@ pub fn mayfly_optimization_algorithm(
           let nv = pb[d] +
             r2 * (xi[d] - pb[d]) +
             r3 * (2.0 * r4 - 1.0) * span * df * df
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // swarm: pair onto the swarm's best
@@ -17842,7 +17630,7 @@ pub fn mayfly_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * df * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -17966,13 +17754,13 @@ pub fn social_spider_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < mf * 0.4 + 0.3 {
         // web: fine search on the web
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * mf * mf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // converge: settle onto the colony's best
@@ -17980,7 +17768,7 @@ pub fn social_spider_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18095,13 +17883,13 @@ pub fn sea_lion_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < cf * 0.4 + 0.28 {
         // cruise: fine search along the path
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * cf * cf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attack: chase and contract onto the target (best)
@@ -18109,7 +17897,7 @@ pub fn sea_lion_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18223,13 +18011,13 @@ pub fn fruit_fly_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * of * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < of * 0.4 + 0.3 {
         // local: fine search near the current fly
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * of * of
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // vision: the swarm flies onto the fittest fly (best)
@@ -18237,7 +18025,7 @@ pub fn fruit_fly_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * of * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18351,13 +18139,13 @@ pub fn sunflower_optimization_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sf * 0.35 + 0.3 {
         // local: fine refine near the head
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * sf * sf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // growth: grow onto the sun (best)
@@ -18365,7 +18153,7 @@ pub fn sunflower_optimization_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18479,13 +18267,13 @@ pub fn neural_network_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < bf * 0.45 + 0.3 {
         // local: fine weight adjustment
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * bf * bf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // output: drive the network onto the best response
@@ -18493,7 +18281,7 @@ pub fn neural_network_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18607,13 +18395,13 @@ pub fn polar_bear_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * hf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < hf * 0.42 + 0.3 {
         // wait: fine search at the breathing hole
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * hf * hf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // strike: surge onto the prey (best)
@@ -18621,7 +18409,7 @@ pub fn polar_bear_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * hf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18735,13 +18523,13 @@ pub fn fish_school_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ff * 0.38 + 0.3 {
         // instinctive: fine search while shoaling
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ff * ff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // volitive: the school contracts onto its best fish
@@ -18749,7 +18537,7 @@ pub fn fish_school_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18863,13 +18651,13 @@ pub fn central_force_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gf * 0.44 + 0.3 {
         // propellant: fine thrust adjustment
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * gf * gf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attraction: gravitational pull to the centre of mass (best)
@@ -18877,7 +18665,7 @@ pub fn central_force_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -18991,13 +18779,13 @@ pub fn chaos_game_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cgf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < cgf * 0.43 + 0.27 {
         // local: fine refinement of a seed
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * cgf * cgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // best: attract toward the best seed (centre of mass)
@@ -19005,7 +18793,7 @@ pub fn chaos_game_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cgf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19119,13 +18907,13 @@ pub fn chernobyl_disaster_optimizer(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rf * 0.41 + 0.29 {
         // decay: fine local decay step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * rf * rf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // core: attraction to the reactor core (best)
@@ -19133,7 +18921,7 @@ pub fn chernobyl_disaster_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19247,13 +19035,13 @@ pub fn iterated_local_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sf * 0.39 + 0.3 {
         // search: fine local-search step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * sf * sf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // accept: restart from the best incumbent
@@ -19261,7 +19049,7 @@ pub fn iterated_local_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19380,13 +19168,13 @@ pub fn shuffled_complex_evolution(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sf * 0.4 + 0.3 {
         // reflection: fine reflected step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * sf * sf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // shuffle: attraction to the global best
@@ -19394,7 +19182,7 @@ pub fn shuffled_complex_evolution(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19508,13 +19296,13 @@ pub fn greedy_randomized_adaptive_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gf * 0.4 + 0.28 {
         // search: fine local-search step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * gf * gf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // adapt: restart from the best solution found
@@ -19522,7 +19310,7 @@ pub fn greedy_randomized_adaptive_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19636,13 +19424,13 @@ pub fn bonobo_optimizer(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < bf * 0.4 + 0.29 {
         // consort: fine consort adjustment
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * bf * bf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // positive: dominant mating toward the alpha (best)
@@ -19650,7 +19438,7 @@ pub fn bonobo_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19764,13 +19552,13 @@ pub fn flamingo_search_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ff * 0.42 + 0.3 {
         // foraging: fine feeding step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ff * ff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // centre: attraction to the flock centre (best)
@@ -19778,7 +19566,7 @@ pub fn flamingo_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -19892,13 +19680,13 @@ pub fn spider_monkey_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < mf * 0.4 + 0.31 {
         // local forage: fine troop forage step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * mf * mf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // global leader: attraction to the global leader
@@ -19906,7 +19694,7 @@ pub fn spider_monkey_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20020,13 +19808,13 @@ pub fn human_learning_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * lf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < lf * 0.41 + 0.3 {
         // random: random learning, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * lf * lf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // social: social learning from the best individual
@@ -20034,7 +19822,7 @@ pub fn human_learning_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * lf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20155,13 +19943,13 @@ pub fn flow_direction_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ff * 0.4 + 0.28 {
         // turbulence: fine turbulent step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ff * ff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // sink: converge to the sink (global best)
@@ -20169,7 +19957,7 @@ pub fn flow_direction_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ff * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20284,13 +20072,13 @@ pub fn coral_reefs_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rf * 0.4 + 0.29 {
         // brooding: internal brooding, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * rf * rf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settlement: the colony settles toward the best coral
@@ -20298,7 +20086,7 @@ pub fn coral_reefs_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20412,13 +20200,13 @@ pub fn artificial_algae_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * af * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < af * 0.4 + 0.3 {
         // adaptation: local adaptation, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * af * af
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // evolution: evolve toward the light (best algae)
@@ -20426,7 +20214,7 @@ pub fn artificial_algae_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * af * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20540,13 +20328,13 @@ pub fn vortex_search_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * vf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < vf * 0.38 + 0.3 {
         // swirl: fine swirling step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * vf * vf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // centripetal: pull to the vortex core (best)
@@ -20554,7 +20342,7 @@ pub fn vortex_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * vf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20668,13 +20456,13 @@ pub fn volleyball_premier_league(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * vl * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < vl * 0.42 + 0.28 {
         // coaching: coach guidance, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * vl * vl
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // ranking: attract toward the champion (best)
@@ -20682,7 +20470,7 @@ pub fn volleyball_premier_league(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * vl * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20796,13 +20584,13 @@ pub fn water_evaporation_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * wf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < wf * 0.4 + 0.31 {
         // liquid: ordered liquid step, fine
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * wf * wf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // condensation: condense toward the coolest spot (best)
@@ -20810,7 +20598,7 @@ pub fn water_evaporation_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * wf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -20924,13 +20712,13 @@ pub fn social_network_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sf * 0.42 + 0.28 {
         // imitation: imitate a peer, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * sf * sf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // innovation: innovate toward the most influential user (best)
@@ -20938,7 +20726,7 @@ pub fn social_network_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21052,13 +20840,13 @@ pub fn termite_colony_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < tf * 0.4 + 0.32 {
         // trail: fine trail step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * tf * tf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // pheromone: follow the strongest pheromone (best)
@@ -21066,7 +20854,7 @@ pub fn termite_colony_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * tf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21180,13 +20968,13 @@ pub fn ray_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rf * 0.45 + 0.28 {
         // refract: fine refracted step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * rf * rf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // focus: rays converge to the focal point (best)
@@ -21194,7 +20982,7 @@ pub fn ray_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21308,13 +21096,13 @@ pub fn galaxy_based_search_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gf * 0.43 + 0.27 {
         // local: fine stellar step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * gf * gf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // centre: attraction to the galactic centre (best)
@@ -21322,7 +21110,7 @@ pub fn galaxy_based_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21436,13 +21224,13 @@ pub fn bees_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < bf * 0.46 + 0.26 {
         // recruit: neighbourhood search
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * bf * bf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // site: attraction to the richest patch (best)
@@ -21450,7 +21238,7 @@ pub fn bees_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21564,13 +21352,13 @@ pub fn cheetah_optimizer(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < cf * 0.44 + 0.26 {
         // stalk: slow stalk, fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * cf * cf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // ambush: ambush onto the prey (best)
@@ -21578,7 +21366,7 @@ pub fn cheetah_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21692,13 +21480,13 @@ pub fn charged_system_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ef * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ef * 0.4 + 0.28 {
         // radius: local charge radius step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ef * ef
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // sink: attraction to the strongest charge (best)
@@ -21706,7 +21494,7 @@ pub fn charged_system_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ef * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21820,13 +21608,13 @@ pub fn mine_blast_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * eb * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < eb * 0.47 + 0.25 {
         // fragment: fine fragment step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * eb * eb
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // core: attraction to the blast centre (best)
@@ -21834,7 +21622,7 @@ pub fn mine_blast_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * eb * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -21948,13 +21736,13 @@ pub fn particle_collision_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ec * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ec * 0.48 + 0.24 {
         // local: fine local step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ec * ec
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // momentum: momentum transfer toward the leading particle (best)
@@ -21962,7 +21750,7 @@ pub fn particle_collision_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ec * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22076,13 +21864,13 @@ pub fn ions_motion_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * imf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < imf * 0.5 + 0.2 {
         // motion: fine ionic step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * imf * imf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attraction: drift to the lowest-energy ion (best)
@@ -22090,7 +21878,7 @@ pub fn ions_motion_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * imf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22204,13 +21992,13 @@ pub fn exchange_market_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * emf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < emf * 0.36 + 0.34 {
         // adjust: fine portfolio adjustment
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * emf * emf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // dividend: attraction to the top shareholder (best)
@@ -22218,7 +22006,7 @@ pub fn exchange_market_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * emf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22332,13 +22120,13 @@ pub fn world_cup_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cuf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < cuf * 0.37 + 0.33 {
         // train: fine training step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * cuf * cuf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // advance: advance toward the champion (best)
@@ -22346,7 +22134,7 @@ pub fn world_cup_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * cuf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22460,13 +22248,13 @@ pub fn artificial_electric_field_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * aef * 0.14
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < aef * 0.3 + 0.45 {
         // charge: fine charge step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * aef * aef
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attract: attraction to the strongest charge (best)
@@ -22474,7 +22262,7 @@ pub fn artificial_electric_field_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * aef * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22588,13 +22376,13 @@ pub fn optics_inspired_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * orf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < orf * 0.32 + 0.42 {
         // refraction: refracted fine step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * orf * orf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // focus: total internal reflection focus on the best
@@ -22602,7 +22390,7 @@ pub fn optics_inspired_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * orf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22716,13 +22504,13 @@ pub fn lightning_attachment_procedure_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * laf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < laf * 0.31 + 0.4 {
         // leader: fine upward-leader step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * laf * laf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // attach: attachment to the strike point (best)
@@ -22730,7 +22518,7 @@ pub fn lightning_attachment_procedure_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * laf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22844,13 +22632,13 @@ pub fn football_game_based_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * fvf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < fvf * 0.29 + 0.44 {
         // dribble: fine dribbling step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * fvf * fvf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // shoot: shoot at the goal (best)
@@ -22858,7 +22646,7 @@ pub fn football_game_based_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * fvf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -22972,13 +22760,13 @@ pub fn earthquake_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * eaf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < eaf * 0.35 + 0.38 {
         // aftershock: fine aftershock step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * eaf * eaf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // epicentre: attraction to the epicentre (best)
@@ -22986,7 +22774,7 @@ pub fn earthquake_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * eaf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23104,7 +22892,7 @@ pub fn late_acceptance_hill_climbing(
         let nv = xi[d] +
           r2 * (xj[d] - xk[d]) +
           r3 * (2.0 * r4 - 1.0) * span * heat * 0.12
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -23223,13 +23011,13 @@ pub fn hunting_search_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * huf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < huf * 0.33 + 0.39 {
         // position: fine positioning step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * huf * huf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // surround: surround the prey (best)
@@ -23237,7 +23025,7 @@ pub fn hunting_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * huf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23350,7 +23138,7 @@ pub fn record_to_record_travel(
         let nv = xi[d] +
           r2 * (xj[d] - xk[d]) +
           r3 * (2.0 * r4 - 1.0) * span * heat * 0.12
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -23468,13 +23256,13 @@ pub fn nuclear_reaction_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * nrf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < nrf * 0.34 + 0.37 {
         // fusion: light-nucleus fusion
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * nrf * nrf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // chain: chain reaction toward the core (best)
@@ -23482,7 +23270,7 @@ pub fn nuclear_reaction_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * nrf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23596,13 +23384,13 @@ pub fn heat_transfer_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * htf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < htf * 0.39 + 0.33 {
         // convection: convective mixing
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * htf * htf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // radiation: radiate toward the heat source (best)
@@ -23610,7 +23398,7 @@ pub fn heat_transfer_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * htf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23724,13 +23512,13 @@ pub fn plasma_generation_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * pgf * 0.1
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < pgf * 0.28 + 0.42 {
         // acceleration: field acceleration
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * pgf * pgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // recombination: recombine toward equilibrium (best)
@@ -23738,7 +23526,7 @@ pub fn plasma_generation_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * pgf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23852,13 +23640,13 @@ pub fn intelligent_water_drops(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * iwf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < iwf * 0.27 + 0.43 {
         // erosion: soil erosion
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * iwf * iwf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // channel: follow the low-resistance channel (best)
@@ -23866,7 +23654,7 @@ pub fn intelligent_water_drops(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * iwf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -23980,13 +23768,13 @@ pub fn river_formation_dynamics(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rff * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rff * 0.26 + 0.44 {
         // deposition: sediment deposition
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * rff * rff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // descent: descend the altitude gradient (best)
@@ -23994,7 +23782,7 @@ pub fn river_formation_dynamics(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rff * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24108,13 +23896,13 @@ pub fn lightning_search_algorithm(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * lsf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < lsf * 0.24 + 0.45 {
         // channel: channel formation
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * lsf * lsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // strike: strike toward the best point
@@ -24122,7 +23910,7 @@ pub fn lightning_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * lsf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24235,13 +24023,13 @@ pub fn scatter_search(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ssf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ssf * 0.23 + 0.46 {
         // improvement: fine improvement step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * ssf * ssf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // elite: attract to the elite solution (best)
@@ -24249,7 +24037,7 @@ pub fn scatter_search(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ssf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24363,7 +24151,7 @@ pub fn old_bachelor_acceptance(
         let nv = xi[d] +
           r2 * (xj[d] - xk[d]) +
           r3 * (2.0 * r4 - 1.0) * span * heat * 0.12
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -24488,13 +24276,13 @@ pub fn artificial_physics_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * apf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < apf * 0.22 + 0.47 {
         // inertia: inertial motion
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r4 - 1.0) * span * apf * apf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // centre: move toward the centre of mass (best)
@@ -24502,7 +24290,7 @@ pub fn artificial_physics_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * apf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24634,13 +24422,13 @@ pub fn heap_based_optimizer(
             r2 * (sup[d] - xi[d]) +
             r3 * (gsup[d] - xi[d]) +
             r4 * (2.0 * r5 - 1.0) * span * hbf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < hbf * 0.41 + 0.38 {
         // refine: fine local step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r5 - 1.0) * span * hbf * hbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // root: contract toward the heap root (global best)
@@ -24648,7 +24436,7 @@ pub fn heap_based_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r5 - 1.0) * span * hbf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24772,7 +24560,7 @@ pub fn snow_ablation_optimizer(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * saf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < saf * 0.33 + 0.37 {
         // melting: fine move toward the population mean
@@ -24780,7 +24568,7 @@ pub fn snow_ablation_optimizer(
           let nv = xi[d] +
             r2 * saf * (avg[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * saf * saf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // avalanche: pack and settle toward the global best
@@ -24788,7 +24576,7 @@ pub fn snow_ablation_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * saf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -24905,7 +24693,7 @@ pub fn battle_royale_optimization(
           let nv = xi[d] +
             r1 * (best_pos[d] - xi[d]) +
             r2 * (2.0 * RNG::next(current_rng) - 1.0) * span * brf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25036,7 +24824,7 @@ pub fn electromagnetic_field_optimization(
             r2 * (xp[d] - xi[d]) +
             r3 * (xi[d] - xn[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * emf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < emf * 0.36 + 0.40 {
         // refine: fine local step
@@ -25044,7 +24832,7 @@ pub fn electromagnetic_field_optimization(
         let r3 = RNG::next(current_rng)
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * emf * emf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // balance: settle toward the global best
@@ -25055,7 +24843,7 @@ pub fn electromagnetic_field_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * emf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25170,7 +24958,7 @@ pub fn gases_brownian_motion_optimization(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gbf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gbf * 0.34 + 0.38 {
         // turbulent rotation: swirl around a random reference molecule
@@ -25181,7 +24969,7 @@ pub fn gases_brownian_motion_optimization(
           let nv = xi[d] +
             r2 * gbf * (xr[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gbf * gbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // eddy collapse: settle toward the global best
@@ -25189,7 +24977,7 @@ pub fn gases_brownian_motion_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gbf * 0.09
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25300,13 +25088,13 @@ pub fn differential_search_algorithm(
           let nv = xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * dsf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < dsf * 0.30 + 0.42 {
         // adaptive migration: fine local step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * dsf * dsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // extreme migration: extrapolate beyond the super organism
@@ -25314,7 +25102,7 @@ pub fn differential_search_algorithm(
           let nv = best_pos[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * dsf * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25441,13 +25229,13 @@ pub fn gaining_sharing_knowledge(
             r2 * (xp[d] - xi[d]) +
             r3 * (xi[d] - xw[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * ksf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ksf * 0.32 + 0.42 {
         // refine: fine local step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * ksf * ksf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -25455,7 +25243,7 @@ pub fn gaining_sharing_knowledge(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ksf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25584,7 +25372,7 @@ pub fn adaptive_large_neighborhood_search(
         let r2 = RNG::next(current_rng)
         for d in 0..<dim {
           let nv = xi[d] + r1 * (2.0 * r2 - 1.0) * span * alnsF * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if op == 2 {
         // greedy repair: move toward the global best
@@ -25594,7 +25382,7 @@ pub fn adaptive_large_neighborhood_search(
           let nv = xi[d] +
             r1 * (best_pos[d] - xi[d]) +
             r2 * (2.0 * RNG::next(current_rng) - 1.0) * span * alnsF * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // peer repair: move toward a random peer
@@ -25607,7 +25395,7 @@ pub fn adaptive_large_neighborhood_search(
           let nv = xi[d] +
             r1 * (xp[d] - xi[d]) +
             r2 * (2.0 * RNG::next(current_rng) - 1.0) * span * alnsF * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25739,7 +25527,7 @@ pub fn social_group_optimization(
           let nv = 0.2 * xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sgf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sgf * 0.30 + 0.42 {
         // acquiring phase: learn from the best, retreat from the worst
@@ -25748,7 +25536,7 @@ pub fn social_group_optimization(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xi[d] - worst_pos[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * sgf * sgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // refine: settle toward the group best
@@ -25756,7 +25544,7 @@ pub fn social_group_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sgf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -25875,7 +25663,7 @@ pub fn atom_search_optimization(
           let nv = xi[d] +
             r2 * (xb[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * asf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < asf * 0.34 + 0.40 {
         // repulsion: retreat from a random worse atom
@@ -25889,7 +25677,7 @@ pub fn atom_search_optimization(
           let nv = xi[d] +
             r2 * asf * (xi[d] - xw[d]) +
             r3 * (2.0 * r4 - 1.0) * span * asf * asf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: drift toward the heaviest atom (global best)
@@ -25897,7 +25685,7 @@ pub fn atom_search_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * asf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26030,7 +25818,7 @@ pub fn balancing_composite_motion_optimization(
             0.35 * di[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bcf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < bcf * 0.33 + 0.40 {
         // social composite motion: momentum toward the global best
@@ -26039,13 +25827,13 @@ pub fn balancing_composite_motion_optimization(
             0.35 * di[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * bcf * bcf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // balance refine: fine local step
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * bcf * bcf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26167,13 +25955,13 @@ pub fn monkey_king_evolution(
           let nv = xi[d] +
             r2 * (xj[d] - xk[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mkf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < mkf * 0.31 + 0.41 {
         // restless wandering: fine local jitter that preserves diversity
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * mkf * mkf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // submit: contract toward the monkey king
@@ -26181,7 +25969,7 @@ pub fn monkey_king_evolution(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * mkf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26301,13 +26089,13 @@ pub fn red_fox_optimization(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xj[d] - xk[d]) +
             r4 * (2.0 * r5 - 1.0) * span * rff * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rff * 0.32 + 0.40 {
         // territory patrol: fine jitter keeps the pack spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * rff * rff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle in the den: contract toward the best
@@ -26315,7 +26103,7 @@ pub fn red_fox_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rff * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26444,13 +26232,13 @@ pub fn search_and_rescue_optimization(
             r2 * (mi[d] - xi[d]) +
             r3 * (xj[d] - xk[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * sarf * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sarf * 0.34 + 0.40 {
         // team patrol: fine jitter keeps the rescue team spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * sarf * sarf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // converge: contract toward the global best
@@ -26458,7 +26246,7 @@ pub fn search_and_rescue_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sarf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26577,13 +26365,13 @@ pub fn chameleon_swarm_algorithm(
           let nv = xi[d] +
             r2 * chf * (xp[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * chf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < chf * 0.32 + 0.40 {
         // eye rotation: fine jitter that keeps the swarm spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * chf * chf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // tongue attack: snap toward the global best
@@ -26591,7 +26379,7 @@ pub fn chameleon_swarm_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * chf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26712,13 +26500,13 @@ pub fn red_deer_algorithm(
             r2 * (xw[d] - xi[d]) +
             r3 * (xw[d] - xl[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * rdf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rdf * 0.33 + 0.39 {
         // harem patrol: fine jitter that keeps the herd spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * rdf * rdf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // mating gather: contract toward the strongest stag (global best)
@@ -26726,7 +26514,7 @@ pub fn red_deer_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rdf * 0.07
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -26848,13 +26636,13 @@ pub fn squirrel_search_algorithm(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * sqf * 0.15
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < sqf * 0.26 + 0.47 {
         // foraging jitter: fine step that keeps squirrels spread across trees
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * sqf * sqf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if RNG::next(current_rng) < 0.20 {
         // predator encounter: escape by random repositioning in the forest
@@ -26868,7 +26656,7 @@ pub fn squirrel_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * sqf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27008,13 +26796,13 @@ pub fn puma_optimizer(
             r2 * (xj[d] - xi[d]) +
             r3 * (xj[d] - xk[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * pumf * 0.12 * wi
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < pumf * 0.28 + 0.45 {
         // stalk: fine jitter that keeps the pride spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * pumf * pumf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // pounce: contract toward the global best
@@ -27022,7 +26810,7 @@ pub fn puma_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * pumf * 0.06 * wi
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27176,13 +26964,13 @@ pub fn starling_murmuration_optimizer(
             r2 * (wc[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * stmf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < stmf * 0.30 + 0.44 {
         // wing jitter: fine step that keeps the flock spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * stmf * stmf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -27190,7 +26978,7 @@ pub fn starling_murmuration_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * stmf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27309,13 +27097,13 @@ pub fn swordfish_optimization(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (best_pos[d] - prev_best[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * swf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < swf * 0.35 + 0.41 {
         // surface patrol: fine step that keeps the school spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * swf * swf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // deep dive: contract toward the global best
@@ -27323,7 +27111,7 @@ pub fn swordfish_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * swf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27442,13 +27230,13 @@ pub fn african_buffalo_optimization(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xm[d] - xi[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * abf * 0.14
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < abf * 0.32 + 0.44 {
         // grazing jitter: fine step that keeps the herd spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * abf * abf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -27456,7 +27244,7 @@ pub fn african_buffalo_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * abf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27576,13 +27364,13 @@ pub fn gannet_optimization(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * gnf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gnf * 0.34 + 0.41 {
         // wing jitter: fine step that keeps the flock spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * gnf * gnf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // underwater catch: contract toward the global best
@@ -27590,7 +27378,7 @@ pub fn gannet_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gnf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27729,13 +27517,13 @@ pub fn narwhal_optimizer(
             r2 * (pod[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * narf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < narf * 0.33 + 0.41 {
         // deep jitter: fine step that keeps the pod spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * narf * narf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // pod gather: contract toward the pod best
@@ -27743,7 +27531,7 @@ pub fn narwhal_optimizer(
           let nv = pod[d] +
             r2 * (xi[d] - pod[d]) +
             r3 * (2.0 * r4 - 1.0) * span * narf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -27898,13 +27686,13 @@ pub fn serval_optimization(
             r2 * (tgt[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * svf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < svf * 0.32 + 0.42 {
         // stalk: fine jitter that keeps the pride spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * svf * svf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // ambush: contract toward the current global best
@@ -27912,7 +27700,7 @@ pub fn serval_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * svf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28044,7 +27832,7 @@ pub fn chicken_swarm_optimization(
           r1 * (best_pos[d] - xi[d]) +
           r2 * (xo[d] - xi[d]) +
           r3 * (2.0 * RNG::next(current_rng) - 1.0) * span * csf * 0.12
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       pop[p] = cand
       let fv = evaluate(f, cand)
@@ -28074,7 +27862,7 @@ pub fn chicken_swarm_optimization(
           r1 * (xro[d] - xi[d]) +
           r2 * (best_pos[d] - xi[d]) +
           r3 * (2.0 * RNG::next(current_rng) - 1.0) * span * csf * 0.06
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       pop[p] = cand
       let fv = evaluate(f, cand)
@@ -28102,7 +27890,7 @@ pub fn chicken_swarm_optimization(
         let nv = xi[d] +
           stretch * (xm[d] - xi[d]) +
           r1 * (2.0 * RNG::next(current_rng) - 1.0) * span * csf * 0.05
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       pop[p] = cand
       let fv = evaluate(f, cand)
@@ -28232,21 +28020,21 @@ pub fn path_relinking(
             let nv = xi[d] +
               r3 * (tgt - xi[d]) +
               r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * prf * 0.13
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           for d in 0..<dim {
             let nv = xi[d] +
               r2 * (best_pos[d] - xi[d]) +
               r3 * (2.0 * r4 - 1.0) * span * prf * 0.13
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       } else if r1 < prf * 0.29 + 0.45 {
         // jitter: fine step that keeps the swarm spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * prf * prf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // converge: contract toward the current global best
@@ -28254,7 +28042,7 @@ pub fn path_relinking(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * prf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28399,13 +28187,13 @@ pub fn cockroach_swarm_optimization(
             r2 * (xnb[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * crf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < crf * 0.31 + 0.41 {
         // dispersion: fine jitter that keeps the swarm spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * crf * crf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -28413,7 +28201,7 @@ pub fn cockroach_swarm_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * crf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28540,13 +28328,13 @@ pub fn jellyfish_search_optimizer(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * jf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.5 {
         // passive motion: fine jitter around itself, keeps the bloom spread
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * jf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // active motion: contract toward the global best
@@ -28554,7 +28342,7 @@ pub fn jellyfish_search_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * jf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28689,13 +28477,13 @@ pub fn water_strider_algorithm(
             r2 * (xbetter[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * wsf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < wsf * 0.33 + 0.42 {
         // ripple jitter: fine step that keeps the pond spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * wsf * wsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -28703,7 +28491,7 @@ pub fn water_strider_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * wsf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28816,7 +28604,7 @@ pub fn sea_horse_optimizer(
           let nv = xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             r3 * (2.0 * r4 - 1.0) * span * shf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < shf * 0.31 + 0.45 {
         // heavy-tailed drift: rare long jumps keep the shoal exploring
@@ -28828,7 +28616,7 @@ pub fn sea_horse_optimizer(
         for d in 0..<dim {
           let nv = xi[d] +
             step * (2.0 * RNG::next(current_rng) - 1.0) * span * shf * 0.03
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // homing: contract toward the global best
@@ -28836,7 +28624,7 @@ pub fn sea_horse_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * shf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -28962,13 +28750,13 @@ pub fn wildebeest_herd_optimization(
             r2 * (pred - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * whf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < whf * 0.35 + 0.40 {
         // graze jitter: fine step that keeps the herd spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * whf * whf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // rejoin herd: contract toward the champion
@@ -28976,7 +28764,7 @@ pub fn wildebeest_herd_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * whf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -29113,13 +28901,13 @@ pub fn owl_optimization(
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * owf * 0.11 +
             0.25 * di[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < owf * 0.37 + 0.39 {
         // auditory jitter: fine step that keeps the roost spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * owf * owf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // swoop: contract toward the prey (global best)
@@ -29127,7 +28915,7 @@ pub fn owl_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * owf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -29279,13 +29067,13 @@ pub fn raven_roosting_optimization(
             r2 * (xref[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * rrf * 0.13
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < rrf * 0.36 + 0.40 {
         // roost jitter: fine step that keeps the flock spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * rrf * rrf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the global best
@@ -29293,7 +29081,7 @@ pub fn raven_roosting_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * rrf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -29455,13 +29243,13 @@ pub fn sailfish_optimizer(
             r2 * (xref[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * saf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < saf * 0.31 + 0.43 {
         // patrol jitter: fine step that keeps the school spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * saf * saf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // strike home: contract toward the global best
@@ -29469,7 +29257,7 @@ pub fn sailfish_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * saf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -29591,13 +29379,13 @@ pub fn giza_pyramids_construction(
             r2 * (mid - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * gpf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < gpf * 0.34 + 0.43 {
         // worker wander: fine step that keeps the crew spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * gpf * gpf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // ascent: contract toward the apex (global best)
@@ -29605,7 +29393,7 @@ pub fn giza_pyramids_construction(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * gpf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -29731,13 +29519,13 @@ pub fn social_ski_driver(
             r2 * (pb[d] - xi[d]) +
             r3 * (mid - xi[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * ssf * 0.11
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ssf * 0.36 + 0.41 {
         // drift: fine step that keeps the track spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * ssf * ssf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // finish: contract toward the global best
@@ -29745,7 +29533,7 @@ pub fn social_ski_driver(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ssf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -29876,13 +29664,13 @@ pub fn fitness_dependent_optimizer(
             stride * fdf * r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * fdf * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.75 {
         // roost jitter: fine step that keeps the swarm spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * fdf * fdf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the champion
@@ -29890,7 +29678,7 @@ pub fn fitness_dependent_optimizer(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * fdf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -30024,13 +29812,13 @@ pub fn cuttlefish_optimization(
             r2 * (best_pos[d] - mirror) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * ctf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < ctf * 0.30 + 0.44 {
         // visibility jitter: fine step that keeps the reef spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * ctf * ctf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the champion
@@ -30038,7 +29826,7 @@ pub fn cuttlefish_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * ctf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -30164,7 +29952,7 @@ pub fn orca_predation_algorithm(
             let nv = xi[d] +
               r2 * (best_pos[d] - xi[d]) +
               r3 * (2.0 * r4 - 1.0) * span * opf * 0.06
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           // herding sweep: explore with a differential kick
@@ -30178,7 +29966,7 @@ pub fn orca_predation_algorithm(
             let nv = xi[d] +
               r2 * (xp[d] - xq[d]) +
               r3 * (2.0 * r4 - 1.0) * span * opf * 0.10
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       } else if r1 < 0.90 {
@@ -30194,7 +29982,7 @@ pub fn orca_predation_algorithm(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * opf * 0.08
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // break away: large random repositioning keeps the pod exploring
@@ -30202,7 +29990,7 @@ pub fn orca_predation_algorithm(
           let nv = xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             (2.0 * r3 - 1.0) * span * opf * 0.20
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -30334,7 +30122,7 @@ pub fn arctic_puffin_optimization(
           let nv = xi[d] +
             r2 * (xp[d] - xq[d]) +
             r3 * (2.0 * r4 - 1.0) * span * puf * 0.12 * dscale[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < puf * 0.33 + 0.40 {
         // dive: fold toward the champion with dimension-scaled jitter
@@ -30342,13 +30130,13 @@ pub fn arctic_puffin_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * puf * 0.06 * dscale[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // surface jitter: fine step that keeps the colony spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * puf * puf * dscale[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -30474,7 +30262,7 @@ pub fn wolf_pack_algorithm(
         // scouting: independent random step on every coordinate
         for d in 0..<dim {
           let nv = xi[d] + (2.0 * r2 - 1.0) * span * wpf * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < wpf * 0.33 + 0.40 {
         // calling: the lead wolf summons the pack, plus a differential kick
@@ -30489,7 +30277,7 @@ pub fn wolf_pack_algorithm(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * wpf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // besieging: close in on the champion with small steps
@@ -30497,7 +30285,7 @@ pub fn wolf_pack_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * wpf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -30613,13 +30401,13 @@ pub fn raccoon_optimization(
         for d in 0..<dim {
           let mirror = best_pos[d] + xr[d] - xi[d]
           let nv = mirror + r2 * (2.0 * r3 - 1.0) * span * raf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < raf * 0.34 + 0.42 {
         // paw jitter: fine step that keeps the band spread out
         for d in 0..<dim {
           let nv = xi[d] + r2 * (2.0 * r3 - 1.0) * span * raf * raf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // settle: contract toward the champion
@@ -30627,7 +30415,7 @@ pub fn raccoon_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * raf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -30741,7 +30529,7 @@ pub fn monkey_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             r3 * (2.0 * r4 - 1.0) * span * msf * msf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < msf * 0.36 + 0.38 {
         // watch-jump: leap toward the champion with a differential kick
@@ -30756,7 +30544,7 @@ pub fn monkey_search_algorithm(
             r2 * (best_pos[d] - xi[d]) +
             r3 * (xp[d] - xq[d]) +
             r4 * (2.0 * RNG::next(current_rng) - 1.0) * span * msf * 0.10
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // somersault: large leap blended toward the champion
@@ -30764,7 +30552,7 @@ pub fn monkey_search_algorithm(
           let nv = xi[d] +
             r2 * (best_pos[d] - xi[d]) +
             (2.0 * r3 - 1.0) * span * msf * 0.25
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -30902,12 +30690,12 @@ pub fn bird_swarm_algorithm(
           if r2 < 0.30 {
             for d in 0..<dim {
               let nv = xi[d] + 1.5 * r3 * (pbest[i][d] - xi[d]) * bsf
-              cand.push(max(bounds.min, min(bounds.max, nv)))
+              cand.push(bounds.clamp(nv))
             }
           } else {
             for d in 0..<dim {
               let nv = xi[d] + 2.0 * r3 * (best_pos[d] - xi[d]) * bsf
-              cand.push(max(bounds.min, min(bounds.max, nv)))
+              cand.push(bounds.clamp(nv))
             }
           }
         } else {
@@ -30917,7 +30705,7 @@ pub fn bird_swarm_algorithm(
             let a1 = @math.exp(-mean_fit / (fits[i] + 1.0e-9)) * 0.5
             for d in 0..<dim {
               let nv = xi[d] + a1 * r2 * (mean_pos[d] - xi[d]) * bsf
-              cand.push(max(bounds.min, min(bounds.max, nv)))
+              cand.push(bounds.clamp(nv))
             }
           } else {
             let a2 = @math.exp(-gap / (mean_fit + 1.0e-9)) * 0.5
@@ -30925,7 +30713,7 @@ pub fn bird_swarm_algorithm(
               let nv = xi[d] -
                 a2 * r2 * (mean_pos[d] - xi[d]) * bsf +
                 r3 * (2.0 * RNG::next(current_rng) - 1.0) * span * 0.02 * bsf
-              cand.push(max(bounds.min, min(bounds.max, nv)))
+              cand.push(bounds.clamp(nv))
             }
           }
         }
@@ -30935,7 +30723,7 @@ pub fn bird_swarm_algorithm(
           let nv = xi[d] +
             (best_pos[d] - xi[d]) * (0.5 + r2) * bsf +
             r3 * (2.0 * RNG::next(current_rng) - 1.0) * span * 0.15 * bsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -31065,7 +30853,7 @@ pub fn tree_growth_algorithm(
             2.0 * r1 * tgf * (best_pos[d] - xi[d]) +
             0.5 * r3 * (xj[d] - xk[d]) * tgf +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.04 * tgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if rank[i] < pop_size - n_crowded {
         // water absorption: local exploration around the better of two trees
@@ -31077,7 +30865,7 @@ pub fn tree_growth_algorithm(
             0.9 * r1 * tgf * (xj[d] - xi[d]) +
             0.3 * tgf * (best_pos[d] - xi[d]) +
             (2.0 * r3 - 1.0) * span * 0.08 * tgf * tgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // competition: a crowded-out tree is replaced by a seedling that is a
@@ -31087,7 +30875,7 @@ pub fn tree_growth_algorithm(
           let nv = 0.5 * seedling[d] +
             0.5 * best_pos[d] +
             (2.0 * r2 - 1.0) * span * 0.03 * tgf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -31215,13 +31003,13 @@ pub fn plant_propagation_algorithm(
             let nv = xi[d] +
               w * (best_pos[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * reach * 0.25
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           // runner in a random direction
           for d in 0..<dim {
             let nv = xi[d] + (2.0 * RNG::next(current_rng) - 1.0) * reach
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
         let fv = evaluate(f, cand)
@@ -31345,7 +31133,7 @@ pub fn honey_bee_mating_optimization(
           let nv = best_pos[d] +
             w * (xi[d] - best_pos[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * speed
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // worker patrol: weak pull toward the queen plus a fine jitter
@@ -31353,7 +31141,7 @@ pub fn honey_bee_mating_optimization(
           let nv = xi[d] +
             0.35 * r2 * (best_pos[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.02 * speed
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -31474,7 +31262,7 @@ pub fn crayfish_optimization(
             1.8 * cof * (xfood[d] - xi[d]) +
             0.4 * r3 * cof * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.012 * cof
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.45 + p_resort {
         // summer resort: contract toward the cave (global best)
@@ -31482,7 +31270,7 @@ pub fn crayfish_optimization(
           let nv = xi[d] +
             1.8 * cof * (best_pos[d] - xi[d]) +
             (2.0 * r2 - 1.0) * span * 0.010 * cof
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // competition: winner refines, loser retreats from its rival
@@ -31493,7 +31281,7 @@ pub fn crayfish_optimization(
             let nv = xi[d] +
               0.8 * cof * (best_pos[d] - xi[d]) +
               (2.0 * r3 - 1.0) * span * 0.010 * cof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           for d in 0..<dim {
@@ -31501,7 +31289,7 @@ pub fn crayfish_optimization(
               0.4 * cof * (best_pos[d] - xi[d]) -
               0.3 * r2 * cof * (xj[d] - xi[d]) +
               (2.0 * r3 - 1.0) * span * 0.010 * cof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       }
@@ -31621,7 +31409,7 @@ pub fn queuing_search_algorithm(
           let nv = xi[d] +
             1.4 * qsf * (best_pos[d] - xi[d]) +
             (2.0 * r2 - 1.0) * span * 0.03 * qsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.55 {
         // join the queue: move toward the assigned window leader
@@ -31635,7 +31423,7 @@ pub fn queuing_search_algorithm(
             1.5 * qsf * (leader[d] - xi[d]) +
             0.7 * r2 * qsf * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * qsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         // waiting: usually a fine jitter, occasionally a queue jump into a
         // fresh region so the search can escape multi-modal traps
@@ -31643,12 +31431,12 @@ pub fn queuing_search_algorithm(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.35 * qsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         for d in 0..<dim {
           let nv = xi[d] + (2.0 * r3 - 1.0) * span * 0.12 * qsf * qsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -31764,7 +31552,7 @@ pub fn starfish_optimization(
             0.45 * sff * (best_pos[d] - xi[d]) +
             0.35 * r2 * sff * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.08 * sff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.85 {
         // regeneration: only a random subset of the dimensions regrows
@@ -31774,7 +31562,7 @@ pub fn starfish_optimization(
             let nv = xi[d] +
               2.0 * sff * (best_pos[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.015 * sff
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           } else {
             cand.push(xi[d])
           }
@@ -31784,13 +31572,13 @@ pub fn starfish_optimization(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.30 * sff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.05 * sff * sff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -31920,7 +31708,7 @@ pub fn tiger_beetle_optimization(
             0.3 * tbf * (best_pos[d] - xi[d]) +
             0.4 * r2 * tbf * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * tbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         chased = true
       } else if r1 < 0.85 {
@@ -31928,7 +31716,7 @@ pub fn tiger_beetle_optimization(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.08 * tbf * tbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // relocate: pick a fresh prey and lunge toward it
@@ -31939,7 +31727,7 @@ pub fn tiger_beetle_optimization(
           let nv = xi[d] +
             (xp[d] - xi[d]) * (0.3 + 0.6 * r3) * tbf +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10 * tbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32062,12 +31850,12 @@ pub fn lyrebird_optimization(
             let nv = xi[d] +
               1.1 * lbf * (tutor[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.08 * lbf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           } else {
             let nv = xi[d] +
               0.9 * lbf * (best_pos[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.04 * lbf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       } else if r1 < 0.80 {
@@ -32078,7 +31866,7 @@ pub fn lyrebird_optimization(
           let nv = xi[d] +
             0.5 * r2 * lbf * (xi[d] - xt[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * lbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // refine: a fine jitter around the global best
@@ -32086,7 +31874,7 @@ pub fn lyrebird_optimization(
           let nv = xi[d] +
             1.3 * lbf * (best_pos[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.02 * lbf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32207,7 +31995,7 @@ pub fn social_emotional_optimization(
             1.6 * esf * (best_pos[d] - xi[d]) +
             0.45 * r2 * esf * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.05 * esf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // defensive behavior: retreat from a random peer
@@ -32218,7 +32006,7 @@ pub fn social_emotional_optimization(
             0.6 * r2 * esf * (xi[d] - xj[d]) +
             0.2 * esf * (best_pos[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * esf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32354,7 +32142,7 @@ pub fn guineafowl_optimization(
           let nv = xi[d] +
             1.0 * gff * (xi[d] - centroid[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.20 * gff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.65 {
         // forage: head for the best feeding spot
@@ -32367,14 +32155,14 @@ pub fn guineafowl_optimization(
             1.5 * gff * (best_pos[d] - xi[d]) +
             0.45 * r2 * gff * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * gff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.85 {
         // patrol: a fine jitter keeps the flock diverse
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.05 * gff * gff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // regroup: drift back toward the flock centre
@@ -32382,7 +32170,7 @@ pub fn guineafowl_optimization(
           let nv = xi[d] +
             0.8 * gff * (centroid[d] - xi[d]) +
             (2.0 * r2 - 1.0) * span * 0.03 * gff
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32503,7 +32291,7 @@ pub fn dolphin_optimization(
         // echo search: probe inside the individual sonar radius
         for d in 0..<dim {
           let nv = xi[d] + (2.0 * RNG::next(current_rng) - 1.0) * radius[i]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // strongest echo: head toward the champion
@@ -32516,7 +32304,7 @@ pub fn dolphin_optimization(
             1.4 * dsf * (best_pos[d] - xi[d]) +
             0.35 * r2 * dsf * (xj[d] - xk[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * dsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32611,17 +32399,13 @@ pub fn beetle_antennae_search(
     let step = span * 0.20 * heat
     let x_left : Array[Double] = []
     for di in 0..<dim {
-      x_left.push(
-        max(bounds.min, min(bounds.max, x[di] + antenna * d[di] / nrm)),
-      )
+      x_left.push(bounds.clamp(x[di] + antenna * d[di] / nrm))
     }
     let fl = evaluate(f, x_left)
     evaluations = evaluations + 1
     let x_right : Array[Double] = []
     for di in 0..<dim {
-      x_right.push(
-        max(bounds.min, min(bounds.max, x[di] - antenna * d[di] / nrm)),
-      )
+      x_right.push(bounds.clamp(x[di] - antenna * d[di] / nrm))
     }
     let fr = evaluate(f, x_right)
     evaluations = evaluations + 1
@@ -32631,9 +32415,7 @@ pub fn beetle_antennae_search(
     if evaluations < max_evals {
       let cand : Array[Double] = []
       for di in 0..<dim {
-        cand.push(
-          max(bounds.min, min(bounds.max, x[di] + sgn * step * d[di] / nrm)),
-        )
+        cand.push(bounds.clamp(x[di] + sgn * step * d[di] / nrm))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -32649,12 +32431,8 @@ pub fn beetle_antennae_search(
       let cand : Array[Double] = []
       for di in 0..<dim {
         cand.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              x[di] + (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * heat,
-            ),
+          bounds.clamp(
+            x[di] + (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * heat,
           ),
         )
       }
@@ -32770,7 +32548,7 @@ pub fn mantis_search_algorithm(
               0.9 * mnf * (best_pos[d] - xi[d]) +
               0.22 * mnf * (xj[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.11 * mnf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           // loser is assimilated: relocate straight into the winner's
@@ -32786,7 +32564,7 @@ pub fn mantis_search_algorithm(
               0.40 * mnf * (xj[d] - xi[d]) +
               0.3 * (xp[d] - xq[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.11 * mnf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       } else if r1 < 0.71 {
@@ -32794,7 +32572,7 @@ pub fn mantis_search_algorithm(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * mnf * mnf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // egg case: contract around the global best
@@ -32803,7 +32581,7 @@ pub fn mantis_search_algorithm(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * mnf * 0.05
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -32914,7 +32692,7 @@ pub fn earthworm_optimization(
           let nv = base +
             0.4 * ewf * (best_pos[d] - base) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.08 * ewf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.67 {
         // jumping diffusion: relocate wholesale to a fresh point
@@ -32929,7 +32707,7 @@ pub fn earthworm_optimization(
           let nv = best_pos[d] +
             r2 * (xi[d] - best_pos[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * ewf * 0.06
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -33059,7 +32837,7 @@ pub fn group_search_optimization(
       let pt : Array[Double] = []
       for d in 0..<dim {
         let nv = pop[pidx][d] + step * (cphi * heading[d] + sgn * u[d])
-        pt.push(max(bounds.min, min(bounds.max, nv)))
+        pt.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, pt)
       evaluations = evaluations + 1
@@ -33109,7 +32887,7 @@ pub fn group_search_optimization(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.25 * gsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // scrounger: area-copy the producer's position with jitter
@@ -33117,7 +32895,7 @@ pub fn group_search_optimization(
           let nv = xi[d] +
             RNG::next(current_rng) * (prod_pos[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * gsf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -33235,7 +33013,7 @@ pub fn forest_optimization(
           } else {
             xi[k]
           }
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv0 = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -33263,7 +33041,7 @@ pub fn forest_optimization(
             1.2 * forf * (best_pos[d] - xi[d]) +
             0.3 * (xj[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10 * forf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if age[i] >= 8 {
         // dead tree: replace by a random sapling or one near the champion
@@ -33277,7 +33055,7 @@ pub fn forest_optimization(
           for d in 0..<dim {
             let nv = best_pos[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.05 * forf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
       } else {
@@ -33285,7 +33063,7 @@ pub fn forest_optimization(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * forf * forf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       if adopt {
@@ -33410,7 +33188,7 @@ pub fn chemical_reaction_optimization(
           for d in 0..<dim {
             let nv = xi[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.12 * chf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
           let fp = evaluate(f, cand)
           evaluations = evaluations + 1
@@ -33432,7 +33210,7 @@ pub fn chemical_reaction_optimization(
           let cand : Array[Double] = []
           for d in 0..<dim {
             let nv = xi[d] + w * (xj[d] - xi[d])
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
           let fp = evaluate(f, cand)
           evaluations = evaluations + 1
@@ -33451,7 +33229,7 @@ pub fn chemical_reaction_optimization(
           for d in 0..<dim {
             let nv = xi[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.30 * chf
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
           final_pos = cand
           final_fit = evaluate(f, cand)
@@ -33465,7 +33243,7 @@ pub fn chemical_reaction_optimization(
           let cand : Array[Double] = []
           for d in 0..<dim {
             let nv = (xi[d] + xj[d]) * 0.5
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
           final_pos = cand
           final_fit = evaluate(f, cand)
@@ -33581,7 +33359,7 @@ pub fn student_psychological_optimization(
             0.9 * spf * (best_pos[d] - xi[d]) +
             0.3 * (xp[d] - xq[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.09 * spf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else if r1 < 0.81 {
         // ordinary student: absorb only a random fraction of the top
@@ -33596,14 +33374,14 @@ pub fn student_psychological_optimization(
             w * (best_pos[d] - xi[d]) +
             wj * (xj[d] - xi[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.09 * spf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // playful student: just fooling around with wide random walks
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.30 * spf
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       pop[i] = cand
@@ -33720,7 +33498,7 @@ pub fn parallel_tempering_optimization(
         let nv = xi[d] +
           pull * (best_pos[d] - xi[d]) +
           (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fp = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -33876,7 +33654,7 @@ pub fn comprehensive_learning_pso(
         let nv = xi[d] +
           0.65 * clf * (ex[d] - xi[d]) +
           (2.0 * RNG::next(current_rng) - 1.0) * span * 0.08 * clf
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -33989,11 +33767,7 @@ pub fn bfgs_optimizer(
     for d in 0..<dim {
       let xt : Array[Double] = []
       for k in 0..<dim {
-        let v = if k == d {
-          max(bounds.min, min(bounds.max, x[k] + grad_h))
-        } else {
-          x[k]
-        }
+        let v = if k == d { bounds.clamp(x[k] + grad_h) } else { x[k] }
         xt.push(v)
       }
       g[d] = (evaluate(f, xt) - fx) / grad_h
@@ -34039,7 +33813,7 @@ pub fn bfgs_optimizer(
         trial = []
         for d in 0..<dim {
           let nv = x[d] + alpha * p[d]
-          trial.push(max(bounds.min, min(bounds.max, nv)))
+          trial.push(bounds.clamp(nv))
         }
         f_trial = evaluate(f, trial)
         evaluations = evaluations + 1
@@ -34062,7 +33836,7 @@ pub fn bfgs_optimizer(
           let nv = x[d] +
             0.5 * (best_pos[d] - x[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-          esc.push(max(bounds.min, min(bounds.max, nv)))
+          esc.push(bounds.clamp(nv))
         }
         let fe = evaluate(f, esc)
         evaluations = evaluations + 1
@@ -34092,11 +33866,7 @@ pub fn bfgs_optimizer(
         for d in 0..<dim {
           let xt : Array[Double] = []
           for k in 0..<dim {
-            let v = if k == d {
-              max(bounds.min, min(bounds.max, x[k] + grad_h))
-            } else {
-              x[k]
-            }
+            let v = if k == d { bounds.clamp(x[k] + grad_h) } else { x[k] }
             xt.push(v)
           }
           g[d] = (evaluate(f, xt) - fx) / grad_h
@@ -34123,7 +33893,7 @@ pub fn bfgs_optimizer(
           let xt : Array[Double] = []
           for k in 0..<dim {
             let v = if k == d {
-              max(bounds.min, min(bounds.max, trial[k] + grad_h))
+              bounds.clamp(trial[k] + grad_h)
             } else {
               trial[k]
             }
@@ -34271,7 +34041,7 @@ pub fn extremal_optimization(
     for d in 0..<dim {
       let nv = pop[w2][d] +
         (2.0 * RNG::next(current_rng) - 1.0) * span * 0.36 * eof
-      seed_w.push(max(bounds.min, min(bounds.max, nv)))
+      seed_w.push(bounds.clamp(nv))
     }
     pop[w1] = seed_w
     let f_w = evaluate(f, seed_w)
@@ -34290,7 +34060,7 @@ pub fn extremal_optimization(
       for d in 0..<dim {
         let nv = xn[d] +
           (2.0 * RNG::next(current_rng) - 1.0) * span * 0.12 * eof
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       pop[nb_idx] = cand
       let fv = evaluate(f, cand)
@@ -34327,14 +34097,14 @@ pub fn extremal_optimization(
               0.9 * eof * (best_pos[d] - xi[d]) +
               0.45 * (xj[d] - xk[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10 * eof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else if r1 < 0.75 {
           // fine local step
           for d in 0..<dim {
             let nv = xi[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * eof * eof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           // contract toward the global best
@@ -34343,7 +34113,7 @@ pub fn extremal_optimization(
             let nv = best_pos[d] +
               r2 * (xi[d] - best_pos[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * eof * 0.04
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
         pop[i] = cand
@@ -34480,7 +34250,7 @@ pub fn self_organizing_migration(
             let nv = xi[d] +
               t * prt[d] * (leader[d] - xi[d]) +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.06 * sof * t
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
           let fv = evaluate(f, cand)
           evaluations = evaluations + 1
@@ -34501,7 +34271,7 @@ pub fn self_organizing_migration(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * sof * sof
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -34607,7 +34377,7 @@ pub fn stochastic_diffusion_search(
         for d in 0..<dim {
           let nv = xi[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.16 * sof
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -34631,14 +34401,14 @@ pub fn stochastic_diffusion_search(
           for d in 0..<dim {
             let nv = xj[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.025 * sof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         } else {
           // no better hypothesis to spread: fine jitter keeps diversity alive
           for d in 0..<dim {
             let nv = xi[d] +
               (2.0 * RNG::next(current_rng) - 1.0) * span * 0.09 * sof * sof
-            cand.push(max(bounds.min, min(bounds.max, nv)))
+            cand.push(bounds.clamp(nv))
           }
         }
         let fv = evaluate(f, cand)
@@ -34752,7 +34522,7 @@ pub fn dual_annealing(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = x[d] + (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -34783,13 +34553,7 @@ pub fn dual_annealing(
           let rc : Array[Double] = []
           for k in 0..<dim {
             let v = if k == d {
-              max(
-                bounds.min,
-                min(
-                  bounds.max,
-                  x[k] + (2.0 * RNG::next(current_rng) - 1.0) * lstep,
-                ),
-              )
+              bounds.clamp(x[k] + (2.0 * RNG::next(current_rng) - 1.0) * lstep)
             } else {
               x[k]
             }
@@ -34905,7 +34669,7 @@ pub fn simulated_quantum_annealing(
           let nv = x[d] +
             tunnel +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * decay
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       } else {
         // classical thermal fluctuation with a decaying bias to the best
@@ -34914,7 +34678,7 @@ pub fn simulated_quantum_annealing(
           let nv = x[d] +
             pull * (best_pos[d] - x[d]) +
             (2.0 * RNG::next(current_rng) - 1.0) * span * (0.20 * decay + 0.01)
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
       }
       let fv = evaluate(f, cand)
@@ -35027,11 +34791,7 @@ pub fn cobyla_optimizer(
         }
         let probe : Array[Double] = []
         for k in 0..<dim {
-          let v = if k == d {
-            max(bounds.min, min(bounds.max, x[k] + h))
-          } else {
-            x[k]
-          }
+          let v = if k == d { bounds.clamp(x[k] + h) } else { x[k] }
           probe.push(v)
         }
         let fv = evaluate(f, probe)
@@ -35053,7 +34813,7 @@ pub fn cobyla_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.20
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35071,7 +34831,7 @@ pub fn cobyla_optimizer(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let nv = x[d] - scale * g[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35100,7 +34860,7 @@ pub fn cobyla_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.12
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35220,7 +34980,7 @@ pub fn nested_sampling(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = xj[d] + (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -35242,7 +35002,7 @@ pub fn nested_sampling(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = best_pos[d] + (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -35358,11 +35118,7 @@ pub fn mesh_adaptive_direct_search(
           let step = if sg == 0 { mesh } else { -mesh }
           let cand : Array[Double] = []
           for k in 0..<dim {
-            let v = if k == d {
-              max(bounds.min, min(bounds.max, x[k] + step))
-            } else {
-              x[k]
-            }
+            let v = if k == d { bounds.clamp(x[k] + step) } else { x[k] }
             cand.push(v)
           }
           let fv = evaluate(f, cand)
@@ -35392,7 +35148,7 @@ pub fn mesh_adaptive_direct_search(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let v = x[d] + mesh * dir[d] / safe
-          cand.push(max(bounds.min, min(bounds.max, v)))
+          cand.push(bounds.clamp(v))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35420,7 +35176,7 @@ pub fn mesh_adaptive_direct_search(
         let kick = span * 0.20
         for d in 0..<dim {
           let nv = best_pos[d] + (2.0 * RNG::next(current_rng) - 1.0) * kick
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35531,11 +35287,7 @@ pub fn newuoa_optimizer(
         }
         let plus : Array[Double] = []
         for k in 0..<dim {
-          let v = if k == d {
-            max(bounds.min, min(bounds.max, x[k] + h))
-          } else {
-            x[k]
-          }
+          let v = if k == d { bounds.clamp(x[k] + h) } else { x[k] }
           plus.push(v)
         }
         let fp = evaluate(f, plus)
@@ -35543,11 +35295,7 @@ pub fn newuoa_optimizer(
         seg_used = seg_used + 1
         let minus : Array[Double] = []
         for k in 0..<dim {
-          let v = if k == d {
-            max(bounds.min, min(bounds.max, x[k] - h))
-          } else {
-            x[k]
-          }
+          let v = if k == d { bounds.clamp(x[k] - h) } else { x[k] }
           minus.push(v)
         }
         let fm = evaluate(f, minus)
@@ -35572,7 +35320,7 @@ pub fn newuoa_optimizer(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = x[d] + scale * step[d]
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -35596,7 +35344,7 @@ pub fn newuoa_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.15
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -35712,7 +35460,7 @@ pub fn population_annealing(
         let nv = xi[d] +
           pull * (best_pos[d] - xi[d]) +
           (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -35766,7 +35514,7 @@ pub fn population_annealing(
         for d in 0..<dim {
           let nv = parent[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.04 * decay
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         newpop.push(cand)
       }
@@ -35900,7 +35648,7 @@ pub fn opt_ainet(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let nv = xi[d] + (2.0 * RNG::next(current_rng) - 1.0) * mut_scale
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -36070,7 +35818,7 @@ pub fn exponential_natural_evolution_strategy(
       }
       let x : Array[Double] = []
       for d in 0..<dim {
-        x.push(max(bounds.min, min(bounds.max, mu[d] + sigma * az[d])))
+        x.push(bounds.clamp(mu[d] + sigma * az[d]))
       }
       let fx = evaluate(f, x)
       evaluations = evaluations + 1
@@ -36140,7 +35888,7 @@ pub fn exponential_natural_evolution_strategy(
       agmu.push(s)
     }
     for d in 0..<dim {
-      mu[d] = max(bounds.min, min(bounds.max, mu[d] + eta_mu * sigma * agmu[d]))
+      mu[d] = bounds.clamp(mu[d] + eta_mu * sigma * agmu[d])
     }
     let am : Array[Double] = []
     for _i in 0..<(dim * dim) {
@@ -36257,7 +36005,7 @@ pub fn demon_algorithm(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = x[d] + (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -36298,7 +36046,7 @@ pub fn demon_algorithm(
         for d in 0..<dim {
           let nv = x[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.03 * decay
-          reheat.push(max(bounds.min, min(bounds.max, nv)))
+          reheat.push(bounds.clamp(nv))
         }
         let ff = evaluate(f, reheat)
         evaluations = evaluations + 1
@@ -36316,7 +36064,7 @@ pub fn demon_algorithm(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-          jump.push(max(bounds.min, min(bounds.max, nv)))
+          jump.push(bounds.clamp(nv))
         }
         let fj = evaluate(f, jump)
         evaluations = evaluations + 1
@@ -36452,16 +36200,8 @@ pub fn multilevel_coordinate_search(
       let left : Array[Double] = []
       let right : Array[Double] = []
       for k in 0..<dim {
-        let lv = if k == d {
-          max(bounds.min, min(bounds.max, base[k] - half))
-        } else {
-          base[k]
-        }
-        let rv = if k == d {
-          max(bounds.min, min(bounds.max, base[k] + half))
-        } else {
-          base[k]
-        }
+        let lv = if k == d { bounds.clamp(base[k] - half) } else { base[k] }
+        let rv = if k == d { bounds.clamp(base[k] + half) } else { base[k] }
         left.push(lv)
         right.push(rv)
       }
@@ -36641,7 +36381,7 @@ pub fn wang_landau_sampling(
       let cand : Array[Double] = []
       for d in 0..<dim {
         let nv = x[d] + (2.0 * RNG::next(current_rng) - 1.0) * step
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -36839,7 +36579,7 @@ pub fn lshade_algorithm(
         let mutant = population[i][j] +
           f_i * (pbest[j] - population[i][j]) +
           f_i * (population[r1][j] - r2_pos[j])
-        let clamped = max(bounds.min, min(bounds.max, mutant))
+        let clamped = bounds.clamp(mutant)
         if RNG::next(current_rng) < cr_i || j == jrand {
           trial.push(clamped)
         } else {
@@ -37005,7 +36745,7 @@ pub fn one_plus_one_evolution_strategy(
       for d in 0..<dim {
         let z = box_muller(RNG::next(current_rng), RNG::next(current_rng))
         let nv = x[d] + sigma * z
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       }
       let fv = evaluate(f, cand)
       evaluations = evaluations + 1
@@ -37039,7 +36779,7 @@ pub fn one_plus_one_evolution_strategy(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-          jump.push(max(bounds.min, min(bounds.max, nv)))
+          jump.push(bounds.clamp(nv))
         }
         let fj = evaluate(f, jump)
         evaluations = evaluations + 1
@@ -37221,8 +36961,8 @@ pub fn praxis_optimizer(
         let plus : Array[Double] = []
         let minus : Array[Double] = []
         for d in 0..<dim {
-          plus.push(max(bounds.min, min(bounds.max, x[d] + si * v[d])))
-          minus.push(max(bounds.min, min(bounds.max, x[d] - si * v[d])))
+          plus.push(bounds.clamp(x[d] + si * v[d]))
+          minus.push(bounds.clamp(x[d] - si * v[d]))
         }
         let fp = evaluate(f, plus)
         evaluations = evaluations + 1
@@ -37248,7 +36988,7 @@ pub fn praxis_optimizer(
           if evaluations < max_evals && t < 1.8 * si && t > -1.8 * si {
             let cand : Array[Double] = []
             for d in 0..<dim {
-              cand.push(max(bounds.min, min(bounds.max, x[d] + t * v[d])))
+              cand.push(bounds.clamp(x[d] + t * v[d]))
             }
             let fv = evaluate(f, cand)
             evaluations = evaluations + 1
@@ -37311,7 +37051,7 @@ pub fn praxis_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.05
-          jump.push(max(bounds.min, min(bounds.max, nv)))
+          jump.push(bounds.clamp(nv))
         }
         let fj = evaluate(f, jump)
         evaluations = evaluations + 1
@@ -37475,8 +37215,8 @@ fn bobyqa_build_model(
     for k in 0..<dim {
       let v = x[k]
       if k == d {
-        xp.push(max(bounds.min, min(bounds.max, v + h)))
-        xm.push(max(bounds.min, min(bounds.max, v - h)))
+        xp.push(bounds.clamp(v + h))
+        xm.push(bounds.clamp(v - h))
       } else {
         xp.push(v)
         xm.push(v)
@@ -37507,26 +37247,10 @@ fn bobyqa_build_model(
         let xmm : Array[Double] = []
         for k in 0..<dim {
           let v = x[k]
-          let pi = if k == i {
-            max(bounds.min, min(bounds.max, v + h))
-          } else {
-            v
-          }
-          let mi = if k == i {
-            max(bounds.min, min(bounds.max, v - h))
-          } else {
-            v
-          }
-          let pj = if k == j {
-            max(bounds.min, min(bounds.max, v + h))
-          } else {
-            v
-          }
-          let mj = if k == j {
-            max(bounds.min, min(bounds.max, v - h))
-          } else {
-            v
-          }
+          let pi = if k == i { bounds.clamp(v + h) } else { v }
+          let mi = if k == i { bounds.clamp(v - h) } else { v }
+          let pj = if k == j { bounds.clamp(v + h) } else { v }
+          let mj = if k == j { bounds.clamp(v - h) } else { v }
           if k == i {
             xpp.push(pi)
             xpm.push(pi)
@@ -37639,8 +37363,8 @@ pub fn bobyqa_optimizer(
         for k in 0..<dim {
           let v = x[k]
           if k == d {
-            xp.push(max(bounds.min, min(bounds.max, v + hgrad)))
-            xm.push(max(bounds.min, min(bounds.max, v - hgrad)))
+            xp.push(bounds.clamp(v + hgrad))
+            xm.push(bounds.clamp(v - hgrad))
           } else {
             xp.push(v)
             xm.push(v)
@@ -37680,7 +37404,7 @@ pub fn bobyqa_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-          jump.push(max(bounds.min, min(bounds.max, nv)))
+          jump.push(bounds.clamp(nv))
         }
         let fj = evaluate(f, jump)
         evaluations = evaluations + 1
@@ -37699,7 +37423,7 @@ pub fn bobyqa_optimizer(
         let cand : Array[Double] = []
         for d in 0..<dim {
           let nv = x[d] + scale * step[d]
-          cand.push(max(bounds.min, min(bounds.max, nv)))
+          cand.push(bounds.clamp(nv))
         }
         let fv = evaluate(f, cand)
         evaluations = evaluations + 1
@@ -37725,7 +37449,7 @@ pub fn bobyqa_optimizer(
             let cand2 : Array[Double] = []
             for d in 0..<dim {
               let nv = x[d] - sdesc * grad[d]
-              cand2.push(max(bounds.min, min(bounds.max, nv)))
+              cand2.push(bounds.clamp(nv))
             }
             let fv2 = evaluate(f, cand2)
             evaluations = evaluations + 1
@@ -37766,7 +37490,7 @@ pub fn bobyqa_optimizer(
         for d in 0..<dim {
           let nv = best_pos[d] +
             (2.0 * RNG::next(current_rng) - 1.0) * span * 0.15
-          jump.push(max(bounds.min, min(bounds.max, nv)))
+          jump.push(bounds.clamp(nv))
         }
         let fj = evaluate(f, jump)
         evaluations = evaluations + 1
@@ -37868,7 +37592,7 @@ pub fn adaptive_simulated_annealing(
     for kk in 0..<dim {
       if kk == d {
         let nv = x[kk] + (2.0 * RNG::next(current_rng) - 1.0) * s
-        cand.push(max(bounds.min, min(bounds.max, nv)))
+        cand.push(bounds.clamp(nv))
       } else {
         cand.push(x[kk])
       }
@@ -37910,7 +37634,7 @@ pub fn adaptive_simulated_annealing(
       for kk in 0..<dim {
         let nv = best_pos[kk] +
           (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-        jump.push(max(bounds.min, min(bounds.max, nv)))
+        jump.push(bounds.clamp(nv))
       }
       let fj = evaluate(f, jump)
       evaluations = evaluations + 1
@@ -38099,7 +37823,7 @@ pub fn golden_section_search(
       for d in 0..<dim {
         let nv = best_pos[d] +
           (2.0 * RNG::next(current_rng) - 1.0) * span * 0.10
-        jump.push(max(bounds.min, min(bounds.max, nv)))
+        jump.push(bounds.clamp(nv))
       }
       let fj = evaluate(f, jump)
       evaluations = evaluations + 1
@@ -38214,7 +37938,7 @@ pub fn subplex_optimizer(
           let v : Array[Double] = []
           for d in 0..<dim {
             if d == idx[j] {
-              v.push(max(bounds.min, min(bounds.max, x[d] + dstep[d])))
+              v.push(bounds.clamp(x[d] + dstep[d]))
             } else {
               v.push(x[d])
             }
@@ -38248,7 +37972,7 @@ pub fn subplex_optimizer(
           let refl : Array[Double] = []
           for d in 0..<dim {
             let nv = 2.0 * cent[d] - worst_v[d]
-            refl.push(max(bounds.min, min(bounds.max, nv)))
+            refl.push(bounds.clamp(nv))
           }
           let fr = evaluate(f, refl)
           evaluations = evaluations + 1
@@ -38259,7 +37983,7 @@ pub fn subplex_optimizer(
             let exp : Array[Double] = []
             for d in 0..<dim {
               let nv = 3.0 * cent[d] - 2.0 * worst_v[d]
-              exp.push(max(bounds.min, min(bounds.max, nv)))
+              exp.push(bounds.clamp(nv))
             }
             let fe = evaluate(f, exp)
             evaluations = evaluations + 1
@@ -38279,7 +38003,7 @@ pub fn subplex_optimizer(
               let con : Array[Double] = []
               for d in 0..<dim {
                 let nv = cent[d] + 0.5 * (refl[d] - cent[d])
-                con.push(max(bounds.min, min(bounds.max, nv)))
+                con.push(bounds.clamp(nv))
               }
               let fc = evaluate(f, con)
               evaluations = evaluations + 1
@@ -38293,7 +38017,7 @@ pub fn subplex_optimizer(
               let con : Array[Double] = []
               for d in 0..<dim {
                 let nv = cent[d] + 0.5 * (worst_v[d] - cent[d])
-                con.push(max(bounds.min, min(bounds.max, nv)))
+                con.push(bounds.clamp(nv))
               }
               let fc = evaluate(f, con)
               evaluations = evaluations + 1
@@ -38311,7 +38035,7 @@ pub fn subplex_optimizer(
                   for d in 0..<dim {
                     let nv = simplex[best_i][d] +
                       0.5 * (simplex[m][d] - simplex[best_i][d])
-                    v.push(max(bounds.min, min(bounds.max, nv)))
+                    v.push(bounds.clamp(nv))
                   }
                   let fv = evaluate(f, v)
                   evaluations = evaluations + 1
@@ -38354,7 +38078,7 @@ pub fn subplex_optimizer(
       for d in 0..<dim {
         let nv = best_pos[d] +
           (2.0 * RNG::next(current_rng) - 1.0) * span * 0.15
-        jump.push(max(bounds.min, min(bounds.max, nv)))
+        jump.push(bounds.clamp(nv))
       }
       let fj = evaluate(f, jump)
       evaluations = evaluations + 1
@@ -38475,7 +38199,7 @@ pub fn multi_level_single_linkage(
         let raw = h + shift[d]
         let wrapped = raw - raw.to_int().to_double()
         let v = bounds.min + wrapped * span
-        p.push(max(bounds.min, min(bounds.max, v)))
+        p.push(bounds.clamp(v))
       }
       idx = idx + 1
       let fv = evaluate(f, p)
@@ -38531,8 +38255,8 @@ pub fn multi_level_single_linkage(
             let minus : Array[Double] = []
             for q in 0..<dim {
               if q == d {
-                plus.push(max(bounds.min, min(bounds.max, x[q] + step)))
-                minus.push(max(bounds.min, min(bounds.max, x[q] - step)))
+                plus.push(bounds.clamp(x[q] + step))
+                minus.push(bounds.clamp(x[q] - step))
               } else {
                 plus.push(x[q])
                 minus.push(x[q])
@@ -38728,8 +38452,8 @@ pub fn lipschitz_branch_and_bound(
       let w = widths[idx][k]
       if w >= 1.0e-12 {
         let c = centers[idx]
-        let left_x = max(bounds.min, min(bounds.max, c[k] - w / 3.0))
-        let right_x = max(bounds.min, min(bounds.max, c[k] + w / 3.0))
+        let left_x = bounds.clamp(c[k] - w / 3.0)
+        let right_x = bounds.clamp(c[k] + w / 3.0)
         let left : Array[Double] = []
         let right : Array[Double] = []
         for d in 0..<dim {

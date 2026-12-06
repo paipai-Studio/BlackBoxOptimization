@@ -167,6 +167,44 @@ test "benchmark run does not consume caller RNG stream" {
 }
 
 ///|
+test "Bounds::clamp clips both sides" {
+  let b = @lib.make_bounds(-2.0, 3.0)
+  assert_eq(b.clamp(-5.0), -2.0)
+  assert_eq(b.clamp(0.5), 0.5)
+  assert_eq(b.clamp(9.0), 3.0)
+  assert_eq(b.clamp(-2.0), -2.0)
+  assert_eq(b.clamp(3.0), 3.0)
+}
+
+///|
+test "sort_indices orders ascending and preserves input" {
+  let values = [3.0, -1.0, 2.0, -1.0, 0.0]
+  let snapshot = [3.0, -1.0, 2.0, -1.0, 0.0]
+  let idx = @lib.sort_indices(values)
+  assert_eq(idx.length(), 5)
+  for k in 1..<idx.length() {
+    assert_true(values[idx[k - 1]] <= values[idx[k]])
+  }
+  // 等值时按下标升序，保证确定性。
+  assert_eq(idx[0], 1)
+  assert_eq(idx[1], 3)
+  assert_eq(idx[2], 4)
+  for i in 0..<values.length() {
+    assert_eq(values[i], snapshot[i])
+  }
+}
+
+///|
+test "sort_indices handles empty and single element" {
+  let empty : Array[Double] = []
+  assert_eq(@lib.sort_indices(empty).length(), 0)
+  let single = [42.0]
+  let idx = @lib.sort_indices(single)
+  assert_eq(idx.length(), 1)
+  assert_eq(idx[0], 0)
+}
+
+///|
 test "sphere function at origin" {
   let zeros : Array[Double] = [0.0, 0.0, 0.0]
   let result = @lib.sphere_function(zeros)

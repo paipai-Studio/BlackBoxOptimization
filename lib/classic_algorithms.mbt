@@ -86,10 +86,7 @@ fn generate_neighbor(
   for i in 0..<solution.length() {
     let r = RNG::next(rng)
     let perturbation : Double = (r * 2.0 - 1.0) * step_size
-    let new_val : Double = max(
-      bounds.min,
-      min(bounds.max, solution[i] + perturbation),
-    )
+    let new_val : Double = bounds.clamp(solution[i] + perturbation)
     neighbor.push(new_val)
   }
   neighbor
@@ -225,10 +222,7 @@ fn generate_neighbor_sa(
   for i in 0..<solution.length() {
     let r = RNG::next(rng)
     let perturbation : Double = (r * 2.0 - 1.0) * step_size
-    let new_val : Double = max(
-      bounds.min,
-      min(bounds.max, solution[i] + perturbation),
-    )
+    let new_val : Double = bounds.clamp(solution[i] + perturbation)
     neighbor.push(new_val)
   }
   neighbor
@@ -385,7 +379,7 @@ pub fn pso(
         new_vel.push(vel)
 
         let pos = positions[i][j] + vel
-        let clamped = max(bounds.min, min(bounds.max, pos))
+        let clamped = bounds.clamp(pos)
         new_pos.push(clamped)
       }
 
@@ -515,7 +509,7 @@ pub fn differential_evolution(
         let r_cross = RNG::next(current_rng)
         let mutant = population[a][j] +
           f_mut * (population[b][j] - population[c][j])
-        let clamped_mutant = max(bounds.min, min(bounds.max, mutant))
+        let clamped_mutant = bounds.clamp(mutant)
         if r_cross < cr {
           trial.push(clamped_mutant)
         } else {
@@ -767,7 +761,7 @@ pub fn nelder_mead(
     }
     let clamped : Array[Double] = []
     for j in 0..<dim {
-      clamped.push(max(bounds.min, min(bounds.max, vertex[j])))
+      clamped.push(bounds.clamp(vertex[j]))
     }
     simplex.push(clamped)
     values.push(evaluate(f, clamped))
@@ -807,13 +801,7 @@ pub fn nelder_mead(
     let reflected : Array[Double] = []
     for j in 0..<dim {
       reflected.push(
-        max(
-          bounds.min,
-          min(
-            bounds.max,
-            centroid[j] + alpha * (centroid[j] - simplex[worst][j]),
-          ),
-        ),
+        bounds.clamp(centroid[j] + alpha * (centroid[j] - simplex[worst][j])),
       )
     }
     let reflected_val = evaluate(f, reflected)
@@ -823,10 +811,7 @@ pub fn nelder_mead(
       let expanded : Array[Double] = []
       for j in 0..<dim {
         expanded.push(
-          max(
-            bounds.min,
-            min(bounds.max, centroid[j] + gamma * (reflected[j] - centroid[j])),
-          ),
+          bounds.clamp(centroid[j] + gamma * (reflected[j] - centroid[j])),
         )
       }
       let expanded_val = evaluate(f, expanded)
@@ -846,10 +831,7 @@ pub fn nelder_mead(
       let contracted : Array[Double] = []
       for j in 0..<dim {
         contracted.push(
-          max(
-            bounds.min,
-            min(bounds.max, centroid[j] + rho * (reflected[j] - centroid[j])),
-          ),
+          bounds.clamp(centroid[j] + rho * (reflected[j] - centroid[j])),
         )
       }
       let contracted_val = evaluate(f, contracted)
@@ -864,13 +846,8 @@ pub fn nelder_mead(
             let shrunk : Array[Double] = []
             for j in 0..<dim {
               shrunk.push(
-                max(
-                  bounds.min,
-                  min(
-                    bounds.max,
-                    simplex[best][j] +
-                    sigma * (simplex[i][j] - simplex[best][j]),
-                  ),
+                bounds.clamp(
+                  simplex[best][j] + sigma * (simplex[i][j] - simplex[best][j]),
                 ),
               )
             }
@@ -887,13 +864,7 @@ pub fn nelder_mead(
       let contracted : Array[Double] = []
       for j in 0..<dim {
         contracted.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              centroid[j] + rho * (simplex[worst][j] - centroid[j]),
-            ),
-          ),
+          bounds.clamp(centroid[j] + rho * (simplex[worst][j] - centroid[j])),
         )
       }
       let contracted_val = evaluate(f, contracted)
@@ -908,13 +879,8 @@ pub fn nelder_mead(
             let shrunk : Array[Double] = []
             for j in 0..<dim {
               shrunk.push(
-                max(
-                  bounds.min,
-                  min(
-                    bounds.max,
-                    simplex[best][j] +
-                    sigma * (simplex[i][j] - simplex[best][j]),
-                  ),
+                bounds.clamp(
+                  simplex[best][j] + sigma * (simplex[i][j] - simplex[best][j]),
                 ),
               )
             }
@@ -1022,7 +988,7 @@ pub fn evolution_strategy(
         let g2 = RNG::next(current_rng)
         let gauss = box_muller(g1, g2)
         let pos = parents[pi][d] + gauss * step
-        child.push(max(bounds.min, min(bounds.max, pos)))
+        child.push(bounds.clamp(pos))
       }
       let cv = evaluate(f, child)
       evaluations = evaluations + 1
@@ -1134,7 +1100,7 @@ pub fn population_based_incremental_learning(
         let g2 = RNG::next(current_rng)
         let gauss = box_muller(g1, g2)
         let pos = mean[d] + sigma[d] * gauss
-        sol.push(max(bounds.min, min(bounds.max, pos)))
+        sol.push(bounds.clamp(pos))
       }
       let v = evaluate(f, sol)
       evaluations = evaluations + 1

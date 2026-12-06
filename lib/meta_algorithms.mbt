@@ -122,7 +122,7 @@ pub fn imperialist_competitive_algorithm(
             r_assim *
             (imp_pos[d] - countries[col_idx][d]) +
             offset
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         countries[col_idx] = new_pos
@@ -267,7 +267,7 @@ pub fn stochastic_fractal_search(
         let new_pos : Array[Double] = []
         for dd in 0..<dim {
           if dd == d {
-            new_pos.push(max(bounds.min, min(bounds.max, pos1)))
+            new_pos.push(bounds.clamp(pos1))
           } else {
             new_pos.push(points[i][dd])
           }
@@ -295,7 +295,7 @@ pub fn stochastic_fractal_search(
         let new_pos2 : Array[Double] = []
         for dd in 0..<dim {
           if dd == d {
-            new_pos2.push(max(bounds.min, min(bounds.max, pos2)))
+            new_pos2.push(bounds.clamp(pos2))
           } else {
             new_pos2.push(points[i][dd])
           }
@@ -345,7 +345,7 @@ pub fn stochastic_fractal_search(
         for d in 0..<dim {
           let pos = points[i][d] +
             r_learn * (points[better_idx][d] - points[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         points[i] = new_pos
         let new_val = evaluate(f, new_pos)
@@ -443,7 +443,7 @@ pub fn symbiotic_organisms_search(
           let pos = organisms[i][d] +
             r1 * (best_pos[d] - mutual_d) +
             r2 * (mutual_d - organisms[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         let new_val = evaluate(f, new_pos)
         evaluations = evaluations + 1
@@ -461,7 +461,7 @@ pub fn symbiotic_organisms_search(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           let pos = organisms[i][d] + r1 * (best_pos[d] - organisms[j][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         let new_val = evaluate(f, new_pos)
         evaluations = evaluations + 1
@@ -479,7 +479,7 @@ pub fn symbiotic_organisms_search(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           let pos = organisms[j][d] + r1 * (organisms[j][d] - best_pos[d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         organisms[j] = new_pos
         values[j] = evaluate(f, new_pos)
@@ -641,7 +641,7 @@ pub fn biogeography_based_optimization(
           let r_rand = RNG::next(current_rng)
           final_hab.push(bounds.min + r_rand * (bounds.max - bounds.min))
         } else {
-          final_hab.push(max(bounds.min, min(bounds.max, new_hab[d])))
+          final_hab.push(bounds.clamp(new_hab[d]))
         }
       }
 
@@ -772,7 +772,7 @@ pub fn elephant_herding_optimization(
           let r1 = RNG::next(current_rng)
           let pos = elephants[i][d] +
             alpha * r1 * (elephants[clan_best_idx][d] - elephants[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         elephants[i] = new_pos
         let new_val = evaluate(f, new_pos)
@@ -809,7 +809,7 @@ pub fn elephant_herding_optimization(
         let r3 = RNG::next(current_rng)
         let pos = best_pos[d] +
           r3 * (bounds.max - bounds.min) * 0.1 * (r2 - 0.5) * 2.0
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       elephants[clan_worst_idx] = new_pos
       let new_val = evaluate(f, new_pos)
@@ -934,7 +934,7 @@ pub fn equilibrium_optimizer(
         let new_val_d = candidate +
           sign * (r1 * diff * exp_decay) +
           gauss * 0.1 * (r2 * (particles[i][d] - candidate))
-        new_pos.push(max(bounds.min, min(bounds.max, new_val_d)))
+        new_pos.push(bounds.clamp(new_val_d))
       }
 
       particles[i] = new_pos
@@ -1057,7 +1057,7 @@ pub fn wind_driven_optimization(
 
         velocities[i][d] = vel
         let pos = particles[i][d] + vel
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       particles[i] = new_pos
@@ -1154,7 +1154,7 @@ pub fn jaya_optimization(
         let pos = cur_pos +
           r1 * (best_pos[d] - cur_pos) -
           r2 * (worst_pos[d] - cur_pos)
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1272,7 +1272,7 @@ pub fn soccer_league_competition(
           let pos = players[i][d] +
             r1 * (players[team_best_idx][d] - players[i][d]) +
             r2 * (best_pos[d] - players[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         players[i] = new_pos
@@ -1391,7 +1391,7 @@ pub fn gaussian_bare_bones_pso(
         let r1 = RNG::next(current_rng)
 
         let pos = gbest_pos[d] + gauss * (gbest_pos[d] - pbest[i][d]) * r1
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       particles[i] = new_pos
