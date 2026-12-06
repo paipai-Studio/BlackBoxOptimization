@@ -8016,4 +8016,3 @@ pub fn golden_sine_algorithm(
     evaluations,
   }
 }
-

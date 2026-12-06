@@ -8059,4 +8059,3 @@ pub fn old_bachelor_acceptance(
     evaluations,
   }
 }
-

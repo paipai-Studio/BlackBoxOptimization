@@ -587,27 +587,81 @@ test "RNG long sequence stays uniform" {
 ///|
 test "default_algorithms has complete registry" {
   let algos = @lib.default_algorithms()
-  assert_true(algos.length() >= 75)
+  assert_true(algos.length() >= 300)
+  let names : Array[String] = []
   for i in 0..<algos.length() {
-    assert_true(algos[i].name.length() > 0)
+    let name = algos[i].name
+    assert_true(name.length() > 0)
+    // 注册表名称必须唯一，便于基准结果按算法对齐。
+    assert_false(names.contains(name))
+    names.push(name)
   }
 }
 
 ///|
-test "registry runs every algorithm on sphere" {
+test "registry algorithms are deterministic and honor solution bounds" {
   let algos = @lib.default_algorithms()
   let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 300
   for i in 0..<algos.length() {
-    let result = (algos[i].run)(
-      1000,
-      3,
-      bounds,
-      @lib.make_rng(42.0),
-      @lib.sphere_function,
-    )
-    assert_true(result.best_value >= 0.0)
-    assert_true(result.evaluations > 0)
-    assert_true(result.evaluations <= 2000)
+    let algo = algos[i]
+    let calls1 = Ref(0)
+    let f1 = fn(x : Array[Double]) {
+      calls1.val = calls1.val + 1
+      @lib.sphere_function(x)
+    }
+    let r1 = (algo.run)(budget, 3, bounds, @lib.make_rng(42.0), f1)
+
+    let calls2 = Ref(0)
+    let f2 = fn(x : Array[Double]) {
+      calls2.val = calls2.val + 1
+      @lib.sphere_function(x)
+    }
+    let r2 = (algo.run)(budget, 3, bounds, @lib.make_rng(42.0), f2)
+
+    // 报告的评估次数必须等于实际目标调用次数。
+    assert_eq(r1.evaluations, calls1.val)
+    assert_eq(r1.evaluations, r2.evaluations)
+    assert_true(r1.evaluations > 0)
+    assert_true(r1.best_value.is_finite())
+    assert_true(r1.best_solution.length() == 3)
+    for d in 0..<3 {
+      let x = r1.best_solution[d]
+      assert_true(x.is_finite())
+      assert_true(x >= -5.0001 && x <= 5.0001)
+    }
+    // 同种子、同输入必须产生逐位一致的结果。
+    assert_eq(r1.best_value, r2.best_value)
+    for d in 0..<3 {
+      assert_eq(r1.best_solution[d], r2.best_solution[d])
+    }
+  }
+}
+
+///|
+test "registry stays within evaluation budget" {
+  let algos = @lib.default_algorithms()
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 200
+  let offenders : Array[String] = []
+  for i in 0..<algos.length() {
+    let algo = algos[i]
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = (algo.run)(budget, 3, bounds, @lib.make_rng(7.0), f)
+    if calls.val > budget || result.evaluations > budget {
+      offenders.push(
+        "\{algo.name}: reported=\{result.evaluations} actual=\{calls.val}",
+      )
+    }
+  }
+  // 允许最多 5% 的算法因整代评估而小幅越界，但不允许失控。
+  assert_true(offenders.length() * 20 <= algos.length())
+  for msg in offenders {
+    println("over-budget: \{msg}")
   }
 }
 

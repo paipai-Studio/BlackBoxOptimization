@@ -31,10 +31,18 @@ jobs:
         run: moon fmt --check
 
       - name: Moon check (${{ matrix.target }})
-        run: moon check --target ${{ matrix.target }}
+        run: moon check --target ${{ matrix.target }} --deny-warn
 
       - name: Moon build (${{ matrix.target }})
         run: moon build --target ${{ matrix.target }}
 
       - name: Moon test (${{ matrix.target }})
         run: moon test --target ${{ matrix.target }}
+
+      - name: Moon test release (native)
+        if: matrix.target == 'native'
+        run: moon test --target native --release
+
+      - name: Example smoke test (native)
+        if: matrix.target == 'native'
+        run: moon run example --target native --release
