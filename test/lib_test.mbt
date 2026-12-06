@@ -205,6 +205,62 @@ test "sort_indices handles empty and single element" {
 }
 
 ///|
+test "MultiBounds normalize and denormalize round-trip" {
+  let mb = @lib.make_multi_bounds([-100.0, 0.0, 5.0], [100.0, 10.0, 5.0])
+  let physical = [0.0, 5.0, 5.0]
+  let u = mb.normalize(physical)
+  assert_eq(u[0], 0.5)
+  assert_eq(u[1], 0.5)
+  // 退化区间归一化为 0。
+  assert_eq(u[2], 0.0)
+  let back = mb.denormalize(u)
+  assert_eq(back[0], 0.0)
+  assert_eq(back[1], 5.0)
+  assert_eq(back[2], 5.0)
+}
+
+///|
+test "AlgoEntry.run_multi maps coordinates and reports physical solution" {
+  let algos = @lib.default_algorithms()
+  let random_search = algos[0]
+  // x0 ∈ [-1000,1000], x1 ∈ [0,1], x2 ∈ [10,20]；最优点取各维下界。
+  let mb = @lib.make_multi_bounds([-1000.0, 0.0, 10.0], [1000.0, 1.0, 20.0])
+  let observed : Array[Array[Double]] = []
+  let f = fn(x : Array[Double]) {
+    observed.push(x.copy())
+    (x[0] + 1000.0) * (x[0] + 1000.0) +
+    x[1] * x[1] +
+    (x[2] - 10.0) * (x[2] - 10.0)
+  }
+  let result = random_search.run_multi(60, mb, @lib.make_rng(5.0), f)
+  assert_eq(result.evaluations, 60)
+  for x in observed {
+    assert_true(x[0] >= -1000.0 && x[0] <= 1000.0)
+    assert_true(x[1] >= 0.0 && x[1] <= 1.0)
+    assert_true(x[2] >= 10.0 && x[2] <= 20.0)
+  }
+  assert_true(
+    result.best_solution[0] >= -1000.0 && result.best_solution[0] <= 1000.0,
+  )
+  assert_true(result.best_solution[1] >= 0.0 && result.best_solution[1] <= 1.0)
+  assert_true(
+    result.best_solution[2] >= 10.0 && result.best_solution[2] <= 20.0,
+  )
+  assert_true(result.best_value < 1.0e8)
+}
+
+///|
+test "MDS respects total evaluation budget" {
+  let config = @lib.make_mds_config(200, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let result = @lib.multi_directional_search(
+    config,
+    @lib.sphere_function,
+    @lib.make_rng(42.0),
+  )
+  assert_true(result.evaluations <= 200)
+}
+
+///|
 test "sphere function at origin" {
   let zeros : Array[Double] = [0.0, 0.0, 0.0]
   let result = @lib.sphere_function(zeros)

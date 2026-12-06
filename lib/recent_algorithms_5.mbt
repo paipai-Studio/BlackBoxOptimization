@@ -8725,6 +8725,8 @@ pub fn multi_directional_search(
   while evaluations < max_evals {
     let before = evaluations
     let restart_start = evaluations
+    // 单次 restart 的预算同时受总预算约束，避免超过 max_evals。
+    let restart_budget = min_int(per_restart, max_evals - restart_start)
     let x0 : Array[Double] = []
     if r % 2 == 0 || best_pos.length() != dim {
       for _d in 0..<dim {
@@ -8745,7 +8747,7 @@ pub fn multi_directional_search(
     }
     let mut step = span * 0.25
 
-    while evaluations - restart_start < per_restart {
+    while evaluations - restart_start < restart_budget {
       let dirs : Array[Array[Double]] = []
       for d in 0..<dim {
         let ep : Array[Double] = []
@@ -8788,7 +8790,7 @@ pub fn multi_directional_search(
       let mut best_f = fx
       let mut improved = false
       for k in 0..<dirs.length() {
-        if evaluations - restart_start >= per_restart {
+        if evaluations - restart_start >= restart_budget {
           break
         }
         let dir = dirs[k]
@@ -8796,7 +8798,7 @@ pub fn multi_directional_search(
         let mut lf = fx
         let mut ls = step
         let mut probe = 0
-        while probe < 3 && evaluations - restart_start < per_restart {
+        while probe < 3 && evaluations - restart_start < restart_budget {
           let cand : Array[Double] = []
           for d in 0..<dim {
             cand.push(mds_clip(lx[d] + ls * dir[d], bounds))
@@ -8849,4 +8851,3 @@ pub fn multi_directional_search(
     evaluations,
   }
 }
-

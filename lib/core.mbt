@@ -200,6 +200,36 @@ pub fn MultiBounds::get_max(self : MultiBounds, d : Int32) -> Double {
 }
 
 ///|
+/// 将物理坐标映射到逐维 `[0, 1]` 归一化坐标。
+/// 退化区间（max == min）统一映射为 0。
+pub fn MultiBounds::normalize(
+  self : MultiBounds,
+  x : Array[Double],
+) -> Array[Double] {
+  let n = min_int(min_int(self.mins.length(), self.maxs.length()), x.length())
+  let u = Array::make(n, 0.0)
+  for d in 0..<n {
+    let range = self.maxs[d] - self.mins[d]
+    u[d] = if range == 0.0 { 0.0 } else { (x[d] - self.mins[d]) / range }
+  }
+  u
+}
+
+///|
+/// 将 `[0, 1]` 归一化坐标映射回物理坐标。
+pub fn MultiBounds::denormalize(
+  self : MultiBounds,
+  u : Array[Double],
+) -> Array[Double] {
+  let n = min_int(min_int(self.mins.length(), self.maxs.length()), u.length())
+  let x = Array::make(n, 0.0)
+  for d in 0..<n {
+    x[d] = self.mins[d] + u[d] * (self.maxs[d] - self.mins[d])
+  }
+  x
+}
+
+///|
 /// Clamp a vector against the per-dimension bounds.
 pub fn MultiBounds::clamp(
   self : MultiBounds,

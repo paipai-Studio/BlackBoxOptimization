@@ -240,6 +240,30 @@ pub struct AlgoEntry {
 }
 
 ///|
+/// 使用逐维边界运行该算法。
+///
+/// 注册表算法统一在 `[0, 1]` 坐标内搜索，本适配器在每次目标求值前
+/// 映射回物理坐标，并把最优解还原为物理坐标。因此无需为每个算法
+/// 单独实现 MultiBounds；目标函数看到的始终是物理坐标。
+pub fn AlgoEntry::run_multi(
+  self : AlgoEntry,
+  max_evals : Int32,
+  mb : MultiBounds,
+  rng : RNG,
+  f : (Array[Double]) -> Double,
+) -> OptimizationResult {
+  let dim = mb.dimension()
+  let unit = make_bounds(0.0, 1.0)
+  let physical = fn(u : Array[Double]) { f(mb.denormalize(u)) }
+  let result = (self.run)(max_evals, dim, unit, rng, physical)
+  OptimizationResult::{
+    best_solution: mb.denormalize(result.best_solution),
+    best_value: result.best_value,
+    evaluations: result.evaluations,
+  }
+}
+
+///|
 pub fn default_algorithms() -> Array[AlgoEntry] {
   let entries : Array[AlgoEntry] = []
   entries.push(AlgoEntry::{
