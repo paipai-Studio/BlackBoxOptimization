@@ -77,6 +77,96 @@ test "RNG deterministic with same seed" {
 }
 
 ///|
+test "RNG advances state across successive calls" {
+  let rng = @lib.make_rng(42.0)
+  let values : Array[Double] = []
+  for _i in 0..<16 {
+    values.push(@lib.RNG::next(rng))
+  }
+  let mut all_same = true
+  for i in 1..<values.length() {
+    if values[i] != values[0] {
+      all_same = false
+    }
+  }
+  assert_false(all_same)
+}
+
+///|
+test "RNG fork restarts an independent stream from current state" {
+  let rng = @lib.make_rng(7.0)
+  let first = @lib.RNG::next(rng)
+  let forked = rng.fork()
+
+  // fork 与原句柄从同一状态出发，但后续互不影响。
+  let second_original = @lib.RNG::next(rng)
+  let first_forked = @lib.RNG::next(forked)
+  let second_forked = @lib.RNG::next(forked)
+
+  let fresh = @lib.make_rng(7.0)
+  let expected_first = @lib.RNG::next(fresh)
+  let expected_second = @lib.RNG::next(fresh)
+  let expected_third = @lib.RNG::next(fresh)
+
+  assert_eq(first, expected_first)
+  assert_eq(second_original, expected_second)
+  assert_eq(first_forked, expected_second)
+  assert_eq(second_forked, expected_third)
+}
+
+///|
+test "RNG independent seeds produce independent streams" {
+  let rng1 = @lib.make_rng(1.0)
+  let rng2 = @lib.make_rng(2.0)
+  let v1 = @lib.RNG::next(rng1)
+  let v2 = @lib.RNG::next(rng2)
+  assert_true(v1 != v2)
+}
+
+///|
+test "random search samples distinct points with one RNG handle" {
+  let visited : Array[Array[Double]] = []
+  let f = fn(x : Array[Double]) {
+    visited.push(x)
+    @lib.sphere_function(x)
+  }
+  let config = @lib.make_random_search_config(
+    50,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+  )
+  let result = @lib.random_search(config, f, @lib.make_rng(42.0))
+
+  assert_eq(result.evaluations, 50)
+  let mut distinct = 0
+  for i in 1..<visited.length() {
+    if visited[i][0] != visited[0][0] {
+      distinct = distinct + 1
+    }
+  }
+  assert_true(distinct > 40)
+}
+
+///|
+test "benchmark run does not consume caller RNG stream" {
+  let rng = @lib.make_rng(42.0)
+  let expected = @lib.make_rng(42.0)
+
+  let _ = @lib.run_benchmark_at_evals(
+    @lib.sphere_function,
+    "Sphere",
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    0.0,
+    200,
+    rng,
+  )
+
+  // 若 benchmark 直接把共享 rng 传给算法，调用方的下一个随机数会被推进很多步。
+  assert_eq(@lib.RNG::next(rng), @lib.RNG::next(expected))
+}
+
+///|
 test "sphere function at origin" {
   let zeros : Array[Double] = [0.0, 0.0, 0.0]
   let result = @lib.sphere_function(zeros)

@@ -27,6 +27,14 @@ pub fn RNG::next(self : RNG) -> Double {
 }
 
 ///|
+/// 创建一个与 `self` 当前状态相同、但后续独立推进的副本。
+/// 用于让多次算法运行从相同随机流起点出发，避免共享 RNG 时
+/// 结果依赖算法执行顺序或注册表顺序。
+pub fn RNG::fork(self : RNG) -> RNG {
+  RNG::{ seed: self.seed, }
+}
+
+///|
 pub fn make_rng(seed : Double) -> RNG {
   let mut z = seed.to_uint64() + 0x9E3779B97F4A7C15UL
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL

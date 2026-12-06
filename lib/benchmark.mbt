@@ -2463,6 +2463,9 @@ fn pad_right(s : String, width : Int32) -> String {
 }
 
 ///|
+/// 以 `rng` 的当前状态为起点运行全部算法。
+/// 每个算法都获得独立的 `RNG::fork()`，因此结果不依赖注册表顺序，
+/// 且调用方传入的 `rng` 状态不会被推进。
 pub fn run_benchmark_at_evals(
   f : (Array[Double]) -> Double,
   _func_name : String,
@@ -2476,7 +2479,7 @@ pub fn run_benchmark_at_evals(
   let algos = default_algorithms()
   for i in 0..<algos.length() {
     let algo = algos[i]
-    let result = (algo.run)(max_evals, dim, bounds, rng, f)
+    let result = (algo.run)(max_evals, dim, bounds, rng.fork(), f)
     let error = calc_relative_error(result.best_value, known_optimal)
     results.push(BenchmarkResult::{
       algorithm_name: algo.name,
@@ -2541,7 +2544,10 @@ pub fn run_multiple_trials(
   for trial in 0..<num_trials {
     let rng = make_rng(base_seed + trial.to_double() * 1000.0)
     for i in 0..<algos.length() {
-      let result = (algos[i].run)(max_evals, dim, bounds, rng, f)
+      // 同一 trial 内所有算法使用相同的随机流起点（各自 fork），
+      // 避免注册表中靠前的算法消耗随机数而影响靠后的算法；
+      // 这也使单个算法的结果与注册表顺序无关、可单独复现。
+      let result = (algos[i].run)(max_evals, dim, bounds, rng.fork(), f)
       all_values[i].push(result.best_value)
     }
   }
@@ -2585,8 +2591,16 @@ pub fn run_evals_comparison(
 
   for i in 0..<eval_budgets.length() {
     let max_evals = eval_budgets[i]
+    // 每个评估预算从相同的随机流起点开始，保证预算间对比不受
+    // 前一预算消耗随机数的影响；调用方 rng 也不会被推进。
     let results = run_benchmark_at_evals(
-      f, func_name, dim, bounds, known_optimal, max_evals, rng,
+      f,
+      func_name,
+      dim,
+      bounds,
+      known_optimal,
+      max_evals,
+      rng.fork(),
     )
     print_benchmark_table(results, func_name, max_evals)
   }
