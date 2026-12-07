@@ -2527,6 +2527,36 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       directional_search(make_ds_config(e, d, b, 1.0, 0.5), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "IPOP-CMA",
+    run: (e, d, b, r, f) => {
+      ipop_cma_es(make_ipop_config(e, d, b, 1.0, 4), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "BIPOP-CMA",
+    run: (e, d, b, r, f) => {
+      bipop_cma_es(make_bipop_config(e, d, b, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "NES",
+    run: (e, d, b, r, f) => {
+      natural_evolution_strategy(make_nes_config(e, d, b, 30, 0.1, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "EDA",
+    run: (e, d, b, r, f) => {
+      eda_gaussian(make_eda_config(e, d, b, 50, 0.3), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "mu-lambda-ES",
+    run: (e, d, b, r, f) => {
+      mu_lambda_evolution_strategy(make_mu_lambda_es_config(e, d, b, 5, 30, 1.0), f, r)
+    },
+  })
   entries
 }
 

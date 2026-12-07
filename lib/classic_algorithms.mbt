@@ -2078,3 +2078,582 @@ pub fn directional_search(
     evaluations,
   }
 }
+
+
+// =====================================================
+// 5 个经典独立黑盒优化算法（2026-12-07 第二轮新增）
+// IPOP-CMA / BIPOP-CMA / NES / EDA / mu-lambda-ES
+// MoonBit 规范:
+//   Array 不需要 mut (引用可变), 标量重赋值才需要 mut
+//   max/min/abs_val 是顶级函数
+//   exp/pow/sin/cos 用 @math.exp() / @math.pow()
+// =====================================================
+
+// ---------- IPOP-CMA-ES (Hansen 2009) ----------
+pub struct IPOPConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_sigma : Double
+  restarts : Int32
+}
+
+///|
+pub fn make_ipop_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  sigma : Double,
+  rst : Int32,
+) -> IPOPConfig {
+  IPOPConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_sigma: sigma,
+    restarts: rst,
+  }
+}
+
+///|
+pub fn ipop_cma_es(
+  config : IPOPConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let mut total_evals = 0
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+
+  let base_lambda = max_int(4, dim * 2)
+  let mut lambda = base_lambda
+  let base_sigma = config.initial_sigma
+  let max_restarts = min_int(config.restarts, 8)
+
+  for restart in 0..<max_restarts {
+    if total_evals >= config.max_evaluations { break }
+    let sigma_factor = @math.pow(0.5, restart.to_double())
+    let run_sigma = base_sigma * sigma_factor
+    let budget = config.max_evaluations - total_evals
+    if budget < lambda { break }
+
+    // center 是 Array，不需要 mut；但需要整体赋值 → let mut
+    let center = random_solution(dim, bounds, rng)
+    let mut sigma = run_sigma
+    let mut run_evals = 0
+    let mut best_run : Array[Double] = []
+    let mut best_run_val = 1.0e308
+    // variance 是 Array，push + 索引赋值，不需要 mut
+    let variance : Array[Double] = []
+    for _d in 0..<dim { variance.push(1.0) }
+
+    let iterations = min_int(budget / lambda, max_int(2, dim * 5))
+
+    for _iter in 0..<iterations {
+      if run_evals + lambda >= budget { break }
+      let sum_update : Array[Double] = []
+      for _d in 0..<dim { sum_update.push(0.0) }
+      let mut best_gen : Array[Double] = []
+      let mut best_gen_val = 1.0e308
+
+      for _ind in 0..<lambda {
+        let ind : Array[Double] = []
+        for d in 0..<dim {
+          let gauss = (RNG::next(rng) - 0.5) * 2.0
+          let raw = center[d] + sigma * variance[d].sqrt() * gauss
+          let v = if raw < bounds.min { bounds.min } else if raw > bounds.max { bounds.max } else { raw }
+          ind.push(v)
+        }
+        if run_evals + 1 >= budget { break }
+        let v = evaluate(f, ind)
+        run_evals = run_evals + 1
+        for d in 0..<dim { sum_update[d] = sum_update[d] + ind[d] }
+        if v < best_gen_val { best_gen_val = v; best_gen = ind }
+        if v < best_run_val { best_run_val = v; best_run = ind }
+      }
+
+      let used = min_int(lambda, run_evals)
+      if used > 0 && best_gen.length() > 0 {
+        for d in 0..<dim {
+          let delta = best_gen[d] - center[d]
+          center[d] = center[d] + 0.3 * delta
+          variance[d] = 0.9 * variance[d] + 0.1 * abs_val(delta / (sigma + 1.0e-10))
+        }
+      }
+      sigma = if best_run_val < gbest_val { sigma * 1.1 } else { sigma * 0.9 }
+    }
+
+    total_evals = total_evals + run_evals
+    if best_run_val < gbest_val { gbest_val = best_run_val; gbest = best_run }
+    lambda = lambda * 2
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations: total_evals,
+  }
+}
+
+// ---------- BIPOP-CMA-ES (Auger & Hansen 2009) ----------
+pub struct BIPOPConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_sigma : Double
+}
+
+///|
+pub fn make_bipop_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  sigma : Double,
+) -> BIPOPConfig {
+  BIPOPConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_sigma: sigma,
+  }
+}
+
+///|
+pub fn bipop_cma_es(
+  config : BIPOPConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+  let base_lambda = max_int(4, dim * 2)
+  let base_sigma = config.initial_sigma
+
+  let mut phase_large = true
+  let mut lambda_large = base_lambda * 8
+  let mut lambda_small = base_lambda
+  let mut sigma_large = base_sigma * 2.0
+  let mut sigma_small = base_sigma
+
+  while evaluations < config.max_evaluations {
+    let lambda = if phase_large { lambda_large } else { lambda_small }
+    let phase_sigma = if phase_large { sigma_large } else { sigma_small }
+    let budget_rem = config.max_evaluations - evaluations
+    if budget_rem < lambda { break }
+
+    let center = random_solution(dim, bounds, rng)
+    let mut sigma = phase_sigma
+    let variance : Array[Double] = []
+    for _d in 0..<dim { variance.push(1.0) }
+    let mut phase_best_val = 1.0e308
+    let iters = min_int(budget_rem / lambda, max_int(2, dim * 3))
+
+    for _iter in 0..<iters {
+      let sum_pos : Array[Double] = []
+      for _d in 0..<dim { sum_pos.push(0.0) }
+      let mut best_gen : Array[Double] = []
+      let mut best_gen_val = 1.0e308
+      let mut gen_evals = 0
+
+      for _ind in 0..<lambda {
+        if evaluations + 1 >= config.max_evaluations { break }
+        let ind : Array[Double] = []
+        for d in 0..<dim {
+          let gauss = (RNG::next(rng) - 0.5) * 2.0
+          let raw = center[d] + sigma * variance[d].sqrt() * gauss
+          let v = if raw < bounds.min { bounds.min } else if raw > bounds.max { bounds.max } else { raw }
+          ind.push(v)
+        }
+        let v = evaluate(f, ind)
+        evaluations = evaluations + 1
+        gen_evals = gen_evals + 1
+        for d in 0..<dim { sum_pos[d] = sum_pos[d] + ind[d] }
+        if v < best_gen_val { best_gen_val = v; best_gen = ind }
+        if v < phase_best_val { phase_best_val = v }
+      }
+
+      let use2 = gen_evals
+      if use2 > 0 && best_gen.length() > 0 {
+        for d in 0..<dim {
+          let delta = best_gen[d] - center[d]
+          center[d] = center[d] + 0.3 * delta
+          variance[d] = 0.9 * variance[d] + 0.1 * abs_val(delta / (sigma + 1.0e-10))
+        }
+      }
+
+      if phase_best_val < gbest_val {
+        sigma = sigma * 1.2
+        gbest = best_gen
+        gbest_val = phase_best_val
+      } else {
+        sigma = sigma * 0.8
+      }
+    }
+
+    phase_large = !phase_large
+    if phase_large {
+      lambda_large = min_int(lambda_large * 2, base_lambda * 32)
+      sigma_large = base_sigma * 2.0
+    } else {
+      lambda_small = max_int(lambda_small / 2, base_lambda)
+      sigma_small = base_sigma * 0.5
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations,
+  }
+}
+
+// ---------- Natural Evolution Strategy (NES) ----------
+pub struct NESConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+  learning_rate : Double
+  initial_sigma : Double
+}
+
+///|
+pub fn make_nes_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  n : Int32,
+  lr : Double,
+  sigma : Double,
+) -> NESConfig {
+  NESConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    population_size: scaled_pop(max_evals, n),
+    learning_rate: lr,
+    initial_sigma: sigma,
+  }
+}
+
+///|
+pub fn natural_evolution_strategy(
+  config : NESConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let n = config.population_size
+
+  // mean 是 Array[Double]，索引赋值（不需要 mut）
+  let mean = random_solution(dim, bounds, rng)
+  let mut sigma = config.initial_sigma
+  let mut evaluations = 0
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+
+  while evaluations + n <= config.max_evaluations {
+    let z_samples : Array[Array[Double]] = []
+    let fitnesses : Array[Double] = []
+    let mean_update : Array[Double] = []
+    let mut sigma_update = 0.0
+    for _d in 0..<dim { mean_update.push(0.0) }
+
+    for _ind in 0..<n {
+      let z : Array[Double] = []
+      let x : Array[Double] = []
+      for d in 0..<dim {
+        let g = (RNG::next(rng) - 0.5) * 2.0
+        z.push(g)
+        let raw = mean[d] + sigma * g
+        let v = if raw < bounds.min { bounds.min } else if raw > bounds.max { bounds.max } else { raw }
+        x.push(v)
+      }
+      if evaluations + 1 >= config.max_evaluations { break }
+      let v = evaluate(f, x)
+      evaluations = evaluations + 1
+      z_samples.push(z)
+      fitnesses.push(v)
+      if v < gbest_val { gbest_val = v; gbest = x }
+    }
+
+    let pop_size = z_samples.length()
+    if pop_size == 0 { break }
+
+    let rank : Array[Double] = []
+    for _i in 0..<pop_size { rank.push(0.0) }
+    let sorted_idx : Array[Int32] = []
+    for i in 0..<pop_size { sorted_idx.push(i) }
+    for i in 0..<pop_size {
+      for j in (i + 1)..<pop_size {
+        if fitnesses[sorted_idx[j]] < fitnesses[sorted_idx[i]] {
+          let tmp = sorted_idx[i]
+          sorted_idx[i] = sorted_idx[j]
+          sorted_idx[j] = tmp
+        }
+      }
+    }
+    for rank_pos in 0..<pop_size {
+      rank[sorted_idx[rank_pos]] = (pop_size - 1 - rank_pos).to_double() / (pop_size - 1).to_double()
+    }
+
+    for i in 0..<pop_size {
+      let w = rank[i] - 0.5
+      for d in 0..<dim {
+        mean_update[d] = mean_update[d] + w * z_samples[i][d]
+        sigma_update = sigma_update + w * (z_samples[i][d] * z_samples[i][d] - 1.0)
+      }
+    }
+
+    let lr = config.learning_rate
+    let inv = 1.0 / pop_size.to_double()
+    for d in 0..<dim {
+      mean[d] = mean[d] - lr * sigma * mean_update[d] * inv
+    }
+    let sigma_new = sigma * @math.exp(-lr * 0.5 * sigma_update * inv / dim.to_double())
+    sigma = max(sigma_new, 1.0e-8)
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations,
+  }
+}
+
+// ---------- Estimation of Distribution Algorithm (EDA) ----------
+pub struct EDAConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+  elite_ratio : Double
+}
+
+///|
+pub fn make_eda_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  n : Int32,
+  elite : Double,
+) -> EDAConfig {
+  EDAConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    population_size: scaled_pop(max_evals, n),
+    elite_ratio: elite,
+  }
+}
+
+///|
+pub fn eda_gaussian(
+  config : EDAConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let n = config.population_size
+  let elite_n = max_int(1, (n.to_double() * config.elite_ratio).to_int())
+
+  // mu, sigma 都是 Array，索引赋值，不需要 mut
+  let mu = random_solution(dim, bounds, rng)
+  let sigma : Array[Double] = []
+  let range = bounds.max - bounds.min
+  for _d in 0..<dim { sigma.push(range * 0.2) }
+
+  let mut evaluations = 0
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+
+  while evaluations + n <= config.max_evaluations {
+    let pop : Array[Array[Double]] = []
+    let vals : Array[Double] = []
+    for _i in 0..<n {
+      let ind : Array[Double] = []
+      for d in 0..<dim {
+        let gauss = (RNG::next(rng) - 0.5) * 2.0
+        let raw = mu[d] + sigma[d] * gauss
+        let v = if raw < bounds.min { bounds.min } else if raw > bounds.max { bounds.max } else { raw }
+        ind.push(v)
+      }
+      if evaluations + 1 >= config.max_evaluations { break }
+      let v = evaluate(f, ind)
+      evaluations = evaluations + 1
+      pop.push(ind)
+      vals.push(v)
+      if v < gbest_val { gbest_val = v; gbest = ind }
+    }
+
+    let psize = vals.length()
+    if psize < 2 { break }
+
+    let idx : Array[Int32] = []
+    for i in 0..<psize { idx.push(i) }
+    for i in 0..<psize {
+      for j in (i + 1)..<psize {
+        if vals[idx[j]] < vals[idx[i]] {
+          let t = idx[i]; idx[i] = idx[j]; idx[j] = t
+        }
+      }
+    }
+
+    let sel = min_int(elite_n, psize)
+    let sel_f = sel.to_double()
+    for d in 0..<dim {
+      let mut sm = 0.0
+      for k in 0..<sel { sm = sm + pop[idx[k]][d] }
+      let new_mu = sm / sel_f
+      let mut sv = 0.0
+      for k in 0..<sel {
+        let diff = pop[idx[k]][d] - new_mu
+        sv = sv + diff * diff
+      }
+      let new_sigma = (sv / sel_f).sqrt() + 1.0e-10
+      mu[d] = 0.5 * mu[d] + 0.5 * new_mu
+      sigma[d] = 0.9 * sigma[d] + 0.1 * new_sigma
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations,
+  }
+}
+
+// ---------- (mu, lambda)-Evolution Strategy ----------
+pub struct MuLambdaESConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  mu_size : Int32
+  lambda_size : Int32
+  initial_sigma : Double
+}
+
+///|
+pub fn make_mu_lambda_es_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  mu : Int32,
+  lam : Int32,
+  sigma : Double,
+) -> MuLambdaESConfig {
+  MuLambdaESConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    mu_size: max_int(1, scaled_pop(max_evals, mu)),
+    lambda_size: max_int(2, scaled_pop(max_evals, lam)),
+    initial_sigma: sigma,
+  }
+}
+
+///|
+pub fn mu_lambda_evolution_strategy(
+  config : MuLambdaESConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let mu = config.mu_size
+  let lam = config.lambda_size
+
+  // parents/pvals 需要整体替换 (lambda 选 mu)，需要 mut
+  let mut parents : Array[Array[Double]] = []
+  let mut pvals : Array[Double] = []
+  let mut evaluations = 0
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut sigma = config.initial_sigma
+
+  for _i in 0..<mu {
+    if evaluations >= config.max_evaluations { break }
+    let ind = random_solution(dim, bounds, rng)
+    let v = evaluate(f, ind)
+    evaluations = evaluations + 1
+    parents.push(ind)
+    pvals.push(v)
+    if v < gbest_val { gbest_val = v; gbest = ind }
+  }
+
+  let mut success = 0
+  let mut total = 0
+
+  while evaluations + lam <= config.max_evaluations {
+    let offspring : Array[Array[Double]] = []
+    let ovals : Array[Double] = []
+    for _k in 0..<lam {
+      let pidx = (RNG::next(rng) * parents.length().to_double()).to_int() % parents.length()
+      let child : Array[Double] = []
+      for d in 0..<dim {
+        let gauss = (RNG::next(rng) - 0.5) * 2.0
+        let raw = parents[pidx][d] + sigma * gauss
+        let v = if raw < bounds.min { bounds.min } else if raw > bounds.max { bounds.max } else { raw }
+        child.push(v)
+      }
+      if evaluations + 1 >= config.max_evaluations { break }
+      let v = evaluate(f, child)
+      evaluations = evaluations + 1
+      offspring.push(child)
+      ovals.push(v)
+      if v < gbest_val { gbest_val = v; gbest = child }
+    }
+
+    let olen = ovals.length()
+    if olen == 0 { break }
+
+    let idx : Array[Int32] = []
+    for i in 0..<olen { idx.push(i) }
+    for i in 0..<olen {
+      for j in (i + 1)..<olen {
+        if ovals[idx[j]] < ovals[idx[i]] {
+          let t = idx[i]; idx[i] = idx[j]; idx[j] = t
+        }
+      }
+    }
+
+    // 成功计数器
+    for k in 0..<mu {
+      if idx[k] < olen && ovals[idx[k]] < pvals[0] { success = success + 1 }
+      total = total + 1
+    }
+
+    // 用 λ 中最好的 μ 个替换父母 (μ, λ) 策略
+    let next_parents : Array[Array[Double]] = []
+    let next_pvals : Array[Double] = []
+    let select = min_int(mu, olen)
+    for k in 0..<select {
+      next_parents.push(offspring[idx[k]])
+      next_pvals.push(ovals[idx[k]])
+    }
+    parents = next_parents
+    pvals = next_pvals
+
+    // 1/5 规则 sigma 自适应
+    if total >= mu * dim {
+      let psucc = success.to_double() / total.to_double()
+      if psucc < 0.2 { sigma = sigma * 0.8 }
+      else if psucc > 0.25 { sigma = sigma * 1.2 }
+      success = 0
+      total = 0
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations,
+  }
+}
