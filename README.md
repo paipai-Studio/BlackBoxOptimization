@@ -33,7 +33,7 @@
 |------|----------|--------|
 | Random Search | 无需额外参数 | - |
 | Hill Climbing | 无需额外参数 | - |
-| Simulated Annealing | `initial_temp`（初始温度）, `cooling_rate`（降温速率）, `step_size`（步长） | 100.0, 0.995, 0.5 |
+| Simulated Annealing | `initial_temperature`（初始温度）, `cooling_rate`（降温速率）, `step_size`（步长） | 100.0, 0.995, 0.5 |
 | SPSA / Basin Hopping / BAS / PTO / BFGS / DAnl / SQA / PA / Demon / WL / ASA / MLSL | 仅需 `population_size` | 25 |
 
 ### 🔧 局部搜索算法
@@ -98,7 +98,7 @@
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
-| DE | `population_size`, `mutation_factor` (F), `crossover_probability` (CR) | 30, 0.8, 0.9 |
+| DE | `population_size`, `mutation_factor` (F), `crossover_rate` (CR) | 30, 0.8, 0.9 |
 | jDE | 仅需 `population_size` | 25 |
 | SHADE | 仅需 `population_size` | 25 |
 | LSHADE | 仅需 `population_size` | 25 |
@@ -361,24 +361,24 @@
 | 算法 | 特有参数 | 推荐值 |
 |------|----------|--------|
 | PSO | `inertia_weight`, `cognitive_coeff`, `social_coeff` | 0.7, 1.5, 1.5 |
-| Firefly | `initial_attractiveness` (β₀), `light_absorption` (γ), `step_size` (α) | 1.0, 1.0, 0.2 |
+| Firefly | `beta0` (β₀), `absorption` (γ), `step_size` (α) | 1.0, 1.0, 0.2 |
 | ACO | `ant_count`, `evaporation_rate` (ρ), `pheromone_weight` (α), `heuristic_weight` (β) | 20, 0.1, 1.0, 10.0 |
 | Bee Colony | `scout_bee_count`, `max_trials` | 25, 100 |
 | Cuckoo Search | `nest_count`, `abandon_probability` (p_a), `levy_parameter` (β) | 25, 0.25, 1.5 |
-| Bat Algorithm | `freq_min`, `freq_max`, `loudness`, `pulse_rate` | 0.0, 1.0, 0.5, 1.0 |
-| Harmony Search | `memory_size`, `hmcr`, `par`, `fretwidth` | 20, 0.9, 0.3, 0.05 |
+| Bat Algorithm | `f_min`, `f_max`, `loudness`, `pulse_rate` | 0.0, 1.0, 0.5, 1.0 |
+| Harmony Search | `harmony_memory_size`, `hmcr`, `par`, `fretwidth` | 20, 0.9, 0.3, 0.05 |
 | SSA | `discoverer_ratio`, `warning_threshold` | 0.2, 0.8 |
 | FPA | `switch_probability` | 0.8 |
 | DA | `separation_weight`, `alignment_weight`, `cohesion_weight` | 1.0, 1.0, 1.0 |
-| CSA | `flight_length`, `awareness_prob` | 2.0, 0.1 |
-| MBO | `migration_period`, `adjustment_rate` | 5, 1.0 |
-| IWO | `initial_pop`, `max_pop`, `min_seeds`, `max_seeds`, `initial_sigma`, `final_sigma` | 10, 40, 1, 5, 2.0, 0.1 |
-| BFO | `chemotactic_steps`, `reproduction_steps`, `step_size` | 5, 3, 0.2 |
-| SFLA | `memeplex_count`, `iterations_per_group` | 5, 10 |
-| GSO | `luciferin_decay`, `luciferin_enhancement`, `neighbor_count`, `sensing_radius`, `step_size` | 0.4, 0.6, 5, 5.0, 1.0 |
+| CSA | `flight_length`, `awareness_probability` | 2.0, 0.1 |
+| MBO | `population_size`（`migration_ratio=0.5, perturbation=0.3` 内置默认） | 25 |
+| IWO | `initial_population`, `max_population`, `min_seeds`, `max_seeds`, `sigma_initial`, `sigma_final` | 10, 40, 1, 5, 2.0, 0.1 |
+| BFO | `chemotactic_steps`, `swim_length`, `tumble_step` | 5, 3, 0.2 |
+| SFLA | `memeplexes`, `sub_iterations` | 5, 10 |
+| GSO | `luciferin_decay`, `luciferin_enhance`, `neighbor_threshold`, `initial_radius`, `step_size` | 0.4, 0.6, 5, 5.0, 1.0 |
 | AMO | `migration_interval` | 5 |
 | KH | `max_speed`, `foraging_speed` | 0.01, 0.02 |
-| EHO | `clan_count`, `alpha` | 5, 0.5 |
+| EHO | `clans`, `alpha` | 5, 0.5 |
 | AFSA | `visual`, `step`, `crowd_factor` | 2.0, 0.5, 0.5 |
 | CSO | `mixture_ratio` | 0.3 |
 | WCA | `num_rivers` | 4 |
@@ -417,7 +417,7 @@
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
-| Nelder-Mead | `reflection_coeff` (α), `expansion_coeff` (γ), `contraction_coeff` (ρ), `shrink_coeff` (σ) | 1.0, 2.0, 0.5, 0.5 |
+| Nelder-Mead | `reflection` (α), `expansion` (γ), `contraction` (ρ), `shrink` (σ) | 1.0, 2.0, 0.5, 0.5 |
 | Hooke-Jeeves | `initial_step`, `step_reduction`, `min_step` | 0.5, 0.5, 1e-6 |
 | Powell / Rosenbrock / CRS / DIRECT / COBYLA / MADS / NEWUOA / MCS / PRAXIS / BOBYQA / GSS / Subplex / LBB / MTS / IFilt / CG / MDS / BB / Anderson / RSM / Bandit | 仅需 `population_size` | 25 |
 
