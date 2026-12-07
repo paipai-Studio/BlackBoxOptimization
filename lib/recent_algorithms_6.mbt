@@ -114,13 +114,15 @@ pub fn cooperative_coevolution(
   let sub_fits : Array[Array[Double]] = []
   let grp_best_f : Array[Double] = []
   let grp_best_j : Array[Int32] = []
+  let mut init_done = false
   for gi in 0..<group_cnt {
+    if evaluations >= max_evals { init_done = true; break }
     let g = group_dims[gi]
     let gsize = g.length()
     let pop : Array[Array[Double]] = []
     let fits : Array[Double] = []
     for _j in 0..<sub_pop {
-      if evaluations >= max_evals { break }
+      if evaluations >= max_evals { init_done = true; break }
       let ind : Array[Double] = []
       for dd in 0..<gsize {
         let nv = bounds.min + RNG::next(current_rng) * span
@@ -139,9 +141,10 @@ pub fn cooperative_coevolution(
         }
       }
     }
+    if fits.length() == 0 { init_done = true; break }
     let mut bf = fits[0]
     let mut bj = 0
-    for j in 0..<sub_pop {
+    for j in 0..<fits.length() {
       if fits[j] < bf {
         bf = fits[j]
         bj = j
@@ -151,6 +154,13 @@ pub fn cooperative_coevolution(
     grp_best_j.push(bj)
     sub_pops.push(pop)
     sub_fits.push(fits)
+  }
+  if init_done {
+    return OptimizationResult::{
+      best_solution: best_pos,
+      best_value: best_val,
+      evaluations,
+    }
   }
   for gi in 0..<group_cnt {
     let g = group_dims[gi]

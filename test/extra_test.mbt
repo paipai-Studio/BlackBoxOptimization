@@ -643,7 +643,14 @@ test "registry stays within evaluation budget" {
   let algos = @lib.default_algorithms()
   let bounds = @lib.make_bounds(-5.0, 5.0)
   // 覆盖不同预算量级与维度；所有算法都不得超过请求的评估次数。
-  let cases = [(50, 3), (200, 3), (300, 10), (1000, 3)]
+  // Tiny-budget 场景 (budget < 50) 是 scaled_pop 改变行为的区间，
+  // 必须覆盖以避免硬编码 min_pop / init-guard 绕过预算。
+  let cases = [
+    // tiny budget — 主要防御层
+    (3, 3), (5, 3), (10, 3), (25, 3),
+    // 常规 budget — 回归基线
+    (50, 3), (200, 3), (300, 10), (1000, 3),
+  ]
   let offenders : Array[String] = []
   for case_idx in 0..<cases.length() {
     let (budget, dim) = cases[case_idx]
@@ -655,11 +662,38 @@ test "registry stays within evaluation budget" {
         @lib.sphere_function(x)
       }
       let result = (algo.run)(budget, dim, bounds, @lib.make_rng(7.0), f)
-      if calls.val > budget ||
-        result.evaluations > budget ||
-        result.evaluations != calls.val {
+      let mut bad = false
+      let mut reason = ""
+      if calls.val > budget {
+        bad = true
+        reason = "OVER_ACTUAL=\{calls.val}"
+      }
+      if result.evaluations > budget {
+        bad = true
+        reason = reason + " OVER_REPORTED=\{result.evaluations}"
+      }
+      if result.evaluations != calls.val {
+        bad = true
+        reason = reason + " MISMATCH"
+      }
+      if !result.best_value.is_finite() {
+        bad = true
+        reason = reason + " NAN_VALUE"
+      }
+      if !bad {
+        for d in 0..<result.best_solution.length() {
+          if !result.best_solution[d].is_finite() ||
+            result.best_solution[d] < -5.001 ||
+            result.best_solution[d] > 5.001 {
+            bad = true
+            reason = reason + " OUT_OF_BOUNDS"
+            break
+          }
+        }
+      }
+      if bad {
         offenders.push(
-          "\{algo.name} d\{dim}/b\{budget}: reported=\{result.evaluations} actual=\{calls.val}",
+          "\{algo.name} d\{dim}/b\{budget}: \{reason} (actual=\{calls.val}, reported=\{result.evaluations})",
         )
       }
     }
