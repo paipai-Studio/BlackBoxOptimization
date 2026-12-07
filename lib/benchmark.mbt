@@ -2641,3 +2641,96 @@ pub fn run_evals_comparison(
     print_benchmark_table(results, func_name, max_evals)
   }
 }
+
+// ===== Markdown 基准表生成器 =====
+
+/// 基准函数配置条目（由 main 包构造传入 generate_markdown_benchmark）
+pub struct BenchFuncCfg {
+  f : (Array[Double]) -> Double
+  name : String
+  bounds : Bounds
+  optimal : Double
+  base_seed : Double
+}
+
+/// BenchFuncCfg 公共构造器：外部包不能直接 pub struct 构造，通过此函数创建。
+pub fn make_bench_func_cfg(
+  f : (Array[Double]) -> Double,
+  name : String,
+  bounds : Bounds,
+  optimal : Double,
+  base_seed : Double,
+) -> BenchFuncCfg {
+  BenchFuncCfg::{ f, name, bounds, optimal, base_seed }
+}
+
+/// 遍历 default_algorithms × func_cfgs，每个组合跑 num_trials 次取平均 best_value，
+/// 拼成 Markdown 表格字符串（可直接粘到 README）。
+///
+/// 口径与 README 现有基准表一致：同一 trial 内每个算法从相同的随机流起点独立 fork，
+/// 结果与注册表顺序无关、可单独复现。trial seed 递推公式: base_seed + trial × 1000。
+pub fn generate_markdown_benchmark(
+  func_cfgs : Array[BenchFuncCfg],
+  dim : Int32,
+  budget : Int32,
+  num_trials : Int32,
+) -> String {
+  let algos = default_algorithms()
+  let lines : Array[String] = []
+
+  // 表头: 算法 | func1 | func2 | ...
+  let mut header = "| 算法 |"
+  let mut sep = "|------|"
+  for fi in 0..<func_cfgs.length() {
+    let cn = func_cfgs[fi].name
+    header = header + " " + cn + " |"
+    sep = sep + "---|"
+  }
+  lines.push(header)
+  lines.push(sep)
+
+  // 逐算法行
+  for ai in 0..<algos.length() {
+    let algo = algos[ai]
+    let mut row = "| " + algo.name + " |"
+    for fi in 0..<func_cfgs.length() {
+      let cfg = func_cfgs[fi]
+      let vals : Array[Double] = []
+      for trial in 0..<num_trials {
+        let rng = make_rng(cfg.base_seed + trial.to_double() * 1000.0)
+        let result = (algo.run)(budget, dim, cfg.bounds, rng.fork(), cfg.f)
+        vals.push(result.best_value)
+      }
+      let avg_v = array_avg(vals)
+      row = row + " " + fmt_scientific(avg_v, 6) + " |"
+    }
+    lines.push(row)
+  }
+
+  // 拼成多行字符串
+  let mut out = ""
+  for i in 0..<lines.length() {
+    out = out + lines[i]
+    if i < lines.length() - 1 {
+      out = out + "\n"
+    }
+  }
+  out
+}
+
+/// 将 Double 格式化为科学计数法或定点：绝对值 < 0.001 或 >= 1000000 用科学计数法，否则定点。
+/// 保持 README 现有风格（如 `1.889e-05`、`6.22685`）。
+fn fmt_scientific(x : Double, digits : Int32) -> String {
+  let ax = x.abs()
+  if x == 0.0 { return "0" }
+  if ax < 0.001 || ax >= 1000000.0 {
+    let exp = (@math.ln(ax) / @math.ln(10.0)).floor().to_int()
+    let mant = x / @math.pow(10.0, exp.to_double())
+    let mfmt = fmt_fixed(mant, digits)
+    if exp >= 0 {
+      return mfmt + "e+" + exp.to_string()
+    }
+    return mfmt + "e" + exp.to_string()
+  }
+  fmt_fixed(x, digits)
+}
