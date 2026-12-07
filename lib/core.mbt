@@ -117,7 +117,9 @@ pub fn scaled_pop(budget : Int32, default : Int32) -> Int32 {
   let ratio = budget.to_double() / 50.0
   let scaled = (default.to_double() * ratio).to_int()
   let lower = max_int(auto_min, if default > auto_min { auto_min } else { default })
-  if scaled < lower { lower } else if scaled > default { default } else { scaled }
+  let raw = if scaled < lower { lower } else if scaled > default { default } else { scaled }
+  // population 绝对不能超过 budget —— 否则初始化就直接超预算
+  min_int(raw, budget)
 }
 
 ///|
