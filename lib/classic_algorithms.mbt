@@ -1591,3 +1591,490 @@ pub fn ant_colony_system(
     evaluations,
   }
 }
+
+
+// =====================================================
+// 5 个经典独立黑盒优化算法（2026-12-07 新增）
+// RHC / (1+1)CMA-ES / OLPSO / EO-C / DS
+// =====================================================
+
+// ---------- Random Hill Climbing (RHC) ----------
+pub struct RHCConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step : Double
+  cooling_rate : Double
+}
+
+///|
+pub fn make_rhc_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  step : Double,
+  alpha : Double,
+) -> RHCConfig {
+  RHCConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_step: step,
+    cooling_rate: alpha,
+  }
+}
+
+///|
+pub fn random_hill_climbing(
+  config : RHCConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_val = evaluate(f, current)
+  let mut evaluations = 1
+  let mut best_pos = current
+  let mut best_val = current_val
+  let mut step = config.initial_step
+
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    step = config.initial_step * @math.pow(config.cooling_rate, iter_ratio * 3.0)
+
+    let neighbor : Array[Double] = []
+    for d in 0..<dim {
+      let low = bounds.min
+      let hi = bounds.max
+      let dir = if RNG::next(rng) > 0.5 { 1.0 } else { -1.0 }
+      let nv = current[d] + dir * step
+      let v = if nv < low { low } else if nv > hi { hi } else { nv }
+      neighbor.push(v)
+    }
+
+    if evaluations >= config.max_evaluations { break }
+    let nv = evaluate(f, neighbor)
+    evaluations = evaluations + 1
+
+    if nv < current_val {
+      current = neighbor
+      current_val = nv
+      if nv < best_val {
+        best_val = nv
+        best_pos = neighbor
+      }
+    } else {
+      let delta = current_val - nv
+      let t = step
+      let prob = @math.exp(delta / (t + 1.0e-10))
+      if RNG::next(rng) < prob {
+        current = neighbor
+        current_val = nv
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ---------- (1+1)-CMA-ES ----------
+// 无种群的单个体 CMA：对角协方差自适应
+pub struct OnePlusOneCMAConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_sigma : Double
+}
+
+///|
+pub fn make_one_plus_one_cma_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  sigma : Double,
+) -> OnePlusOneCMAConfig {
+  OnePlusOneCMAConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_sigma: sigma,
+  }
+}
+
+///|
+pub fn one_plus_one_cma_es(
+  config : OnePlusOneCMAConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut sigma = config.initial_sigma
+
+  let mean : Array[Double] = []
+  let variance : Array[Double] = []
+  for d in 0..<dim {
+    mean.push(x[d])
+    variance.push(1.0)
+  }
+
+  while evaluations < config.max_evaluations {
+    let mutant : Array[Double] = []
+    for d in 0..<dim {
+      let gauss = (RNG::next(rng) - 0.5) * 2.0
+      let sd = sigma * variance[d].sqrt() * gauss
+      let nv = mean[d] + sd
+      let v = if nv < bounds.min { bounds.min } else if nv > bounds.max { bounds.max } else { nv }
+      mutant.push(v)
+    }
+
+    if evaluations >= config.max_evaluations { break }
+    let fv = evaluate(f, mutant)
+    evaluations = evaluations + 1
+
+    if fv < fx {
+      for d in 0..<dim {
+        let delta = mutant[d] - mean[d]
+        let z = delta / (sigma * variance[d].sqrt() + 1.0e-10)
+        mean[d] = mean[d] + sigma * variance[d].sqrt() * z
+        variance[d] = 0.7 * variance[d] + 0.3 * z * z
+      }
+      sigma = sigma * 1.2
+      fx = fv
+      x = mutant
+    } else {
+      sigma = sigma * 0.8
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: x,
+    best_value: fx,
+    evaluations,
+  }
+}
+
+// ---------- Orthogonal Learning PSO (OLPSO, Liang 2006) ----------
+pub struct OLPSOConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  swarm_size : Int32
+  inertia_weight : Double
+  cognitive_coeff : Double
+  social_coeff : Double
+}
+
+///|
+pub fn make_olpso_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  n : Int32,
+  w : Double,
+  c1 : Double,
+  c2 : Double,
+) -> OLPSOConfig {
+  OLPSOConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    swarm_size: scaled_pop(max_evals, n),
+    inertia_weight: w,
+    cognitive_coeff: c1,
+    social_coeff: c2,
+  }
+}
+
+///|
+pub fn orthogonal_learning_pso(
+  config : OLPSOConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let n = config.swarm_size
+  let w = config.inertia_weight
+  let c1 = config.cognitive_coeff
+  let c2 = config.social_coeff
+  let range = bounds.max - bounds.min
+
+  let particles : Array[Array[Double]] = []
+  let velocities : Array[Array[Double]] = []
+  let pbest : Array[Array[Double]] = []
+  let pbest_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+
+  for _i in 0..<n {
+    if evaluations >= config.max_evaluations { break }
+    let pos = random_solution(dim, bounds, rng)
+    let vel : Array[Double] = []
+    for _d in 0..<dim { vel.push((RNG::next(rng) - 0.5) * range * 0.5) }
+    let v = evaluate(f, pos)
+    evaluations = evaluations + 1
+    particles.push(pos)
+    velocities.push(vel)
+    pbest.push(pos)
+    pbest_val.push(v)
+    if v < gbest_val { gbest_val = v; gbest = pos }
+  }
+
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    let w_now = w * (1.0 - 0.5 * iter_ratio)
+
+    let plen = particles.length()
+    for i in 0..<plen {
+      if evaluations >= config.max_evaluations { break }
+      let rj = ((RNG::next(rng) * plen.to_double() + 1.0).to_int()) % plen
+
+      let trial_pbest : Array[Double] = []
+      for d in 0..<dim {
+        let pick = if RNG::next(rng) < 0.5 { pbest[i][d] } else { pbest[rj][d] }
+        trial_pbest.push(pick)
+      }
+
+      let r1 = RNG::next(rng)
+      let r2 = RNG::next(rng)
+      let vel = velocities[i]
+      let pos = particles[i]
+      let new_vel : Array[Double] = []
+      let new_pos : Array[Double] = []
+      for d in 0..<dim {
+        let vd = w_now * vel[d] + c1 * r1 * (trial_pbest[d] - pos[d]) + c2 * r2 * (gbest[d] - pos[d])
+        let nd_base = pos[d] + vd
+        let nd = if nd_base < bounds.min { bounds.min } else if nd_base > bounds.max { bounds.max } else { nd_base }
+        new_vel.push(vd)
+        new_pos.push(nd)
+      }
+
+      let nv = evaluate(f, new_pos)
+      evaluations = evaluations + 1
+      velocities[i] = new_vel
+      particles[i] = new_pos
+
+      if nv < pbest_val[i] {
+        pbest_val[i] = nv
+        pbest[i] = new_pos
+        if nv < gbest_val { gbest_val = nv; gbest = new_pos }
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: gbest,
+    best_value: gbest_val,
+    evaluations,
+  }
+}
+
+// ---------- Extremal Optimization Continuous (EO-C) ----------
+pub struct EOCConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  neighborhood_size : Int32
+}
+
+///|
+pub fn make_eoc_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  neigh : Int32,
+) -> EOCConfig {
+  EOCConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    neighborhood_size: scaled_pop(max_evals, neigh),
+  }
+}
+
+///|
+pub fn eo_continuous(
+  config : EOCConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut best_pos = x
+  let mut best_val = fx
+
+  let mut step = (bounds.max - bounds.min) * 0.5
+
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    step = (bounds.max - bounds.min) * 0.5 * (1.0 - 0.95 * iter_ratio)
+
+    let sensitivity : Array[Double] = []
+    for _d in 0..<dim { sensitivity.push(0.0) }
+
+    let max_probes = min_int(config.neighborhood_size, config.max_evaluations - evaluations - dim)
+    let mut kk = 0
+    while kk < max_probes {
+      let probe : Array[Double] = []
+      for d in 0..<dim {
+        let nv = x[d] + (RNG::next(rng) - 0.5) * step
+        let v = if nv < bounds.min { bounds.min } else if nv > bounds.max { bounds.max } else { nv }
+        probe.push(v)
+      }
+      let pv = evaluate(f, probe)
+      evaluations = evaluations + 1
+      for d in 0..<dim {
+        if (probe[d] - x[d]).abs() > step * 0.1 {
+          sensitivity[d] = sensitivity[d] + abs_val(pv - fx)
+        }
+      }
+      if pv < fx {
+        fx = pv
+        x = probe
+        if pv < best_val { best_val = pv; best_pos = probe }
+      }
+      kk = kk + 1
+    }
+
+    let mut worst_dim = 0
+    let mut worst_sens = -1.0e308
+    for d in 0..<dim {
+      if sensitivity[d] > worst_sens { worst_sens = sensitivity[d]; worst_dim = d }
+    }
+
+    if evaluations < config.max_evaluations {
+      let probe2 : Array[Double] = []
+      for d in 0..<dim { probe2.push(x[d]) }
+      let low = bounds.min
+      let hi = bounds.max
+      probe2[worst_dim] = low + RNG::next(rng) * (hi - low)
+      let pv = evaluate(f, probe2)
+      evaluations = evaluations + 1
+      if pv < fx { fx = pv; x = probe2; if pv < best_val { best_val = pv; best_pos = probe2 } }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ---------- Directional Search (DS) ----------
+pub struct DSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step : Double
+  step_decay : Double
+}
+
+///|
+pub fn make_ds_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  step : Double,
+  decay : Double,
+) -> DSConfig {
+  DSConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_step: step,
+    step_decay: decay,
+  }
+}
+
+///|
+pub fn directional_search(
+  config : DSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut base = random_solution(dim, bounds, rng)
+  let mut fbase = evaluate(f, base)
+  let mut evaluations = 1
+  let mut best_pos = base
+  let mut best_val = fbase
+  let mut step = config.initial_step
+
+  while evaluations < config.max_evaluations && step > config.initial_step * 1.0e-6 {
+    let mut found = false
+    let trial : Array[Double] = []
+    for d in 0..<dim { trial.push(base[d]) }
+    let mut f_trial = fbase
+
+    for d in 0..<dim {
+      if evaluations + 1 >= config.max_evaluations { break }
+      let vu = base[d] + step
+      let vl = base[d] - step
+      let tu = if vu < bounds.min { bounds.min } else if vu > bounds.max { bounds.max } else { vu }
+      let tl = if vl < bounds.min { bounds.min } else if vl > bounds.max { bounds.max } else { vl }
+
+      trial[d] = tu
+      let fu = evaluate(f, trial)
+      evaluations = evaluations + 1
+      if evaluations + 1 >= config.max_evaluations {
+        if fu < best_val { best_val = fu; best_pos = trial }
+        trial[d] = base[d]
+        break
+      }
+      trial[d] = tl
+      let fl = evaluate(f, trial)
+      evaluations = evaluations + 1
+
+      if fu < fl && fu < f_trial { trial[d] = tu; f_trial = fu; found = true }
+      else if fl < f_trial { trial[d] = tl; f_trial = fl; found = true }
+      else { trial[d] = base[d] }
+
+      if fu < best_val { best_val = fu; best_pos = trial; found = true }
+      if fl < best_val { best_val = fl; best_pos = trial; found = true }
+    }
+
+    if found {
+      base = trial
+      fbase = f_trial
+      if fbase < best_val { best_val = fbase; best_pos = base }
+      if evaluations < config.max_evaluations {
+        let m : Array[Double] = []
+        for d in 0..<dim { m.push(trial[d] + (trial[d] - base[d])) }
+        let mv = evaluate(f, m)
+        evaluations = evaluations + 1
+        if mv < f_trial {
+          base = m
+          fbase = mv
+          if mv < best_val { best_val = mv; best_pos = m }
+        }
+      }
+    } else {
+      step = step * config.step_decay
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}

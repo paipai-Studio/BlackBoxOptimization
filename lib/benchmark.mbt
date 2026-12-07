@@ -2497,6 +2497,36 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       ant_colony_system(make_acs_config(e, d, b, 10, 0.1, 1.0, 0.3, 0.2), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "RHC",
+    run: (e, d, b, r, f) => {
+      random_hill_climbing(make_rhc_config(e, d, b, 1.0, 0.95), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "1+1CMA",
+    run: (e, d, b, r, f) => {
+      one_plus_one_cma_es(make_one_plus_one_cma_config(e, d, b, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "OLPSO",
+    run: (e, d, b, r, f) => {
+      orthogonal_learning_pso(make_olpso_config(e, d, b, 20, 0.72, 2.0, 2.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "EO-C",
+    run: (e, d, b, r, f) => {
+      eo_continuous(make_eoc_config(e, d, b, 5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DS",
+    run: (e, d, b, r, f) => {
+      directional_search(make_ds_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
   entries
 }
 
