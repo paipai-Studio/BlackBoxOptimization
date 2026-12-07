@@ -2291,8 +2291,38 @@ pub fn water_cycle_algorithm(
 ) -> OptimizationResult {
   let dim = config.dimension
   let bounds = config.bounds
-  let n = config.population_size
-  let nr = config.num_rivers
+  let mut n = config.population_size
+  let mut nr = config.num_rivers
+  // 至少保留 lake + 1 river + 1 stream = 3 个个体
+  // 否则 river_indices 构造时 i in 1..<=nr 会越界
+  if n < 3 {
+    n = min_int(3, config.max_evaluations)
+    if n < 3 {
+      // 预算真的不够 —— 退化：评估 n 个随机点返回最优
+      let mut best_pos : Array[Double] = []
+      let mut best_val = 1.0e308
+      let mut evaluations = 0
+      let current_rng = rng
+      for _i in 0..<n {
+        let sol = random_solution(dim, bounds, current_rng)
+        let v = evaluate(f, sol)
+        evaluations = evaluations + 1
+        if v < best_val { best_val = v; best_pos = sol }
+      }
+      return OptimizationResult::{
+        best_solution: best_pos,
+        best_value: best_val,
+        evaluations,
+      }
+    }
+  }
+  // clamp rivers 到 n-2（至少留 1 stream）
+  if nr > n - 2 {
+    nr = n - 2
+  }
+  if nr < 1 {
+    nr = 1
+  }
   let current_rng = rng
 
   let raindrops : Array[Array[Double]] = []

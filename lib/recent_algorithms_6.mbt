@@ -4782,7 +4782,7 @@ pub fn orthogonal_genetic_algorithm(
   let current_rng = rng
   let span = bounds.max - bounds.min
   let pop_size = if config.population_size < 8 {
-    8
+    min_int(8, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4993,7 +4993,7 @@ pub fn generalized_generation_gap_pcx(
   let current_rng = rng
   let span = bounds.max - bounds.min
   let pop_size = if config.population_size < 8 {
-    8
+    min_int(8, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5168,7 +5168,7 @@ pub fn differential_grouping_decomposition(
   let current_rng = rng
   let span = bounds.max - bounds.min
   let pop_size = if config.population_size < 8 {
-    8
+    min_int(8, config.max_evaluations)
   } else {
     config.population_size
   }

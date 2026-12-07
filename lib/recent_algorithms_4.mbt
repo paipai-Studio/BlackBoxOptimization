@@ -45,7 +45,7 @@ pub fn artificial_physics_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -175,7 +175,7 @@ pub fn heap_based_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -320,7 +320,7 @@ pub fn snow_ablation_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -458,7 +458,7 @@ pub fn battle_royale_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -585,7 +585,7 @@ pub fn electromagnetic_field_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -727,7 +727,7 @@ pub fn gases_brownian_motion_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -863,7 +863,7 @@ pub fn differential_search_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -988,7 +988,7 @@ pub fn gaining_sharing_knowledge(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1128,7 +1128,7 @@ pub fn adaptive_large_neighborhood_search(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1296,7 +1296,7 @@ pub fn social_group_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1429,7 +1429,7 @@ pub fn atom_search_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1571,7 +1571,7 @@ pub fn balancing_composite_motion_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1721,7 +1721,7 @@ pub fn monkey_king_evolution(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1853,7 +1853,7 @@ pub fn red_fox_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1989,7 +1989,7 @@ pub fn search_and_rescue_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2134,7 +2134,7 @@ pub fn chameleon_swarm_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2263,7 +2263,7 @@ pub fn red_deer_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2401,7 +2401,7 @@ pub fn squirrel_search_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2544,7 +2544,7 @@ pub fn puma_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2698,7 +2698,7 @@ pub fn starling_murmuration_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2866,7 +2866,7 @@ pub fn swordfish_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -2998,7 +2998,7 @@ pub fn african_buffalo_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3129,7 +3129,7 @@ pub fn gannet_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3264,7 +3264,7 @@ pub fn narwhal_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3441,7 +3441,7 @@ pub fn serval_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3592,7 +3592,7 @@ pub fn chicken_swarm_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3777,7 +3777,7 @@ pub fn path_relinking(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3936,7 +3936,7 @@ pub fn cockroach_swarm_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4088,7 +4088,7 @@ pub fn jellyfish_search_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4231,7 +4231,7 @@ pub fn water_strider_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4376,7 +4376,7 @@ pub fn sea_horse_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4512,7 +4512,7 @@ pub fn wildebeest_herd_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4652,7 +4652,7 @@ pub fn owl_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4815,7 +4815,7 @@ pub fn raven_roosting_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4969,7 +4969,7 @@ pub fn sailfish_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5143,7 +5143,7 @@ pub fn giza_pyramids_construction(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5280,7 +5280,7 @@ pub fn social_ski_driver(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5423,7 +5423,7 @@ pub fn fitness_dependent_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5567,7 +5567,7 @@ pub fn cuttlefish_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5717,7 +5717,7 @@ pub fn orca_predation_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5882,7 +5882,7 @@ pub fn arctic_puffin_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6036,7 +6036,7 @@ pub fn wolf_pack_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6171,7 +6171,7 @@ pub fn raccoon_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6301,7 +6301,7 @@ pub fn monkey_search_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6440,7 +6440,7 @@ pub fn bird_swarm_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 20 {
-    20
+    min_int(20, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6611,7 +6611,7 @@ pub fn tree_growth_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 20 {
-    20
+    min_int(20, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6758,7 +6758,7 @@ pub fn plant_propagation_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6903,7 +6903,7 @@ pub fn honey_bee_mating_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7026,7 +7026,7 @@ pub fn crayfish_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7173,7 +7173,7 @@ pub fn queuing_search_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7318,7 +7318,7 @@ pub fn starfish_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7463,7 +7463,7 @@ pub fn tiger_beetle_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7613,7 +7613,7 @@ pub fn lyrebird_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7757,7 +7757,7 @@ pub fn social_emotional_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7897,7 +7897,7 @@ pub fn guineafowl_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }

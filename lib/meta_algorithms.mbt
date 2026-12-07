@@ -1216,8 +1216,36 @@ pub fn soccer_league_competition(
 ) -> OptimizationResult {
   let dim = config.dimension
   let bounds = config.bounds
-  let n = config.population_size
-  let n_teams = 4
+  let mut n = config.population_size
+  // 保证至少 4 个个体才能组成 2 个 team × 2 人/team，
+  // 否则会出现 team_size=1 时 team_best_idx 独占、全部 continue 的死循环
+  if n < 4 {
+    n = min_int(4, config.max_evaluations)
+    if n < 4 {
+      // 预算真的不够初始化 4 个个体 —— 直接评估 n 个随机点返回最优
+      let mut best_pos : Array[Double] = []
+      let mut best_val = 1.0e308
+      let mut evaluations = 0
+      for _i in 0..<n {
+        let sol = random_solution(dim, bounds, rng)
+        let v = evaluate(f, sol)
+        evaluations = evaluations + 1
+        if v < best_val {
+          best_val = v
+          best_pos = sol
+        }
+      }
+      return OptimizationResult::{
+        best_solution: best_pos,
+        best_value: best_val,
+        evaluations,
+      }
+    }
+  }
+  let mut n_teams = min_int(4, n / 2)
+  if n_teams < 2 {
+    n_teams = 2
+  }
   let team_size = n / n_teams
 
   let current_rng = rng

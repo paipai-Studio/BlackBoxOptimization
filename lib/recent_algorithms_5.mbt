@@ -42,7 +42,7 @@ pub fn dolphin_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -300,7 +300,7 @@ pub fn mantis_search_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -447,7 +447,7 @@ pub fn earthworm_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -572,7 +572,7 @@ pub fn group_search_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -937,7 +937,7 @@ pub fn chemical_reaction_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1116,7 +1116,7 @@ pub fn student_psychological_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1251,7 +1251,7 @@ pub fn parallel_tempering_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1399,7 +1399,7 @@ pub fn comprehensive_learning_pso(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -1822,7 +1822,7 @@ pub fn extremal_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3406,7 +3406,7 @@ pub fn opt_ainet(
   let bounds = config.bounds
   let max_evals = config.max_evaluations
   let pop_size = if config.population_size < 2 {
-    2
+    min_int(2, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3590,7 +3590,7 @@ pub fn exponential_natural_evolution_strategy(
   let current_rng = rng
   let span = bounds.max - bounds.min
   let lambda = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }

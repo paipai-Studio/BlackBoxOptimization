@@ -2910,7 +2910,7 @@ pub fn big_bang_big_crunch(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 2 {
-    2
+    min_int(2, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3041,7 +3041,7 @@ pub fn butterfly_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3193,7 +3193,7 @@ pub fn mayfly_algorithm(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 6 {
-    6
+    min_int(6, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3436,7 +3436,7 @@ pub fn secretary_bird_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3847,7 +3847,7 @@ pub fn quantum_behaved_pso(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -3968,7 +3968,7 @@ pub fn self_adaptive_de(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 6 {
-    6
+    min_int(6, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4177,7 +4177,7 @@ pub fn black_hole_algorithm(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4341,7 +4341,7 @@ pub fn lion_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 6 {
-    6
+    min_int(6, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4589,7 +4589,7 @@ pub fn composite_de(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 6 {
-    6
+    min_int(6, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4767,7 +4767,7 @@ pub fn opposition_de(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -4911,7 +4911,7 @@ pub fn colliding_bodies_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5080,7 +5080,7 @@ pub fn teamwork_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 8 {
-    8
+    min_int(8, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5235,7 +5235,7 @@ pub fn spiral_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5369,7 +5369,7 @@ pub fn red_tailed_hawk(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -5679,7 +5679,7 @@ pub fn unified_pso(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6053,7 +6053,7 @@ pub fn interior_search(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6167,7 +6167,7 @@ pub fn barnacles_mating_optimizer(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6289,7 +6289,7 @@ pub fn newton_raphson_based_optimization(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -6975,7 +6975,7 @@ pub fn jade(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 6 {
-    6
+    min_int(6, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7170,7 +7170,7 @@ pub fn league_championship_algorithm(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 4 {
-    4
+    min_int(4, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7331,7 +7331,7 @@ pub fn henry_gas_solubility_optimization(
   let current_rng = rng
   let range = bounds.max - bounds.min
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7525,7 +7525,7 @@ pub fn coot_optimization_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7670,7 +7670,7 @@ pub fn dingo_optimization_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7805,7 +7805,7 @@ pub fn sooty_tern_optimization_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -7917,7 +7917,7 @@ pub fn genghis_khan_shark_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
@@ -8045,7 +8045,7 @@ pub fn ficks_law_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let pop_size = if config.population_size < 10 {
-    10
+    min_int(10, config.max_evaluations)
   } else {
     config.population_size
   }
