@@ -200,12 +200,16 @@ pub fn beetle_antennae_search(
     }
     let fl = evaluate(f, x_left)
     evaluations = evaluations + 1
-    let x_right : Array[Double] = []
-    for di in 0..<dim {
-      x_right.push(bounds.clamp(x[di] - antenna * d[di] / nrm))
+    // 右触角评估也受剩余预算约束（奇数预算时可能只剩一次）。
+    let mut fr = fl
+    if evaluations < max_evals {
+      let x_right : Array[Double] = []
+      for di in 0..<dim {
+        x_right.push(bounds.clamp(x[di] - antenna * d[di] / nrm))
+      }
+      fr = evaluate(f, x_right)
+      evaluations = evaluations + 1
     }
-    let fr = evaluate(f, x_right)
-    evaluations = evaluations + 1
     // crawl toward the better antenna: the sign of the comparison is the
     // only information carried into the move
     let sgn = if fl < fr { 1.0 } else { -1.0 }
@@ -757,11 +761,14 @@ pub fn forest_optimization(
   let bounds = config.bounds
   let max_evals = config.max_evaluations
   let current_rng = rng
-  let pop_size = if config.population_size < 10 {
-    10
-  } else {
-    config.population_size
-  }
+  let pop_size = min_int(
+    if config.population_size < 10 {
+      10
+    } else {
+      config.population_size
+    },
+    max_evals,
+  )
   let span = bounds.max - bounds.min
 
   let pop : Array[Array[Double]] = []
@@ -825,9 +832,9 @@ pub fn forest_optimization(
             best_val = fv
             best_pos = cand
           }
-        } else {
-          adopt = false
         }
+        // fv0 已经评估并处理过，不能在下方再次评估同一个候选点。
+        adopt = false
       } else if r1 < 0.75 {
         // distance-limited seeding: leap far toward the champion
         let j = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
@@ -1562,6 +1569,9 @@ pub fn bfgs_optimizer(
       g.push(0.0)
     }
     for d in 0..<dim {
+      if evaluations >= max_evals {
+        break
+      }
       let xt : Array[Double] = []
       for k in 0..<dim {
         let v = if k == d { bounds.clamp(x[k] + grad_h) } else { x[k] }
@@ -1570,6 +1580,9 @@ pub fn bfgs_optimizer(
       g[d] = (evaluate(f, xt) - fx) / grad_h
       evaluations = evaluations + 1
       seg_used = seg_used + 1
+    }
+    if evaluations >= max_evals {
+      break
     }
     // inverse Hessian approximation starts as the identity
     let h_mat : Array[Array[Double]] = []
@@ -1606,7 +1619,7 @@ pub fn bfgs_optimizer(
       let mut trial : Array[Double] = []
       let mut f_trial = 0.0
       let mut tries = 0
-      while tries < 20 && seg_used < seg_budget {
+      while tries < 20 && seg_used < seg_budget && evaluations < max_evals {
         trial = []
         for d in 0..<dim {
           let nv = x[d] + alpha * p[d]
@@ -1623,6 +1636,9 @@ pub fn bfgs_optimizer(
         tries = tries + 1
       }
       if !accepted {
+        if evaluations >= max_evals {
+          break
+        }
         // informed stochastic escape: a failed line search means the local
         // model is uninformative (oscillatory or flat terrain) - jump
         // toward the global best mixed with a wide perturbation, so the
@@ -1661,6 +1677,9 @@ pub fn bfgs_optimizer(
           }
         }
         for d in 0..<dim {
+          if evaluations >= max_evals {
+            break
+          }
           let xt : Array[Double] = []
           for k in 0..<dim {
             let v = if k == d { bounds.clamp(x[k] + grad_h) } else { x[k] }
@@ -1687,6 +1706,9 @@ pub fn bfgs_optimizer(
           g_new.push(0.0)
         }
         for d in 0..<dim {
+          if evaluations >= max_evals {
+            break
+          }
           let xt : Array[Double] = []
           for k in 0..<dim {
             let v = if k == d {
@@ -2596,7 +2618,7 @@ pub fn cobyla_optimizer(
         seg_used = seg_used + 1
         g[d] = (fv - fx) / h
       }
-      if !g_ok {
+      if !g_ok || evaluations >= max_evals {
         break
       }
       let mut gsq = 0.0
@@ -3101,7 +3123,7 @@ pub fn newuoa_optimizer(
         g[d] = (fp - fm) / (2.0 * h)
         curv[d] = (fp - 2.0 * fx + fm) / (h * h)
       }
-      if !g_ok {
+      if !g_ok || evaluations >= max_evals {
         break
       }
       let step : Array[Double] = []
@@ -5777,16 +5799,21 @@ pub fn subplex_optimizer(
           let fworst = sf[worst_i]
           let fsecond = sf[second_i]
           if fr < fbest {
-            let exp : Array[Double] = []
-            for d in 0..<dim {
-              let nv = 3.0 * cent[d] - 2.0 * worst_v[d]
-              exp.push(bounds.clamp(nv))
-            }
-            let fe = evaluate(f, exp)
-            evaluations = evaluations + 1
-            if fe < fr {
-              simplex[worst_i] = exp
-              sf[worst_i] = fe
+            if evaluations < max_evals {
+              let exp : Array[Double] = []
+              for d in 0..<dim {
+                let nv = 3.0 * cent[d] - 2.0 * worst_v[d]
+                exp.push(bounds.clamp(nv))
+              }
+              let fe = evaluate(f, exp)
+              evaluations = evaluations + 1
+              if fe < fr {
+                simplex[worst_i] = exp
+                sf[worst_i] = fe
+              } else {
+                simplex[worst_i] = refl
+                sf[worst_i] = fr
+              }
             } else {
               simplex[worst_i] = refl
               sf[worst_i] = fr
@@ -5794,7 +5821,7 @@ pub fn subplex_optimizer(
           } else if fr < fsecond {
             simplex[worst_i] = refl
             sf[worst_i] = fr
-          } else {
+          } else if evaluations < max_evals {
             let mut do_shrink = false
             if fr < fworst {
               let con : Array[Double] = []
@@ -8180,6 +8207,7 @@ pub fn conjugate_gradient_method(
   while evaluations < max_evals {
     let before_restart = evaluations
     let restart_start = evaluations
+    let restart_budget = min_int(per_restart, max_evals - restart_start)
     let start : Array[Double] = []
     if r % 2 == 0 || best_pos.length() != dim {
       for _d in 0..<dim {
@@ -8201,7 +8229,8 @@ pub fn conjugate_gradient_method(
 
     let mut grad_ok = false
     let mut g : Array[Double] = []
-    if evaluations - restart_start + dim * 2 <= per_restart {
+    if evaluations - restart_start + dim * 2 <= restart_budget &&
+      evaluations + dim * 2 <= max_evals {
       g = cg_gradient(f, x, grad_h, dim, bounds)
       evaluations = evaluations + dim * 2
       grad_ok = true
@@ -8216,7 +8245,8 @@ pub fn conjugate_gradient_method(
     let mut iter = 0
     while grad_ok &&
           iter < 50 &&
-          evaluations - restart_start + dim * 2 <= per_restart {
+          evaluations - restart_start + dim * 2 <= restart_budget &&
+          evaluations + dim * 2 <= max_evals {
       let dnorm = cg_dot(d, d).sqrt()
       if dnorm < 1.0e-14 {
         break
@@ -8226,7 +8256,9 @@ pub fn conjugate_gradient_method(
       let mut cand : Array[Double] = []
       let mut fv = fx
       let mut tries = 0
-      while tries < 5 && evaluations - restart_start < per_restart {
+      while tries < 5 &&
+            evaluations - restart_start < restart_budget &&
+            evaluations < max_evals {
         cand = []
         for i in 0..<dim {
           cand.push(cg_clip(x[i] + alpha * d[i], bounds))
@@ -8250,6 +8282,10 @@ pub fn conjugate_gradient_method(
         best_pos = cg_copy(cand)
       }
       let g_old = g
+      if evaluations + dim * 2 > max_evals ||
+        evaluations - restart_start + dim * 2 > restart_budget {
+        break
+      }
       g = cg_gradient(f, x, grad_h, dim, bounds)
       evaluations = evaluations + dim * 2
       let gg_new = cg_dot(g, g)
@@ -8519,7 +8555,7 @@ pub fn cross_generation_elitist_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let span = bounds.max - bounds.min
-  let pop_size = config.population_size
+  let pop_size = min_int(config.population_size, max_evals)
 
   let pop : Array[Array[Double]] = []
   let fits : Array[Double] = []
@@ -8549,6 +8585,9 @@ pub fn cross_generation_elitist_algorithm(
     let children : Array[Array[Double]] = []
     let child_fits : Array[Double] = []
     for _k in 0..<pop_size {
+      if evaluations >= max_evals {
+        break
+      }
       let ar = (RNG::next(current_rng) * pop_size.to_double()).to_int()
       let br = (RNG::next(current_rng) * pop_size.to_double()).to_int()
       let a = if ar >= pop_size { pop_size - 1 } else { ar }
@@ -8577,7 +8616,7 @@ pub fn cross_generation_elitist_algorithm(
       merged.push(pop[i])
       merged_fits.push(fits[i])
     }
-    for i in 0..<pop_size {
+    for i in 0..<children.length() {
       merged.push(children[i])
       merged_fits.push(child_fits[i])
     }
@@ -8603,8 +8642,11 @@ pub fn cross_generation_elitist_algorithm(
     }
     diversity = diversity / dim.to_double()
 
-    if diversity < 0.03 {
+    if diversity < 0.03 && evaluations < max_evals {
       for i in 1..<pop_size {
+        if evaluations >= max_evals {
+          break
+        }
         let c : Array[Double] = []
         for d in 0..<dim {
           if RNG::next(current_rng) < 0.75 {

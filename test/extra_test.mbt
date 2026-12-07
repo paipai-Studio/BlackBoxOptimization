@@ -642,27 +642,32 @@ test "registry algorithms are deterministic and honor solution bounds" {
 test "registry stays within evaluation budget" {
   let algos = @lib.default_algorithms()
   let bounds = @lib.make_bounds(-5.0, 5.0)
-  let budget = 200
+  // 覆盖不同预算量级与维度；所有算法都不得超过请求的评估次数。
+  let cases = [(50, 3), (200, 3), (300, 10), (1000, 3)]
   let offenders : Array[String] = []
-  for i in 0..<algos.length() {
-    let algo = algos[i]
-    let calls = Ref(0)
-    let f = fn(x : Array[Double]) {
-      calls.val = calls.val + 1
-      @lib.sphere_function(x)
-    }
-    let result = (algo.run)(budget, 3, bounds, @lib.make_rng(7.0), f)
-    if calls.val > budget || result.evaluations > budget {
-      offenders.push(
-        "\{algo.name}: reported=\{result.evaluations} actual=\{calls.val}",
-      )
+  for case_idx in 0..<cases.length() {
+    let (budget, dim) = cases[case_idx]
+    for i in 0..<algos.length() {
+      let algo = algos[i]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let result = (algo.run)(budget, dim, bounds, @lib.make_rng(7.0), f)
+      if calls.val > budget ||
+        result.evaluations > budget ||
+        result.evaluations != calls.val {
+        offenders.push(
+          "\{algo.name} d\{dim}/b\{budget}: reported=\{result.evaluations} actual=\{calls.val}",
+        )
+      }
     }
   }
-  // 允许最多 5% 的算法因整代评估而小幅越界，但不允许失控。
-  assert_true(offenders.length() * 20 <= algos.length())
   for msg in offenders {
     println("over-budget: \{msg}")
   }
+  assert_eq(offenders.length(), 0)
 }
 
 ///|

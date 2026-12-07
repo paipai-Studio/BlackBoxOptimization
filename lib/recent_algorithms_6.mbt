@@ -1501,7 +1501,12 @@ pub fn barzilai_borwein(
       // gradient at the current point by forward differences
       let g : Array[Double] = []
       let mut gsq = 0.0
+      let mut g_ok = true
       for d in 0..<dim {
+        if evaluations >= max_evals {
+          g_ok = false
+          break
+        }
         let xv = x[d] + grad_h
         let xo = x[d]
         x[d] = if xv > bounds.max { bounds.max } else { xv }
@@ -1512,6 +1517,9 @@ pub fn barzilai_borwein(
         let gd = (fp - fx) / grad_h
         g.push(gd)
         gsq = gsq + gd * gd
+      }
+      if !g_ok || evaluations >= max_evals {
+        break
       }
       if gsq < 1.0e-20 {
         // flat region: informed escape toward the best
@@ -1588,7 +1596,7 @@ pub fn barzilai_borwein(
         let mut trial_x : Array[Double] = []
         let mut trial_f = 1.0e300
         let mut trials = 0
-        while trials < 6 {
+        while trials < 6 && evaluations < max_evals {
           trial_x = []
           for d in 0..<dim {
             trial_x.push(bb_clip(x[d] - a_try * g[d], bounds))
@@ -1625,7 +1633,7 @@ pub fn barzilai_borwein(
         } else {
           // persistent stall: informed escape toward the best
           stall = stall + 1
-          if stall >= 2 {
+          if stall >= 2 && evaluations < max_evals {
             x = []
             for d in 0..<dim {
               let v = best_pos[d] +
@@ -1772,7 +1780,7 @@ pub fn anderson_acceleration(
     if restart > restart_max {
       break
     }
-    if restart > 1 {
+    if restart > 1 && evaluations < max_evals {
       // alternate restarts between uniform and best-neighborhood starts
       x = []
       for d in 0..<dim {
@@ -1798,7 +1806,8 @@ pub fn anderson_acceleration(
     let mut consumed = 0
     let mut iter_in_seg = 0
     let mut stall = 0
-    while evaluations < max_evals && consumed < per_restart {
+    while evaluations + dim + 1 <= max_evals &&
+          consumed + dim + 1 <= per_restart {
       // gradient at the current point by forward differences
       let g : Array[Double] = []
       let mut gsq = 0.0
@@ -1837,7 +1846,10 @@ pub fn anderson_acceleration(
       // Anderson mixing step every few iterations
       let mut cand_x : Array[Double] = base_x
       let mut cand_f = base_f
-      if hist_n >= 2 && iter_in_seg % mix_every == mix_every - 1 {
+      if hist_n >= 2 &&
+        iter_in_seg % mix_every == mix_every - 1 &&
+        evaluations < max_evals &&
+        consumed < per_restart {
         let m = hist_n
         let size = m + 1
         let mat : Array[Array[Double]] = []
@@ -1977,7 +1989,7 @@ pub fn anderson_acceleration(
         }
       } else {
         stall = stall + 1
-        if stall >= 4 {
+        if stall >= 4 && evaluations < max_evals && consumed < per_restart {
           // informed escape toward the best neighborhood
           x = []
           for d in 0..<dim {
@@ -2313,7 +2325,7 @@ pub fn response_surface_methodology(
     if restart > restart_max {
       break
     }
-    if restart > 1 {
+    if restart > 1 && evaluations < max_evals {
       // alternate restarts between uniform and best-neighborhood starts
       x = []
       for d in 0..<dim {
@@ -2337,7 +2349,11 @@ pub fn response_surface_methodology(
     let mut consumed = 0
     let mut delta = span * 0.15
     let mut no_gain = 0
-    while evaluations < max_evals && consumed < per_restart {
+    // 完整中心复合设计需要 2*dim+n_cross 次新评估；预算不足时不能
+    // 只评估一部分，否则后续回归矩阵会缺行。
+    let design_evals = n_samples - 1
+    while evaluations + design_evals <= max_evals &&
+          consumed + design_evals <= per_restart {
       // --- central composite design: center row reuses fx, then 2d axis
       // points and n_cross pair points are evaluated
       let zmat : Array[Array[Double]] = []

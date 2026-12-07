@@ -1249,8 +1249,8 @@ pub fn hooke_jeeves(
         current_point = trial1
         current_val = val1
         improved = true
-      } else {
-        // Try negative direction
+      } else if evaluations < config.max_evaluations {
+        // Try negative direction only if budget remains.
         let trial2 : Array[Double] = []
         for d2 in 0..<dim {
           if d2 == d {

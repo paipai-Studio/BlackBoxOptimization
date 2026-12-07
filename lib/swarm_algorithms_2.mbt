@@ -1350,7 +1350,7 @@ pub fn shuffled_frog_leaping_algorithm(
       if new_val < values[worst_idx] {
         frogs[worst_idx] = new_pos
         values[worst_idx] = new_val
-      } else {
+      } else if evaluations < config.max_evaluations {
         // Try global best
         let new_pos2 : Array[Double] = []
         for d in 0..<dim {
@@ -1363,7 +1363,7 @@ pub fn shuffled_frog_leaping_algorithm(
         if new_val2 < values[worst_idx] {
           frogs[worst_idx] = new_pos2
           values[worst_idx] = new_val2
-        } else {
+        } else if evaluations < config.max_evaluations {
           // Random replacement
           let sol = random_solution(dim, bounds, current_rng)
           frogs[worst_idx] = sol

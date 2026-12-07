@@ -1359,7 +1359,7 @@ pub fn powell_conjugate_direction_method(
           best_val = cv
           best_pos = cand
           step = step * 1.8
-        } else {
+        } else if evaluations < max_evals {
           let cand2 : Array[Double] = []
           for d in 0..<dim {
             let pos = best_pos[d] - step * dirs[i][d]
@@ -1408,7 +1408,7 @@ pub fn powell_conjugate_direction_method(
           best_val = cv
           best_pos = cand
           step = step * 1.8
-        } else {
+        } else if evaluations < max_evals {
           let cand2 : Array[Double] = []
           for d in 0..<dim {
             let pos = best_pos[d] - step * dirv[d] / norm
@@ -4264,13 +4264,13 @@ pub fn black_hole_algorithm(
       if dist2.sqrt() < r_horizon {
         absorbed = true
       }
-      if absorbed {
-        // absorbed: re-randomise
+      if absorbed && evaluations < max_evals {
+        // absorbed: re-randomise（预算耗尽时保留原个体，避免超评）
         let p = random_solution(dim, bounds, current_rng)
         pop[i] = p
         vals[i] = evaluate(f, p)
         evaluations = evaluations + 1
-      } else {
+      } else if !absorbed {
         pop[i] = cand
         vals[i] = fv
       }
@@ -5871,11 +5871,14 @@ pub fn real_coded_ga(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let range = bounds.max - bounds.min
-  let pop_size = if config.population_size < 4 {
-    4
-  } else {
-    config.population_size
-  }
+  let pop_size = min_int(
+    if config.population_size < 4 {
+      4
+    } else {
+      config.population_size
+    },
+    max_evals,
+  )
   let eta_c = 15.0
   let eta_m = 20.0
 
@@ -5947,13 +5950,22 @@ pub fn real_coded_ga(
             child[d] = bounds.clamp(child[d] + delta * range)
           }
         }
-        let fv = evaluate(f, child)
-        evaluations = evaluations + 1
-        off.push(child)
-        off_vals.push(fv)
-        if fv < best_val {
-          best_val = fv
-          best_pos = child
+        let fv = if evaluations < max_evals {
+          evaluations = evaluations + 1
+          Some(evaluate(f, child))
+        } else {
+          None
+        }
+        match fv {
+          Some(fv) => {
+            off.push(child)
+            off_vals.push(fv)
+            if fv < best_val {
+              best_val = fv
+              best_pos = child
+            }
+          }
+          None => ()
         }
       }
     }
@@ -6438,12 +6450,18 @@ pub fn simultaneous_perturbation_spa(
     }
     let fp = evaluate(f, x_plus)
     evaluations = evaluations + 1
+    if evaluations >= max_evals {
+      break
+    }
     let x_minus : Array[Double] = []
     for d in 0..<dim {
       x_minus.push(bounds.clamp(x[d] - c_k * delta[d]))
     }
     let fm = evaluate(f, x_minus)
     evaluations = evaluations + 1
+    if evaluations >= max_evals {
+      break
+    }
     // gradient estimate and update; the raw estimate has the function's
     // gradient magnitude (Rosenbrock's valley walls carry |g| ~ 1e4, so
     // a raw a_k*g step overshoots into the opposite corner and oscillates
@@ -6753,11 +6771,14 @@ pub fn memetic_algorithm(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let range = bounds.max - bounds.min
-  let pop_size = if config.population_size < 4 {
-    4
-  } else {
-    config.population_size
-  }
+  let pop_size = min_int(
+    if config.population_size < 4 {
+      4
+    } else {
+      config.population_size
+    },
+    max_evals,
+  )
   let eta_c = 15.0
   let eta_m = 20.0
   let refine_prob = 0.2
@@ -6827,6 +6848,9 @@ pub fn memetic_algorithm(
             }
             child[d] = bounds.clamp(child[d] + delta * range)
           }
+        }
+        if evaluations >= max_evals {
+          continue
         }
         let mut fv = evaluate(f, child)
         evaluations = evaluations + 1

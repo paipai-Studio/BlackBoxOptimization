@@ -752,6 +752,7 @@ pub fn nelder_mead(
   let base = random_solution(dim, bounds, current_rng)
   simplex.push(base)
   values.push(evaluate(f, base))
+  let mut evaluations = 1
 
   for _i in 1..<n_vertices {
     let vertex : Array[Double] = []
@@ -764,10 +765,14 @@ pub fn nelder_mead(
       clamped.push(bounds.clamp(vertex[j]))
     }
     simplex.push(clamped)
-    values.push(evaluate(f, clamped))
+    if evaluations < max_evals {
+      values.push(evaluate(f, clamped))
+      evaluations = evaluations + 1
+    } else {
+      // 预算不足以评估全部顶点时复用初始点的已知值，保持单纯形结构完整。
+      values.push(values[0])
+    }
   }
-
-  let mut evaluations = n_vertices
 
   while evaluations < max_evals {
     let mut best = 0
@@ -807,7 +812,7 @@ pub fn nelder_mead(
     let reflected_val = evaluate(f, reflected)
     evaluations = evaluations + 1
 
-    if reflected_val < values[best] {
+    if reflected_val < values[best] && evaluations < max_evals {
       let expanded : Array[Double] = []
       for j in 0..<dim {
         expanded.push(
@@ -827,7 +832,7 @@ pub fn nelder_mead(
     } else if reflected_val < values[second_worst] {
       simplex[worst] = reflected
       values[worst] = reflected_val
-    } else if reflected_val < values[worst] {
+    } else if reflected_val < values[worst] && evaluations < max_evals {
       let contracted : Array[Double] = []
       for j in 0..<dim {
         contracted.push(
@@ -860,7 +865,7 @@ pub fn nelder_mead(
           }
         }
       }
-    } else {
+    } else if evaluations < max_evals {
       let contracted : Array[Double] = []
       for j in 0..<dim {
         contracted.push(
