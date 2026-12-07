@@ -2557,6 +2557,36 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       mu_lambda_evolution_strategy(make_mu_lambda_es_config(e, d, b, 5, 30, 1.0), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "FIPS",
+    run: (e, d, b, r, f) => {
+      fips(make_fips_config(e, d, b, 20, 0.72, 2.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "RANDDE",
+    run: (e, d, b, r, f) => {
+      randde(make_randde_config(e, d, b, 30, 0.8, 0.9), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DEGL",
+    run: (e, d, b, r, f) => {
+      degl(make_degl_config(e, d, b, 30, 0.8, 0.9, 0.5, 3), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "HPSO",
+    run: (e, d, b, r, f) => {
+      hpso(make_hpso_config(e, d, b, 20, 0.72, 1.0, 1.5, 2.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "PSO-CF",
+    run: (e, d, b, r, f) => {
+      psocf(make_psocf_config(e, d, b, 30, 0.72, 2.0, 2.0, 0.3), f, r)
+    },
+  })
   entries
 }
 

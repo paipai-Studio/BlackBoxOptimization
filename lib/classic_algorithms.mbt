@@ -2657,3 +2657,417 @@ pub fn mu_lambda_evolution_strategy(
     evaluations,
   }
 }
+
+
+// =====================================================
+// 5 个 PSO/DE 经典变体（2026-12-07 第三轮新增）
+// FIPS / RANDDE / DEGL / HPSO / PSO-CF
+// =====================================================
+
+// ---------- FIPS: Fully Informed PSO (Mendes et al. 2004) ----------
+pub struct FIPSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  swarm_size : Int32
+  inertia_weight : Double
+  phi : Double
+}
+
+///|
+pub fn make_fips_config(
+  max_evals : Int32, dim : Int32, b : Bounds,
+  n : Int32, w : Double, phi : Double,
+) -> FIPSConfig {
+  FIPSConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, swarm_size: scaled_pop(max_evals, n), inertia_weight: w, phi: phi }
+}
+
+///|
+pub fn fips(c : FIPSConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult {
+  let dim = c.dimension
+  let bds = c.bounds
+  let n = c.swarm_size
+  let w = c.inertia_weight
+  let phi = c.phi
+  let range = bds.max - bds.min
+
+  let particles : Array[Array[Double]] = []
+  let velocities : Array[Array[Double]] = []
+  let pbest : Array[Array[Double]] = []
+  let pbest_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+
+  for _i in 0..<n {
+    if evaluations >= c.max_evaluations { break }
+    let pos = random_solution(dim, bds, rng)
+    let vel : Array[Double] = []
+    for _d in 0..<dim { vel.push((RNG::next(rng) - 0.5) * range * 0.5) }
+    let v = evaluate(f, pos)
+    evaluations = evaluations + 1
+    particles.push(pos); velocities.push(vel); pbest.push(pos); pbest_val.push(v)
+    if v < gbest_val { gbest_val = v; gbest = pos }
+  }
+
+  while evaluations + n <= c.max_evaluations {
+    let w_now = w * (1.0 - 0.5 * evaluations.to_double() / c.max_evaluations.to_double())
+    let plen = particles.length()
+    for i in 0..<plen {
+      if evaluations + 1 >= c.max_evaluations { break }
+      let pos = particles[i]
+      let vel = velocities[i]
+      let new_vel : Array[Double] = []
+      let new_pos : Array[Double] = []
+      for d in 0..<dim {
+        let mut avg_pbest = 0.0
+        let mut cnt = 0
+        for j in 0..<plen {
+          if j != i { avg_pbest = avg_pbest + pbest[j][d]; cnt = cnt + 1 }
+        }
+        if cnt > 0 { avg_pbest = avg_pbest / cnt.to_double() }
+        let r1 = RNG::next(rng)
+        let r2 = RNG::next(rng)
+        let vd = w_now * vel[d] + phi * r1 * (avg_pbest - pos[d]) + phi * r2 * (gbest[d] - pos[d])
+        let nb = pos[d] + vd
+        let nd = if nb < bds.min { bds.min } else if nb > bds.max { bds.max } else { nb }
+        new_vel.push(vd); new_pos.push(nd)
+      }
+      let nv = evaluate(f, new_pos)
+      evaluations = evaluations + 1
+      velocities[i] = new_vel; particles[i] = new_pos
+      if nv < pbest_val[i] {
+        pbest_val[i] = nv; pbest[i] = new_pos
+        if nv < gbest_val { gbest_val = nv; gbest = new_pos }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
+}
+
+// ---------- RANDDE: DE/rand/1 ----------
+pub struct RANDDEConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+  mutation_factor : Double
+  crossover_rate : Double
+}
+
+///|
+pub fn make_randde_config(
+  max_evals : Int32, dim : Int32, b : Bounds,
+  n : Int32, fv : Double, cr : Double,
+) -> RANDDEConfig {
+  RANDDEConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, population_size: scaled_pop(max_evals, n), mutation_factor: fv, crossover_rate: cr }
+}
+
+///|
+pub fn randde(c : RANDDEConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult {
+  let dim = c.dimension
+  let bds = c.bounds
+  let n = c.population_size
+  let pop : Array[Array[Double]] = []
+  let pop_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+
+  for _i in 0..<n {
+    if evaluations >= c.max_evaluations { break }
+    let ind = random_solution(dim, bds, rng)
+    let v = evaluate(f, ind); evaluations = evaluations + 1
+    pop.push(ind); pop_val.push(v)
+    if v < gbest_val { gbest_val = v; gbest = ind }
+  }
+
+  let fv = c.mutation_factor
+  let cr = c.crossover_rate
+
+  while evaluations + pop.length() <= c.max_evaluations {
+    let plen = pop.length()
+    for i in 0..<plen {
+      if evaluations + 1 >= c.max_evaluations { break }
+      let mut r1 = 0; let mut r2 = 0; let mut r3 = 0
+      while r1 == i { r1 = (RNG::next(rng) * plen.to_double()).to_int() % plen }
+      while r2 == i || r2 == r1 { r2 = (RNG::next(rng) * plen.to_double()).to_int() % plen }
+      while r3 == i || r3 == r1 || r3 == r2 { r3 = (RNG::next(rng) * plen.to_double()).to_int() % plen }
+      let donor : Array[Double] = []
+      for d in 0..<dim {
+        let raw = pop[r1][d] + fv * (pop[r2][d] - pop[r3][d])
+        donor.push(if raw < bds.min { bds.min } else if raw > bds.max { bds.max } else { raw })
+      }
+      let trial : Array[Double] = []
+      let jr = (RNG::next(rng) * dim.to_double()).to_int() % dim
+      for d in 0..<dim {
+        let use_d = RNG::next(rng) < cr || d == jr
+        trial.push(if use_d { donor[d] } else { pop[i][d] })
+      }
+      if evaluations + 1 >= c.max_evaluations { break }
+      let tv = evaluate(f, trial); evaluations = evaluations + 1
+      if tv < pop_val[i] {
+        pop[i] = trial; pop_val[i] = tv
+        if tv < gbest_val { gbest_val = tv; gbest = trial }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
+}
+
+// ---------- DEGL: DE with Global + Local best ----------
+pub struct DEGLConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+  mutation_factor : Double
+  crossover_rate : Double
+  lambda : Double
+  neighborhood_k : Int32
+}
+
+///|
+pub fn make_degl_config(
+  max_evals : Int32, dim : Int32, b : Bounds,
+  n : Int32, fv : Double, cr : Double, lam : Double, k : Int32,
+) -> DEGLConfig {
+  DEGLConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, population_size: scaled_pop(max_evals, n), mutation_factor: fv, crossover_rate: cr, lambda: lam, neighborhood_k: max_int(1, min_int(k, n / 2)) }
+}
+
+///|
+pub fn degl(c : DEGLConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult {
+  let dim = c.dimension
+  let bds = c.bounds
+  let n = c.population_size
+  let pop : Array[Array[Double]] = []
+  let pop_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+
+  for _i in 0..<n {
+    if evaluations >= c.max_evaluations { break }
+    let ind = random_solution(dim, bds, rng)
+    let v = evaluate(f, ind); evaluations = evaluations + 1
+    pop.push(ind); pop_val.push(v)
+    if v < gbest_val { gbest_val = v; gbest = ind }
+  }
+
+  let fv = c.mutation_factor
+  let cr = c.crossover_rate
+  let lam = c.lambda
+  let k = c.neighborhood_k
+
+  while evaluations + pop.length() <= c.max_evaluations {
+    let plen = pop.length()
+    for i in 0..<plen {
+      if evaluations + 1 >= c.max_evaluations { break }
+      // 找 local best (环形 ±k)
+      let mut lbv = 1.0e308
+      let mut lbi = i
+      let mut off = -k
+      while off <= k {
+        let idx = ((i + off) % plen + plen) % plen
+        if pop_val[idx] < lbv { lbv = pop_val[idx]; lbi = idx }
+        off = off + 1
+      }
+      let mut r1 = 0; let mut r2 = 0
+      while r1 == i || r1 == lbi { r1 = (RNG::next(rng) * plen.to_double()).to_int() % plen }
+      while r2 == i || r2 == r1 || r2 == lbi { r2 = (RNG::next(rng) * plen.to_double()).to_int() % plen }
+      let donor : Array[Double] = []
+      for d in 0..<dim {
+        let raw = pop[lbi][d] + fv * (pop[r1][d] - pop[r2][d]) + lam * (gbest[d] - pop[lbi][d])
+        donor.push(if raw < bds.min { bds.min } else if raw > bds.max { bds.max } else { raw })
+      }
+      let trial : Array[Double] = []
+      let jr = (RNG::next(rng) * dim.to_double()).to_int() % dim
+      for d in 0..<dim {
+        let use_d = RNG::next(rng) < cr || d == jr
+        trial.push(if use_d { donor[d] } else { pop[i][d] })
+      }
+      if evaluations + 1 >= c.max_evaluations { break }
+      let tv = evaluate(f, trial); evaluations = evaluations + 1
+      if tv < pop_val[i] {
+        pop[i] = trial; pop_val[i] = tv
+        if tv < gbest_val { gbest_val = tv; gbest = trial }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
+}
+
+// ---------- HPSO: Hierarchical PSO ----------
+pub struct HPSOConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  swarm_size : Int32
+  inertia_weight : Double
+  c_global : Double
+  c_group : Double
+  c_personal : Double
+}
+
+///|
+pub fn make_hpso_config(
+  max_evals : Int32, dim : Int32, b : Bounds,
+  n : Int32, w : Double, cg : Double, cgrp : Double, cp : Double,
+) -> HPSOConfig {
+  HPSOConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, swarm_size: scaled_pop(max_evals, n), inertia_weight: w, c_global: cg, c_group: cgrp, c_personal: cp }
+}
+
+///|
+pub fn hpso(c : HPSOConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult {
+  let dim = c.dimension
+  let bds = c.bounds
+  let n = c.swarm_size
+  let w = c.inertia_weight
+  let cg = c.c_global
+  let cgrp = c.c_group
+  let cp = c.c_personal
+  let range = bds.max - bds.min
+
+  let gs = max_int(2, min_int(5, n / 3))
+  let particles : Array[Array[Double]] = []
+  let velocities : Array[Array[Double]] = []
+  let pbest : Array[Array[Double]] = []
+  let pbest_val : Array[Double] = []
+  let group_best : Array[Array[Double]] = []
+  let group_best_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+
+  for i in 0..<n {
+    if evaluations >= c.max_evaluations { break }
+    let pos = random_solution(dim, bds, rng)
+    let vel : Array[Double] = []
+    for _d in 0..<dim { vel.push((RNG::next(rng) - 0.5) * range * 0.5) }
+    let v = evaluate(f, pos); evaluations = evaluations + 1
+    particles.push(pos); velocities.push(vel); pbest.push(pos); pbest_val.push(v)
+    let gi = i / gs
+    if gi >= group_best.length() {
+      group_best.push(pos); group_best_val.push(v)
+    } else if v < group_best_val[gi] {
+      group_best_val[gi] = v; group_best[gi] = pos
+    }
+    if v < gbest_val { gbest_val = v; gbest = pos }
+  }
+
+  while evaluations + particles.length() <= c.max_evaluations {
+    let w_now = w * (1.0 - 0.5 * evaluations.to_double() / c.max_evaluations.to_double())
+    let plen = particles.length()
+    for i in 0..<plen {
+      if evaluations + 1 >= c.max_evaluations { break }
+      let gi = i / gs
+      if gi >= group_best.length() { continue }
+      let pos = particles[i]
+      let vel = velocities[i]
+      let new_vel : Array[Double] = []
+      let new_pos : Array[Double] = []
+      for d in 0..<dim {
+        let r1 = RNG::next(rng)
+        let r2 = RNG::next(rng)
+        let r3 = RNG::next(rng)
+        let vd = w_now * vel[d] + cp * r1 * (pbest[i][d] - pos[d]) + cgrp * r2 * (group_best[gi][d] - pos[d]) + cg * r3 * (gbest[d] - pos[d])
+        let nb = pos[d] + vd
+        let nd = if nb < bds.min { bds.min } else if nb > bds.max { bds.max } else { nb }
+        new_vel.push(vd); new_pos.push(nd)
+      }
+      let nv = evaluate(f, new_pos); evaluations = evaluations + 1
+      velocities[i] = new_vel; particles[i] = new_pos
+      if nv < pbest_val[i] {
+        pbest_val[i] = nv; pbest[i] = new_pos
+        if nv < group_best_val[gi] { group_best_val[gi] = nv; group_best[gi] = new_pos }
+        if nv < gbest_val { gbest_val = nv; gbest = new_pos }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
+}
+
+// ---------- PSO-CF: PSO with Chaos Factor ----------
+pub struct PSOCFConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  swarm_size : Int32
+  inertia_weight : Double
+  cognitive_coeff : Double
+  social_coeff : Double
+  chaos_factor : Double
+}
+
+///|
+pub fn make_psocf_config(
+  max_evals : Int32, dim : Int32, b : Bounds,
+  n : Int32, w : Double, c1 : Double, c2 : Double, cf : Double,
+) -> PSOCFConfig {
+  PSOCFConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, swarm_size: scaled_pop(max_evals, n), inertia_weight: w, cognitive_coeff: c1, social_coeff: c2, chaos_factor: cf }
+}
+
+///|
+pub fn psocf(c : PSOCFConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult {
+  let dim = c.dimension
+  let bds = c.bounds
+  let n = c.swarm_size
+  let w = c.inertia_weight
+  let c1 = c.cognitive_coeff
+  let c2 = c.social_coeff
+  let cf = c.chaos_factor
+  let range = bds.max - bds.min
+
+  let particles : Array[Array[Double]] = []
+  let velocities : Array[Array[Double]] = []
+  let pbest : Array[Array[Double]] = []
+  let pbest_val : Array[Double] = []
+  let mut gbest : Array[Double] = []
+  let mut gbest_val = 1.0e308
+  let mut evaluations = 0
+  let mut chaos_state = 0.3
+
+  for _i in 0..<n {
+    if evaluations >= c.max_evaluations { break }
+    let pos = random_solution(dim, bds, rng)
+    let vel : Array[Double] = []
+    for _d in 0..<dim { vel.push((RNG::next(rng) - 0.5) * range * 0.5) }
+    let v = evaluate(f, pos); evaluations = evaluations + 1
+    particles.push(pos); velocities.push(vel); pbest.push(pos); pbest_val.push(v)
+    if v < gbest_val { gbest_val = v; gbest = pos }
+  }
+
+  while evaluations + particles.length() <= c.max_evaluations {
+    let w_now = w * (1.0 - 0.5 * evaluations.to_double() / c.max_evaluations.to_double())
+    let plen = particles.length()
+    for i in 0..<plen {
+      if evaluations + 1 >= c.max_evaluations { break }
+      let pos = particles[i]
+      let vel = velocities[i]
+      let new_vel : Array[Double] = []
+      let new_pos : Array[Double] = []
+      chaos_state = if chaos_state < 0.5 { 2.0 * chaos_state } else { 2.0 * (1.0 - chaos_state) }
+      for d in 0..<dim {
+        let r1 = RNG::next(rng)
+        let r2 = RNG::next(rng)
+        let chaos_d = if RNG::next(rng) < 0.1 { chaos_state * cf * range * (RNG::next(rng) - 0.5) } else { 0.0 }
+        let vd = w_now * vel[d] + c1 * r1 * (pbest[i][d] - pos[d]) + c2 * r2 * (gbest[d] - pos[d]) + chaos_d
+        let nb = pos[d] + vd
+        let nd = if nb < bds.min { bds.min } else if nb > bds.max { bds.max } else { nb }
+        new_vel.push(vd); new_pos.push(nd)
+      }
+      let nv = evaluate(f, new_pos); evaluations = evaluations + 1
+      velocities[i] = new_vel; particles[i] = new_pos
+      if nv < pbest_val[i] {
+        pbest_val[i] = nv; pbest[i] = new_pos
+        if nv < gbest_val { gbest_val = nv; gbest = new_pos }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
+}
