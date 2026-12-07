@@ -19,7 +19,7 @@ pub fn make_hho_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -171,7 +171,7 @@ pub fn make_fpa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     switch_probability: 0.8,
   }
 }
@@ -287,7 +287,7 @@ pub fn make_da_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     separation_weight: 1.0,
     alignment_weight: 1.0,
     cohesion_weight: 1.0,
@@ -436,7 +436,7 @@ pub fn make_csa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     flight_length: 2.0,
     awareness_probability: 0.1,
   }
@@ -556,7 +556,7 @@ pub fn make_salp_sa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -678,7 +678,7 @@ pub fn make_mbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     migration_ratio: 0.5,
     perturbation: 0.3,
   }
@@ -834,7 +834,7 @@ pub fn make_aeo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -977,7 +977,7 @@ pub fn make_iwo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    initial_population: scaled_pop(max_evals, init_pop, 4),
+    initial_population: scaled_pop(max_evals, init_pop),
     max_population: max_pop,
     min_seeds: min_seed,
     max_seeds: max_seed,
@@ -1127,7 +1127,7 @@ pub fn make_bfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     chemotactic_steps: chem_steps,
     swim_length: swim_len,
     tumble_step: tumble,
@@ -1263,7 +1263,7 @@ pub fn make_sfla_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     memeplexes: memes,
     sub_iterations: sub_iter,
   }
@@ -1417,7 +1417,7 @@ pub fn make_gso_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     luciferin_decay: luc_decay,
     luciferin_enhance: luc_enhance,
     neighbor_threshold: neigh_thresh,
@@ -1589,7 +1589,7 @@ pub fn make_gsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     gravity_constant: g0,
     decay_alpha: alpha,
   }
@@ -1752,7 +1752,7 @@ pub fn make_tlbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1914,7 +1914,7 @@ pub fn make_amo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     migration_interval: mig_interval,
   }
 }
@@ -2046,7 +2046,7 @@ pub fn make_mvo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     wormhole_exploitation: 1.0,
     travelling_distance_rate: 0.6,
   }
@@ -2163,7 +2163,7 @@ pub fn make_kh_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     max_speed: 0.01,
     foraging_speed: 0.02,
   }

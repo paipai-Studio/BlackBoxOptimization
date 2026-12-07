@@ -25,7 +25,7 @@ pub fn make_firefly_config(
     max_evaluations,
     dimension,
     bounds,
-    population_size: scaled_pop(max_evaluations, population_size, 4),
+    population_size: scaled_pop(max_evaluations, population_size),
     alpha,
     beta0,
     gamma,
@@ -175,7 +175,7 @@ pub fn make_aco_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    ant_count: scaled_pop(max_evals, ants, 4),
+    ant_count: scaled_pop(max_evals, ants),
     evaporation_rate: evap,
     pheromone_weight: pher_w,
     heuristic_weight: heur_w,
@@ -270,7 +270,7 @@ pub fn make_bee_colony_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    scout_bee_count: scaled_pop(max_evals, scouts, 4),
+    scout_bee_count: scaled_pop(max_evals, scouts),
     max_trials: trials,
   }
 }
@@ -444,7 +444,7 @@ pub fn make_tabu_search_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    tabu_list_size: scaled_pop(max_evals, tabu_size, 4),
+    tabu_list_size: scaled_pop(max_evals, tabu_size),
     neighborhood_size: neigh_size,
     step_size: step,
   }
@@ -555,7 +555,7 @@ pub fn make_local_search_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    neighborhood_size: scaled_pop(max_evals, neigh_size, 4),
+    neighborhood_size: scaled_pop(max_evals, neigh_size),
     step_size: step,
     lambda: lambda_val,
   }
@@ -802,7 +802,7 @@ pub fn make_cem_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    sample_size: scaled_pop(max_evals, sample_sz, 4),
+    sample_size: scaled_pop(max_evals, sample_sz),
     elite_fraction: elite_frac,
     smoothing: smooth,
   }
@@ -931,7 +931,7 @@ pub fn make_cuckoo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    nest_count: scaled_pop(max_evals, nests, 4),
+    nest_count: scaled_pop(max_evals, nests),
     abandon_probability: abandon_prob,
     step_size: step,
   }
@@ -1060,7 +1060,7 @@ pub fn make_gwo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    pack_size: scaled_pop(max_evals, pack_sz, 4),
+    pack_size: scaled_pop(max_evals, pack_sz),
   }
 }
 
@@ -1355,7 +1355,7 @@ pub fn make_woa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     spiral_coeff: spiral,
   }
 }
@@ -1503,7 +1503,7 @@ pub fn make_bat_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     f_min: fmin,
     f_max: fmax,
     pulse_rate: pr,
@@ -1650,7 +1650,7 @@ pub fn make_hs_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    harmony_memory_size: scaled_pop(max_evals, hms, 4),
+    harmony_memory_size: scaled_pop(max_evals, hms),
     hmcr: hmcr_val,
     par: par_val,
     bw: bw_val,
@@ -1783,7 +1783,7 @@ pub fn make_sca_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1892,7 +1892,7 @@ pub fn make_mfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     spiral_constant: spiral,
   }
 }
@@ -2044,7 +2044,7 @@ pub fn make_alo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    ant_count: scaled_pop(max_evals, ants, 4),
+    ant_count: scaled_pop(max_evals, ants),
   }
 }
 
@@ -2218,7 +2218,7 @@ pub fn make_ssa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: scaled_pop(max_evals, pop_sz, 4),
+    population_size: scaled_pop(max_evals, pop_sz),
     discoverer_ratio: 0.2,
     warning_threshold: 0.8,
   }

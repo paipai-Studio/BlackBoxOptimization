@@ -105,14 +105,19 @@ fn min_int(a : Int32, b : Int32) -> Int32 {
 }
 
 /// 预算成比例的种群缩放：以 budget=50 为基准按比例缩放默认种群，
-/// clamp 到 [min_pop, default]。所有 make_xxx_config 在 struct 字面量内
-/// 调用此函数处理 population 参数，registry 层只需传设计值。
-pub fn scaled_pop(budget : Int32, default : Int32, min_pop : Int32) -> Int32 {
+/// clamp 到 [auto_min(default), default]。
+///
+/// auto_min 规则：max(4, default / 6)，即设计值越大的算法最小种子越大
+/// （SFLA default=30 → auto_min=5；BA default=100 → auto_min=16）。
+/// 保证低预算时仍能满足算法的语义最低需求（memeplex 分组、狼群头狼等）。
+///
+/// registry 层只传默认值（通常 25），population 自适应逻辑完全在框架内。
+pub fn scaled_pop(budget : Int32, default : Int32) -> Int32 {
+  let auto_min = max_int(4, default / 6)
   let ratio = budget.to_double() / 50.0
   let scaled = (default.to_double() * ratio).to_int()
-  let lower = max_int(min_pop, if default > min_pop { min_pop } else { default })
-  let upper = default
-  if scaled < lower { lower } else if scaled > upper { upper } else { scaled }
+  let lower = max_int(auto_min, if default > auto_min { auto_min } else { default })
+  if scaled < lower { lower } else if scaled > default { default } else { scaled }
 }
 
 ///|
