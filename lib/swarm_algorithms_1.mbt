@@ -1092,6 +1092,26 @@ pub fn grey_wolf_optimizer(
   let mut delta_pos : Array[Double] = []
   let mut delta_val = 1.0e308
 
+  // 即使预算只够初始化、无法进入迭代，也要给出当前最优个体。
+  for i in 0..<n_wolves {
+    if wolf_values[i] < alpha_val {
+      delta_val = beta_val
+      delta_pos = beta_pos
+      beta_val = alpha_val
+      beta_pos = alpha_pos
+      alpha_val = wolf_values[i]
+      alpha_pos = wolves[i]
+    } else if wolf_values[i] < beta_val {
+      delta_val = beta_val
+      delta_pos = beta_pos
+      beta_val = wolf_values[i]
+      beta_pos = wolves[i]
+    } else if wolf_values[i] < delta_val {
+      delta_val = wolf_values[i]
+      delta_pos = wolves[i]
+    }
+  }
+
   while evaluations < config.max_evaluations {
     // Update alpha, beta, delta
     alpha_val = 1.0e308
