@@ -306,7 +306,7 @@ pub fn make_pso_config(
     max_evaluations,
     dimension,
     bounds,
-    swarm_size,
+    swarm_size: scaled_pop(max_evaluations, swarm_size, 4),
     inertia_weight,
     cognitive_coeff,
     social_coeff,
@@ -433,7 +433,7 @@ pub fn make_de_config(
     max_evaluations,
     dimension,
     bounds,
-    population_size,
+    population_size: scaled_pop(max_evaluations, population_size, 4),
     mutation_factor,
     crossover_rate,
   }
@@ -564,7 +564,7 @@ pub fn make_ga_config(
     max_evaluations,
     dimension,
     bounds,
-    population_size,
+    population_size: scaled_pop(max_evaluations, population_size, 4),
     mutation_rate,
     crossover_rate,
   }
@@ -940,7 +940,7 @@ pub fn make_es_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    mu: mu_val,
+    mu: scaled_pop(max_evals, mu_val, 4),
     lambda: lambda_val,
     sigma_init: sigma_val,
   }
@@ -1056,7 +1056,7 @@ pub fn make_pbil_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    sample_size: sample_sz,
+    sample_size: scaled_pop(max_evals, sample_sz, 4),
     elite_size: elite_sz,
     learning_rate: lr,
   }

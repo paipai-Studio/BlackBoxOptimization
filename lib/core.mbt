@@ -104,6 +104,17 @@ fn min_int(a : Int32, b : Int32) -> Int32 {
   }
 }
 
+/// 预算成比例的种群缩放：以 budget=50 为基准按比例缩放默认种群，
+/// clamp 到 [min_pop, default]。所有 make_xxx_config 在 struct 字面量内
+/// 调用此函数处理 population 参数，registry 层只需传设计值。
+pub fn scaled_pop(budget : Int32, default : Int32, min_pop : Int32) -> Int32 {
+  let ratio = budget.to_double() / 50.0
+  let scaled = (default.to_double() * ratio).to_int()
+  let lower = max_int(min_pop, if default > min_pop { min_pop } else { default })
+  let upper = default
+  if scaled < lower { lower } else if scaled > upper { upper } else { scaled }
+}
+
 ///|
 pub fn abs_val(x : Double) -> Double {
   if x < 0.0 {

@@ -19,7 +19,7 @@ pub fn make_ho_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -146,7 +146,7 @@ pub fn make_nmra_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -266,7 +266,7 @@ pub fn make_ffo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -385,7 +385,7 @@ pub fn make_epo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -512,7 +512,7 @@ pub fn make_cpo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -649,7 +649,7 @@ pub fn make_mtbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -775,7 +775,7 @@ pub fn make_crystal_structure_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -900,7 +900,7 @@ pub fn make_noa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1028,7 +1028,7 @@ pub fn make_esoa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1154,7 +1154,7 @@ pub fn make_moa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1282,7 +1282,7 @@ pub fn make_aos_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1411,7 +1411,7 @@ pub fn make_ma_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1553,7 +1553,7 @@ pub fn make_sso_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1688,7 +1688,7 @@ pub fn make_sea_lion_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1816,7 +1816,7 @@ pub fn make_foa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -1944,7 +1944,7 @@ pub fn make_sfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2072,7 +2072,7 @@ pub fn make_nna_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2200,7 +2200,7 @@ pub fn make_pbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2328,7 +2328,7 @@ pub fn make_fss_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2456,7 +2456,7 @@ pub fn make_cfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2584,7 +2584,7 @@ pub fn make_cgo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2712,7 +2712,7 @@ pub fn make_cdo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2840,7 +2840,7 @@ pub fn make_ils_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -2968,7 +2968,7 @@ pub fn make_sce_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3101,7 +3101,7 @@ pub fn make_grasp_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3229,7 +3229,7 @@ pub fn make_bo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3357,7 +3357,7 @@ pub fn make_fsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3485,7 +3485,7 @@ pub fn make_smo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3613,7 +3613,7 @@ pub fn make_hlo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3741,7 +3741,7 @@ pub fn make_fda_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -3877,7 +3877,7 @@ pub fn make_cro_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4005,7 +4005,7 @@ pub fn make_aaa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4133,7 +4133,7 @@ pub fn make_vsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4261,7 +4261,7 @@ pub fn make_vpl_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4389,7 +4389,7 @@ pub fn make_weo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4517,7 +4517,7 @@ pub fn make_sns_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4645,7 +4645,7 @@ pub fn make_tco_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4773,7 +4773,7 @@ pub fn make_ro_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -4901,7 +4901,7 @@ pub fn make_gbsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5029,7 +5029,7 @@ pub fn make_ba_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5157,7 +5157,7 @@ pub fn make_co_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5285,7 +5285,7 @@ pub fn make_css_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5413,7 +5413,7 @@ pub fn make_mba_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5541,7 +5541,7 @@ pub fn make_pca_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5669,7 +5669,7 @@ pub fn make_imo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5797,7 +5797,7 @@ pub fn make_ema_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -5925,7 +5925,7 @@ pub fn make_wco_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6053,7 +6053,7 @@ pub fn make_aefa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6181,7 +6181,7 @@ pub fn make_oio_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6309,7 +6309,7 @@ pub fn make_lapo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6437,7 +6437,7 @@ pub fn make_fgbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6565,7 +6565,7 @@ pub fn make_ea_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6693,7 +6693,7 @@ pub fn make_lahc_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6816,7 +6816,7 @@ pub fn make_hus_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -6944,7 +6944,7 @@ pub fn make_rrt_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7061,7 +7061,7 @@ pub fn make_nro_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7189,7 +7189,7 @@ pub fn make_hts_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7317,7 +7317,7 @@ pub fn make_pgo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7445,7 +7445,7 @@ pub fn make_iwd_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7573,7 +7573,7 @@ pub fn make_rfd_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7701,7 +7701,7 @@ pub fn make_lsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7829,7 +7829,7 @@ pub fn make_ss_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
@@ -7956,7 +7956,7 @@ pub fn make_oba_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz, 4),
   }
 }
 
