@@ -1162,3 +1162,432 @@ pub fn population_based_incremental_learning(
     evaluations,
   }
 }
+
+// =====================================================
+// 4 个经典独立黑盒优化算法（2026-12-07 新增）
+// 全部严格预算守卫，tiny-budget safe
+// =====================================================
+
+// ---------- Guided Local Search (Voudouris 1995) ----------
+pub struct GLSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  lambda : Double
+  neighborhood_size : Int32
+  step_size : Double
+}
+
+///|
+pub fn make_gls_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  lambda_val : Double,
+  neigh_size : Int32,
+  step : Double,
+) -> GLSConfig {
+  GLSConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    lambda: lambda_val,
+    neighborhood_size: scaled_pop(max_evals, neigh_size),
+    step_size: step,
+  }
+}
+
+///|
+pub fn guided_local_search(
+  config : GLSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_val = evaluate(f, current)
+  let mut evaluations = 1
+  let mut best_pos = current
+  let mut best_val = current_val
+
+  let penalties : Array[Double] = []
+  for _i in 0..<dim { penalties.push(0.0) }
+
+  let mut step = config.step_size
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    step = config.step_size * (1.0 - 0.95 * iter_ratio)
+
+    let mut best_neighbor : Array[Double] = []
+    let mut best_altered = 1.0e308
+    let mut best_original = 1.0e308
+
+    for _n in 0..<config.neighborhood_size {
+      if evaluations >= config.max_evaluations { break }
+      let neighbor : Array[Double] = []
+      for d in 0..<dim {
+        let low = bounds.min
+        let hi = bounds.max
+        let lb = if current[d] - step < low { low } else { current[d] - step }
+        let ub = if current[d] + step > hi { hi } else { current[d] + step }
+        let nv = lb + RNG::next(rng) * (ub - lb)
+        neighbor.push(nv)
+      }
+      let nv = evaluate(f, neighbor)
+      evaluations = evaluations + 1
+
+      let mut altered = nv
+      for d in 0..<dim {
+        if abs_val(neighbor[d] - current[d]) > step * 0.5 {
+          altered = altered + config.lambda * penalties[d]
+        }
+      }
+
+      if altered < best_altered {
+        best_altered = altered
+        best_original = nv
+        best_neighbor = neighbor
+      }
+    }
+
+    if best_neighbor.length() == 0 { break }
+
+    if best_altered < current_val {
+      current = best_neighbor
+      current_val = best_original
+      if current_val < best_val {
+        best_val = current_val
+        best_pos = current
+      }
+    } else {
+      let mut max_move = 0.0
+      let mut max_dim = 0
+      for d in 0..<dim {
+        let mv = abs_val(best_neighbor[d] - current[d])
+        if mv > max_move { max_move = mv; max_dim = d }
+      }
+      penalties[max_dim] = penalties[max_dim] + abs_val(best_original - current_val) + 1.0e-6
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ---------- Noising Method (Charon & Hudobicz 1998) ----------
+pub struct NoisingConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_noise : Double
+  cooling_rate : Double
+  neighborhood_size : Int32
+}
+
+///|
+pub fn make_noising_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  noise0 : Double,
+  alpha : Double,
+  neigh_size : Int32,
+) -> NoisingConfig {
+  NoisingConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_noise: noise0,
+    cooling_rate: alpha,
+    neighborhood_size: scaled_pop(max_evals, neigh_size),
+  }
+}
+
+///|
+pub fn noising_method(
+  config : NoisingConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_val = evaluate(f, current)
+  let mut evaluations = 1
+  let mut best_pos = current
+  let mut best_val = current_val
+
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    let noise = config.initial_noise * @math.pow(config.cooling_rate, iter_ratio * 3.0)
+    let step = (bounds.max - bounds.min) * 0.3 * (1.0 - 0.95 * iter_ratio)
+
+    let mut best_neighbor : Array[Double] = []
+    let mut best_noisy_val = 1.0e308
+    let mut best_true_val = 1.0e308
+
+    for _n in 0..<config.neighborhood_size {
+      if evaluations >= config.max_evaluations { break }
+      let neighbor : Array[Double] = []
+      for d in 0..<dim {
+        let low = bounds.min
+        let hi = bounds.max
+        let lb = if current[d] - step < low { low } else { current[d] - step }
+        let ub = if current[d] + step > hi { hi } else { current[d] + step }
+        let nv = lb + RNG::next(rng) * (ub - lb)
+        neighbor.push(nv)
+      }
+      let true_val = evaluate(f, neighbor)
+      evaluations = evaluations + 1
+      let noisy = true_val + noise * ((RNG::next(rng) - 0.5) * 2.0)
+
+      if noisy < best_noisy_val {
+        best_noisy_val = noisy
+        best_true_val = true_val
+        best_neighbor = neighbor
+      }
+    }
+
+    if best_neighbor.length() > 0 && best_noisy_val < current_val {
+      current = best_neighbor
+      current_val = best_true_val
+      if current_val < best_val {
+        best_val = current_val
+        best_pos = current
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ---------- Trust Region Local Search ----------
+pub struct TRLSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_radius : Double
+  shrink_factor : Double
+  expand_factor : Double
+  min_radius : Double
+}
+
+///|
+pub fn make_trls_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  radius0 : Double,
+  shrink : Double,
+  expand : Double,
+  min_r : Double,
+) -> TRLSConfig {
+  TRLSConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_radius: radius0,
+    shrink_factor: shrink,
+    expand_factor: expand,
+    min_radius: min_r,
+  }
+}
+
+///|
+pub fn trust_region_ls(
+  config : TRLSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+
+  let mut center = random_solution(dim, bounds, rng)
+  let mut center_val = evaluate(f, center)
+  let mut evaluations = 1
+  let mut best_pos = center
+  let mut best_val = center_val
+
+  let mut radius = config.initial_radius
+
+  while evaluations < config.max_evaluations && radius >= config.min_radius {
+    let trial : Array[Double] = []
+    let mut norm = 0.0
+    for _d in 0..<dim {
+      let nv = (RNG::next(rng) - 0.5) * 2.0
+      trial.push(nv)
+      norm = norm + nv * nv
+    }
+    let norm_sqrt = norm.sqrt()
+    if norm_sqrt >= 1.0e-15 {
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let step = trial[d] / norm_sqrt * radius
+        let mut v = center[d] + step
+        if v < bounds.min { v = bounds.min }
+        if v > bounds.max { v = bounds.max }
+        candidate.push(v)
+      }
+
+      if evaluations >= config.max_evaluations { break }
+      let cv = evaluate(f, candidate)
+      evaluations = evaluations + 1
+
+      if cv < center_val {
+        center = candidate
+        center_val = cv
+        if cv < best_val {
+          best_val = cv
+          best_pos = candidate
+        }
+        radius = radius * config.expand_factor
+      } else {
+        radius = radius * config.shrink_factor
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ---------- Ant Colony System (Dorigo 1997) ----------
+pub struct ACSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  num_ants : Int32
+  evaporation : Double
+  pheromone_strength : Double
+  local_decay : Double
+  step_size : Double
+}
+
+///|
+pub fn make_acs_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  n_ants : Int32,
+  evap : Double,
+  alpha : Double,
+  local_decay : Double,
+  step : Double,
+) -> ACSConfig {
+  ACSConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    num_ants: scaled_pop(max_evals, n_ants),
+    evaporation: evap,
+    pheromone_strength: alpha,
+    local_decay: local_decay,
+    step_size: step,
+  }
+}
+
+///|
+pub fn ant_colony_system(
+  config : ACSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let n_ants = config.num_ants
+  let span = bounds.max - bounds.min
+  let tau0 = 1.0 / span
+
+  let pheromone : Array[Array[Double]] = []
+  for _d in 0..<dim {
+    let row : Array[Double] = []
+    for _j in 0..<n_ants { row.push(tau0) }
+    pheromone.push(row)
+  }
+
+  let mut best_pos : Array[Double] = []
+  let mut best_val = 1.0e308
+  let mut evaluations = 0
+  let mut step = config.step_size
+
+  while evaluations < config.max_evaluations {
+    let iter_ratio = evaluations.to_double() / config.max_evaluations.to_double()
+    step = config.step_size * (1.0 - 0.95 * iter_ratio)
+
+    if best_pos.length() > 0 && evaluations < config.max_evaluations {
+      let elite : Array[Double] = []
+      for d in 0..<dim {
+        let r = RNG::next(rng)
+        let low = bounds.min
+        let hi = bounds.max
+        let target = best_pos[d] + (r - 0.5) * step * 0.5
+        let v = if target < low { low } else if target > hi { hi } else { target }
+        elite.push(v)
+      }
+      let ev = evaluate(f, elite)
+      evaluations = evaluations + 1
+      if ev < best_val { best_val = ev; best_pos = elite }
+    }
+
+    for ant in 0..<n_ants {
+      if evaluations >= config.max_evaluations { break }
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let low = bounds.min
+        let hi = bounds.max
+        let lb = if best_pos.length() > 0 && best_pos[d] - step >= low { best_pos[d] - step } else { low }
+        let ub = if best_pos.length() > 0 && best_pos[d] + step <= hi { best_pos[d] + step } else { hi }
+        let r = RNG::next(rng)
+        let tau = if pheromone[d][ant] > 0.0 { pheromone[d][ant] } else { tau0 }
+        let base = lb + r * (ub - lb)
+        let final_val = base + (tau - tau0) * 0.5 * span * 0.001
+        let v = if final_val < low { low } else if final_val > hi { hi } else { final_val }
+        candidate.push(v)
+      }
+      let ev = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if ev < best_val { best_val = ev; best_pos = candidate }
+
+      let fitness = 1.0 / (abs_val(ev) + 1.0e-6)
+      for d in 0..<dim {
+        let decay = config.local_decay
+        let deposit = config.pheromone_strength * fitness / span
+        pheromone[d][ant] = (1.0 - decay) * pheromone[d][ant] + decay * (tau0 + deposit)
+      }
+    }
+
+    let evap = config.evaporation
+    for d in 0..<dim {
+      for j in 0..<n_ants {
+        pheromone[d][j] = (1.0 - evap) * pheromone[d][j]
+      }
+    }
+    if best_pos.length() > 0 {
+      let deposit = 1.0 / (abs_val(best_val) + 1.0e-6)
+      for d in 0..<dim {
+        for j in 0..<n_ants {
+          pheromone[d][j] = pheromone[d][j] + deposit / span
+        }
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}

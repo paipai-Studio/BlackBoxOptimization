@@ -2473,6 +2473,30 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       differential_grouping_decomposition(make_dg2_config(e, d, b, 25), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "GLS",
+    run: (e, d, b, r, f) => {
+      guided_local_search(make_gls_config(e, d, b, 0.5, 30, 0.1), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Noising",
+    run: (e, d, b, r, f) => {
+      noising_method(make_noising_config(e, d, b, 2.0, 0.95, 30), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "TRLS",
+    run: (e, d, b, r, f) => {
+      trust_region_ls(make_trls_config(e, d, b, 1.0, 0.5, 1.2, 0.01), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "ACS",
+    run: (e, d, b, r, f) => {
+      ant_colony_system(make_acs_config(e, d, b, 10, 0.1, 1.0, 0.3, 0.2), f, r)
+    },
+  })
   entries
 }
 
