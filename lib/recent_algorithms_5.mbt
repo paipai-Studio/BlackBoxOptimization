@@ -4299,10 +4299,10 @@ pub fn lshade_algorithm(
   let h_mem = 5
   let np_min = 4
 
-  let mut np_init = config.population_size
-  if np_init < np_min {
-    np_init = np_min
-  }
+  let np_init = min_int(
+    if config.population_size < np_min { np_min } else { config.population_size },
+    max_evals,
+  )
 
   let m_f : Array[Double] = []
   let m_cr : Array[Double] = []
@@ -5129,9 +5129,9 @@ pub fn bobyqa_optimizer(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let span = bounds.max - bounds.min
-  let restarts = 8
+  let restarts = min_int(8, max_evals)
   let raw_seg = max_evals / restarts
-  let seg_budget = if raw_seg < 30 { 30 } else { raw_seg }
+  let seg_budget = min_int(max_int(raw_seg, 1), max_evals)
 
   let mut best_pos : Array[Double] = []
   let mut best_val = 0.0

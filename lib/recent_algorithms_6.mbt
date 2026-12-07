@@ -92,7 +92,7 @@ pub fn cooperative_coevolution(
   let current_rng = rng
   let span = bounds.max - bounds.min
   let group_cnt = if dim < 5 { dim } else { 5 }
-  let sub_pop = 8
+  let sub_pop = min_int(8, max_int(1, (max_evals - 1) / group_cnt))
   let base = dim / group_cnt
   let rem = dim % group_cnt
   let reshuffle_every = 8
@@ -120,6 +120,7 @@ pub fn cooperative_coevolution(
     let pop : Array[Array[Double]] = []
     let fits : Array[Double] = []
     for _j in 0..<sub_pop {
+      if evaluations >= max_evals { break }
       let ind : Array[Double] = []
       for dd in 0..<gsize {
         let nv = bounds.min + RNG::next(current_rng) * span

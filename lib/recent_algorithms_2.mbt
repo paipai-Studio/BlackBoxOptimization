@@ -3684,7 +3684,7 @@ pub fn ant_colony_continuous(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let range = bounds.max - bounds.min
-  let k = if config.population_size < 4 { 4 } else { config.population_size }
+  let k = min_int(if config.population_size < 4 { 4 } else { config.population_size }, max_evals)
   let q = 0.2
   let evap = 0.65
   let n_new = if k / 2 < 1 { 1 } else { k / 2 }
@@ -5510,11 +5510,10 @@ pub fn controlled_random_search(
   let max_evals = config.max_evaluations
   let current_rng = rng
   let range = bounds.max - bounds.min
-  let pop_size = if config.population_size < dim + 2 {
-    dim + 2
-  } else {
-    config.population_size
-  }
+  let pop_size = min_int(
+    if config.population_size < dim + 2 { dim + 2 } else { config.population_size },
+    max_evals,
+  )
 
   let pop : Array[Array[Double]] = []
   let vals : Array[Double] = []
