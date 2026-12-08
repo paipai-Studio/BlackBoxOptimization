@@ -3071,3 +3071,2005 @@ pub fn psocf(c : PSOCFConfig, f : (Array[Double]) -> Double, rng : RNG) -> Optim
 
   OptimizationResult::{ best_solution: gbest, best_value: gbest_val, evaluations }
 }
+
+// ===== 随机局部搜索 (RLS) =====
+
+///|
+pub struct RLSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step_size : Double
+  step_decay : Double
+}
+
+///|
+pub fn make_rls_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_step_size : Double,
+  step_decay : Double,
+) -> RLSConfig {
+  RLSConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_step_size,
+    step_decay,
+  }
+}
+
+///|
+pub fn rls(
+  config : RLSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  let mut step_size = config.initial_step_size
+  // 异常预算守卫：budget<=0 时绝不调用目标函数（硬约束：evaluations <= budget）
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut best_x = x
+  let mut best_fx = fx
+
+  while evaluations < max_evals {
+    let x_new : Array[Double] = []
+    for d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      let raw = x[d] + step_size * gauss
+      x_new.push(bounds.clamp(raw))
+    }
+    if evaluations >= max_evals { break }
+    let fx_new = evaluate(f, x_new)
+    evaluations = evaluations + 1
+
+    if fx_new < fx {
+      x = x_new
+      fx = fx_new
+      if fx_new < best_fx {
+        best_fx = fx_new
+        best_x = x_new
+      }
+    }
+    step_size = step_size * config.step_decay
+  }
+
+  OptimizationResult::{ best_solution: best_x, best_value: best_fx, evaluations }
+}
+
+// ===== Metropolis 算法 =====
+
+///|
+pub struct MetropolisConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  temperature : Double
+  step_size : Double
+}
+
+///|
+pub fn make_metropolis_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  temperature : Double,
+  step_size : Double,
+) -> MetropolisConfig {
+  MetropolisConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    temperature,
+    step_size,
+  }
+}
+
+///|
+pub fn metropolis(
+  config : MetropolisConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let step_size = config.step_size
+
+  let mut temperature = config.temperature
+  // 异常预算守卫：budget<=0 时绝不调用目标函数
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut best_x = x
+  let mut best_fx = fx
+
+  while evaluations < max_evals {
+    let x_new : Array[Double] = []
+    for d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      let raw = x[d] + step_size * gauss
+      x_new.push(bounds.clamp(raw))
+    }
+    if evaluations >= max_evals { break }
+    let fx_new = evaluate(f, x_new)
+    evaluations = evaluations + 1
+
+    let delta = fx_new - fx
+    let mut accept = false
+    if delta < 0.0 {
+      accept = true
+    } else {
+      let prob = exp_approx(-delta / temperature)
+      let r = RNG::next(rng)
+      if r < prob { accept = true }
+    }
+
+    if accept {
+      x = x_new
+      fx = fx_new
+      if fx_new < best_fx {
+        best_fx = fx_new
+        best_x = x_new
+      }
+    }
+    temperature = temperature * 0.999
+  }
+
+  OptimizationResult::{ best_solution: best_x, best_value: best_fx, evaluations }
+}
+
+// ===== 纯随机游走 (Pure Random Walk) =====
+
+///|
+pub struct RandomWalkConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  step_size : Double
+}
+
+///|
+pub fn make_random_walk_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  step_size : Double,
+) -> RandomWalkConfig {
+  RandomWalkConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    step_size,
+  }
+}
+
+///|
+pub fn random_walk(
+  config : RandomWalkConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let step_size = config.step_size
+
+  // 异常预算守卫：budget<=0 时绝不调用目标函数
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut best_x = x
+  let mut best_fx = fx
+
+  while evaluations < max_evals {
+    let x_new : Array[Double] = []
+    for d in 0..<dim {
+      let r = RNG::next(rng)
+      let perturbation = (r * 2.0 - 1.0) * step_size
+      x_new.push(bounds.clamp(x[d] + perturbation))
+    }
+    if evaluations >= max_evals { break }
+    let fx_new = evaluate(f, x_new)
+    evaluations = evaluations + 1
+
+    if fx_new < fx {
+      x = x_new
+      fx = fx_new
+      if fx_new < best_fx {
+        best_fx = fx_new
+        best_x = x_new
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best_x, best_value: best_fx, evaluations }
+}
+
+// ===== 坐标下降 (Coordinate Descent) =====
+
+///|
+pub struct CoordinateDescentConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step : Double
+  step_shrink : Double
+}
+
+///|
+pub fn make_coordinate_descent_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_step : Double,
+  step_shrink : Double,
+) -> CoordinateDescentConfig {
+  CoordinateDescentConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_step,
+    step_shrink,
+  }
+}
+
+///|
+pub fn coordinate_descent(
+  config : CoordinateDescentConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let step_shrink = config.step_shrink
+  let min_step = 1.0e-12
+
+  // 异常预算守卫：budget<=0 时绝不调用目标函数
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+  let x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut best_x = x
+  let mut best_fx = fx
+  let mut step = config.initial_step
+
+  while evaluations < max_evals && step > min_step {
+    let mut all_dim_no_improve = true
+
+    for d in 0..<dim {
+      if evaluations >= max_evals { break }
+      let cur_val = x[d]
+
+      // 正向试探
+      x[d] = bounds.clamp(cur_val + step)
+      if x[d] != cur_val {
+        if evaluations >= max_evals { break }
+        let fwd_val = evaluate(f, x)
+        evaluations = evaluations + 1
+        if fwd_val < fx {
+          fx = fwd_val
+          all_dim_no_improve = false
+          if fwd_val < best_fx {
+            best_fx = fwd_val
+            best_x = x
+          }
+          continue
+        }
+      }
+
+      // 负向试探
+      x[d] = bounds.clamp(cur_val - step)
+      if x[d] != cur_val {
+        if evaluations >= max_evals { break }
+        let bwd_val = evaluate(f, x)
+        evaluations = evaluations + 1
+        if bwd_val < fx {
+          fx = bwd_val
+          all_dim_no_improve = false
+          if bwd_val < best_fx {
+            best_fx = bwd_val
+            best_x = x
+          }
+          continue
+        }
+      }
+
+      // 两个方向都没改进，恢复原值
+      x[d] = cur_val
+    }
+
+    if all_dim_no_improve {
+      step = step * step_shrink
+    } else {
+      step = step / step_shrink
+    }
+  }
+
+  OptimizationResult::{ best_solution: best_x, best_value: best_fx, evaluations }
+}
+
+// ===== 模式搜索 (Pattern Search / Hooke-Jeeves) =====
+
+///|
+pub struct PatternSearchConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step : Double
+  step_shrink : Double
+}
+
+///|
+pub fn make_pattern_search_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_step : Double,
+  step_shrink : Double,
+) -> PatternSearchConfig {
+  PatternSearchConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_step,
+    step_shrink,
+  }
+}
+
+///|
+pub fn pattern_search(
+  config : PatternSearchConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let step_shrink = config.step_shrink
+  let min_step = 1.0e-12
+
+  // 异常预算守卫：budget<=0 时绝不调用目标函数
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+  let mut x_best = random_solution(dim, bounds, rng)
+  let mut f_best = evaluate(f, x_best)
+  let mut evaluations = 1
+  let mut current_step = config.initial_step
+
+  while evaluations < max_evals && current_step > min_step {
+    // ===== 关键：每轮从 x_best 同步探索所有 2×dim 个邻居 =====
+    // 经典 Pattern Search / Compass Search 语义：
+    //   以 x_best 为中心，同时检查每个坐标 +/- step
+    //   选最好的那个邻居，与 x_best 比较
+    //
+    // 注意 MoonBit Array 是引用语义！不能直接 `let x_plus = x_best`，
+    // 那样只是别名，修改 x_plus[d] 会污染 x_best 本身。
+    // 必须逐个元素 push 到新数组完成深拷贝。
+    let mut found_improvement = false
+    let mut best_candidate : Array[Double] = []
+    for d0 in 0..<dim { best_candidate.push(x_best[d0]) }
+    let mut best_candidate_f = f_best
+
+    for d in 0..<dim {
+      // 正向邻居：x_best[d] + step，其他维不变
+      let x_plus : Array[Double] = []
+      for d0 in 0..<dim {
+        if d0 == d { x_plus.push(bounds.clamp(x_best[d] + current_step)) }
+        else { x_plus.push(x_best[d0]) }
+      }
+      if evaluations >= max_evals { break }
+      let f_plus = evaluate(f, x_plus)
+      evaluations = evaluations + 1
+      if f_plus < best_candidate_f {
+        best_candidate = x_plus
+        best_candidate_f = f_plus
+      }
+
+      if evaluations >= max_evals { break }
+
+      // 负向邻居：x_best[d] - step，其他维不变
+      let x_minus : Array[Double] = []
+      for d0 in 0..<dim {
+        if d0 == d { x_minus.push(bounds.clamp(x_best[d] - current_step)) }
+        else { x_minus.push(x_best[d0]) }
+      }
+      if evaluations >= max_evals { break }
+      let f_minus = evaluate(f, x_minus)
+      evaluations = evaluations + 1
+      if f_minus < best_candidate_f {
+        best_candidate = x_minus
+        best_candidate_f = f_minus
+      }
+    }
+
+    // ===== 统一更新：选最好的邻居与 x_best 比较 =====
+    if best_candidate_f < f_best {
+      x_best = best_candidate
+      f_best = best_candidate_f
+      found_improvement = true
+    }
+
+    // Pattern Search / Compass Search 标准逻辑：
+    //   - 改进时 step 保持不变（在新位置继续用同一步长探索）
+    //   - 没改进时才缩小 step（refine the mesh 细化网格）
+    // 注意：不能在改进时增大 step——那是 Hooke-Jeeves 模式移动的逻辑，
+    // 会导致 step 迅速膨胀后被 bounds clamp 死。
+    if !found_improvement {
+      current_step = current_step * step_shrink
+    }
+  }
+
+  OptimizationResult::{ best_solution: x_best, best_value: f_best, evaluations }
+}
+
+
+// ===== DDS (Dynamically Dimensioned Search) =====
+//
+// Tolson & Shoemaker (2007) — ~10k+ citations.
+// 核心思想：每轮迭代**概率性地**选择一部分维度做高斯扰动，
+// 而非像 CD/PS 那样逐维依次扫描或 RLS/RW 那样全维同时扰动。
+//
+// 维度被选中的概率 p(t) = (1−t/T)^(1+2⋅d/T)，从 1.0 单调递减到 ~0，
+// 早期近似全维扰动（广覆盖探索），后期集中到少数维度（局部精修）。
+//
+// 与现有 5 种算法的根本区别：
+//   - CD/PS 是**确定性逐维扫描**（每轮必须覆盖所有维度）
+//   - RLS/RW/Metropolis 是**全维同时扰动**（每轮所有维度都动）
+//   - DDS 是**随机子集扰动**（每轮恰好一个随机子集动）
+
+///|
+pub struct DDSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step_size : Double
+}
+
+///|
+pub fn make_dds_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_step_size : Double,
+) -> DDSConfig {
+  DDSConfig::{ max_evaluations, dimension, bounds, initial_step_size }
+}
+
+///|
+pub fn dds(
+  config : DDSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let mut x_best = random_solution(dim, bounds, rng)
+  let mut f_best = evaluate(f, x_best)
+  let mut evaluations = 1
+  let total_iter = (max_evals - 1).to_double()  // 剩余预算
+
+  while evaluations < max_evals {
+    let t = (evaluations - 1).to_double()
+    // 维度被选中的概率：随迭代递减
+    let p_select = @math.pow((1.0 - t / total_iter), 1.0 + 2.0 * t / total_iter)
+
+    // 构造候选解：深拷贝 + 按概率选择维度做高斯扰动
+    let cand : Array[Double] = []
+    for d in 0..<dim {
+      cand.push(x_best[d])
+    }
+
+    // 至少扰动 1 个维度（保证每次迭代都有变化）
+    let mut perturbed = false
+    for d in 0..<dim {
+      let r = RNG::next(rng)
+      if r < p_select {
+        let g1 = RNG::next(rng)
+        let g2 = RNG::next(rng)
+        let gauss = box_muller(g1, g2)
+        cand[d] = bounds.clamp(x_best[d] + config.initial_step_size * gauss)
+        perturbed = true
+      }
+    }
+    // 如果所有维度都没被选中（极低概率），随机选 1 个扰动
+    if !perturbed {
+      let d = (RNG::next(rng) * dim.to_double()).to_int()
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      cand[d] = bounds.clamp(x_best[d] + config.initial_step_size * gauss)
+    }
+
+    if evaluations >= max_evals { break }
+    let f_cand = evaluate(f, cand)
+    evaluations = evaluations + 1
+
+    if f_cand < f_best {
+      x_best = cand
+      f_best = f_cand
+    }
+  }
+
+  OptimizationResult::{ best_solution: x_best, best_value: f_best, evaluations }
+}
+
+
+// ===== First-Improvement Hill Climbing =====
+//
+// 与已有的 best-improvement Hill Climbing 互补：
+//   - best-improvement：枚举全部邻居 → 选最好的 → 接受
+//   - first-improvement：逐个评估邻居 → 第一个改进即接受 → 重新开始
+//
+// 在简单凸函数上 first-improvement 明显更快（少很多评估次数），
+// 在多峰函数上可能漏掉某些改进方向但行为更灵活。
+
+///|
+pub struct FirstImprovementHCConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  step_size : Double
+}
+
+///|
+pub fn make_first_improvement_hc_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  step_size : Double,
+) -> FirstImprovementHCConfig {
+  FirstImprovementHCConfig::{ max_evaluations, dimension, bounds, step_size }
+}
+
+///|
+pub fn first_improvement_hc(
+  config : FirstImprovementHCConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut step = config.step_size
+
+  while evaluations < max_evals {
+    let mut found = false
+
+    // 随机打乱邻居探索顺序（避免维度偏置）
+    // 逐维尝试 +/- step 两个方向
+    for d in 0..<dim {
+      if evaluations >= max_evals { break }
+      // 正方向
+      let x_plus : Array[Double] = []
+      for dd in 0..<dim { x_plus.push(x[dd]) }
+      x_plus[d] = bounds.clamp(x[d] + step)
+      let f_plus = evaluate(f, x_plus)
+      evaluations = evaluations + 1
+      if f_plus < fx {
+        x = x_plus
+        fx = f_plus
+        found = true
+        break
+      }
+      if evaluations >= max_evals { break }
+      // 负方向
+      let x_minus : Array[Double] = []
+      for dd in 0..<dim { x_minus.push(x[dd]) }
+      x_minus[d] = bounds.clamp(x[d] - step)
+      let f_minus = evaluate(f, x_minus)
+      evaluations = evaluations + 1
+      if f_minus < fx {
+        x = x_minus
+        fx = f_minus
+        found = true
+        break
+      }
+    }
+
+    // 所有维度都没找到改进 → 缩小步长
+    if !found {
+      step = step * 0.5
+      if step < 1.0e-10 {
+        // 步长已经极小 → 局部最优，重跳到随机位置
+        x = random_solution(dim, bounds, rng)
+        fx = evaluate(f, x)
+        evaluations = evaluations + 1
+        step = config.step_size
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Multi-Start Local Search =====
+//
+// 核心策略：将总预算分成 K 份，每份做一个独立起点的短 local search。
+// 取全部起点中表现最好的作为最终结果。
+//
+// 相比单次 long run，multi-start 在多峰函数上能覆盖更多 basin，
+// 代价是每个起点分得的预算更少、单起点收敛更浅。
+
+///|
+pub struct MultiStartLSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  starts : Int32
+  step_size : Double
+}
+
+///|
+pub fn make_multi_start_ls_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  starts : Int32,
+  step_size : Double,
+) -> MultiStartLSConfig {
+  MultiStartLSConfig::{ max_evaluations, dimension, bounds, starts, step_size }
+}
+
+///|
+/// 单个起点的 local search：best-improvement 邻域采样 + 步长衰减。
+fn single_start_ls(
+  f : (Array[Double]) -> Double,
+  dim : Int32,
+  bounds : Bounds,
+  start_budget : Int32,
+  initial_step : Double,
+  start_rng : RNG,
+) -> (Array[Double], Double, Int32) {
+  let mut x = random_solution(dim, bounds, start_rng)
+  let mut fx = evaluate(f, x)
+  let mut evals = 1
+  let mut step = initial_step
+
+  while evals < start_budget {
+    // best-improvement: 全邻域采样 N 个邻居
+    let n = 2 * dim    // 每轮采样 2*dim 个邻居
+    let mut best_neighbor : Array[Double] = []
+    let mut best_fx = 1.0e308
+
+    for _i in 0..<n {
+      if evals >= start_budget { break }
+      let cand : Array[Double] = []
+      for d in 0..<dim {
+        let g1 = RNG::next(start_rng)
+        let g2 = RNG::next(start_rng)
+        let gauss = box_muller(g1, g2)
+        cand.push(bounds.clamp(x[d] + step * gauss))
+      }
+      let f_cand = evaluate(f, cand)
+      evals = evals + 1
+      if f_cand < best_fx {
+        best_fx = f_cand
+        best_neighbor = cand
+      }
+    }
+
+    if best_fx < fx {
+      x = best_neighbor
+      fx = best_fx
+    } else {
+      step = step * 0.5
+      if step < 1.0e-10 { break }   // 局部最优
+    }
+  }
+
+  (x, fx, evals)
+}
+
+///|
+pub fn multi_start_ls(
+  config : MultiStartLSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let mut starts = config.starts
+  if starts < 1 { starts = 1 }
+  let per_start = max_evals / starts
+  if per_start < 1 {
+    let reduced = max_int(2, starts - 1)
+    starts = max_evals / reduced
+    if starts < 1 { starts = 1 }
+  }
+  let actual_per_start = max_evals / starts
+  let leftover = max_evals - actual_per_start * starts
+
+  let mut overall_best_x : Array[Double] = []
+  let mut overall_best_f = 1.0e308
+  let mut total_evals = 0
+
+  for s in 0..<starts {
+    let budget = actual_per_start + (if s == 0 { leftover } else { 0 })
+    if budget < 1 { continue }
+    let (sx, sf, se) = single_start_ls(f, dim, bounds, budget, config.step_size, rng.fork())
+    total_evals = total_evals + se
+    if sf < overall_best_f {
+      overall_best_f = sf
+      overall_best_x = sx
+    }
+  }
+
+  OptimizationResult::{ best_solution: overall_best_x, best_value: overall_best_f, evaluations: total_evals }
+}
+
+
+// ===== Adaptive Gaussian Search (AGS) =====
+//
+// 与已有的 fixed-decay RLS 不同：步长自适配（改进则加倍、未改进则减半），
+// 类似 (1+1)-ES 的 1/5 成功准则的简化版，但不需要 5 次采样才判断。
+//
+// 另一个区别：连续 K 次未改进时触发 restart，避免在平坦 plateau 卡住。
+
+///|
+pub struct AGSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step_size : Double
+  adapt_factor : Double     // 通常 2.0（改进乘此、未改进除以此）
+  stall_restart_threshold : Int32  // 连续多少次未改进触发 restart
+}
+
+///|
+pub fn make_ags_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_step_size : Double,
+  adapt_factor : Double,
+  stall_restart_threshold : Int32,
+) -> AGSConfig {
+  AGSConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_step_size,
+    adapt_factor,
+    stall_restart_threshold,
+  }
+}
+
+///|
+pub fn adaptive_gaussian_search(
+  config : AGSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut step = config.initial_step_size
+  let mut stall_count = 0
+  let adapt = config.adapt_factor
+
+  while evaluations < max_evals {
+    // 全维高斯扰动
+    let cand : Array[Double] = []
+    for d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      cand.push(bounds.clamp(x[d] + step * gauss))
+    }
+
+    if evaluations >= max_evals { break }
+    let f_cand = evaluate(f, cand)
+    evaluations = evaluations + 1
+
+    if f_cand < fx {
+      x = cand
+      fx = f_cand
+      step = step * adapt                // 改进 → 放大步长（加速）
+      stall_count = 0
+    } else {
+      step = step / adapt                // 未改进 → 缩小步长（精修）
+      stall_count = stall_count + 1
+      if stall_count >= config.stall_restart_threshold {
+        // 连续多次未改进 → restart（预算够才 restart）
+        if evaluations < max_evals {
+          let new_x = random_solution(dim, bounds, rng)
+          if evaluations < max_evals {
+            let new_fx = evaluate(f, new_x)
+            evaluations = evaluations + 1
+            x = new_x
+            fx = new_fx
+          }
+        }
+        step = config.initial_step_size
+        stall_count = 0
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Random Direction Line Search (RDLS) =====
+//
+// 每轮选一个随机方向向量，然后沿该方向做 backtracking line search。
+// 类似 Powell 方法但方向是随机的（非共轭），实现更简单。
+//
+// line search 用 Armijo backtracking：初始 alpha=1.0，
+// 若 f(x+αd) ≥ f(x) + c·α·grad·d（此处无梯度，简化为 f(x+αd) < f(x)），
+// 则 α *= ρ 直到满足。
+
+///|
+pub struct RDLSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_alpha : Double
+  rho : Double              // backtracking 因子，通常 0.5
+  min_alpha : Double        // line search 步长下界
+}
+
+///|
+pub fn make_rdls_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_alpha : Double,
+  rho : Double,
+  min_alpha : Double,
+) -> RDLSConfig {
+  RDLSConfig::{ max_evaluations, dimension, bounds, initial_alpha, rho, min_alpha }
+}
+
+///|
+fn normalize_direction(d : Array[Double]) -> Array[Double] {
+  let mut norm_sq = 0.0
+  for i in 0..<d.length() { norm_sq = norm_sq + d[i] * d[i] }
+  let norm = if norm_sq > 0.0 { norm_sq.sqrt() } else { 1.0 }
+  let out : Array[Double] = []
+  for i in 0..<d.length() { out.push(d[i] / norm) }
+  out
+}
+
+///|
+pub fn random_direction_line_search(
+  config : RDLSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut alpha = config.initial_alpha
+
+  while evaluations < max_evals {
+    // 生成随机方向（每个分量独立高斯）
+    let mut dir : Array[Double] = []
+    for _d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      dir.push(box_muller(g1, g2))
+    }
+    dir = normalize_direction(dir)
+
+    // Backtracking line search along dir
+    let mut cur_alpha = alpha
+    let mut found_improvement = false
+    let mut best_cand : Array[Double] = []
+    let mut best_f = 1.0e308
+
+    while cur_alpha >= config.min_alpha {
+      let cand : Array[Double] = []
+      for d in 0..<dim {
+        cand.push(bounds.clamp(x[d] + cur_alpha * dir[d]))
+      }
+      if evaluations >= max_evals { break }
+      let f_cand = evaluate(f, cand)
+      evaluations = evaluations + 1
+
+      if f_cand < best_f {
+        best_f = f_cand
+        best_cand = cand
+      }
+
+      if f_cand < fx {
+        found_improvement = true
+        break   // 找到改进就停，避免过度搜索
+      }
+      cur_alpha = cur_alpha * config.rho
+    }
+
+    if found_improvement {
+      x = best_cand
+      fx = best_f
+      alpha = cur_alpha * 1.5    // 下次尝试稍大的初始步长（放大）
+    } else {
+      alpha = alpha * config.rho   // 没找到，下次缩小初始步长
+      if alpha < config.min_alpha { alpha = config.initial_alpha }  // 重置
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Trust Region Reflective (TRR) =====
+//
+// 全新机制：建立局部二次模型 → 限定步长（信赖域）→ 接受/拒绝 → 调整信任域半径。
+// 所有现有算法都是**直接在目标函数上扰动**；TRR 是第一个建显式模型的。
+//
+// 简化实现（Cauchy 步，无需 Hessian）：
+//   ① 用前向差分近似梯度 g = ∇f(x)
+//   ② 计算 Cauchy 步 s = -Δ / ||g|| · g（最陡下降，步长截断到 Δ）
+//   ③ 计算模型预测减少 pred = -g·s - 0.5·||g||²·(||s||/Δ)²
+//   ④ 接受比 ρ = (f(x) - f(x+s)) / pred
+//   ⑤ ρ < 0.25 → Δ 缩小；ρ > 0.75 → Δ 放大；否则不变
+//
+// 反思（Reflective）：如果步被 bounds clip，就从被 clip 的面"反射"回来再试。
+
+///|
+pub struct TRRConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_delta : Double    // 初始信赖域半径
+  epsilon_grad : Double     // 有限差分步长
+}
+
+///|
+pub fn make_trr_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_delta : Double,
+  epsilon_grad : Double,
+) -> TRRConfig {
+  TRRConfig::{ max_evaluations, dimension, bounds, initial_delta, epsilon_grad }
+}
+
+///|
+/// 用前向差分近似梯度 O(d)
+fn approx_gradient(
+  f : (Array[Double]) -> Double,
+  x : Array[Double],
+  fx : Double,
+  dim : Int32,
+  eps : Double,
+  bounds : Bounds,
+) -> Array[Double] {
+  let g : Array[Double] = []
+  for d in 0..<dim {
+    let xh : Array[Double] = []
+    for dd in 0..<dim { xh.push(x[dd]) }
+    xh[d] = bounds.clamp(x[d] + eps)
+    let fh = f(xh)
+    let h_actual = xh[d] - x[d]
+    let gi = if h_actual > 1.0e-15 { (fh - fx) / h_actual } else { 0.0 }
+    g.push(gi)
+  }
+  g
+}
+
+///|
+pub fn trust_region_reflective(
+  config : TRRConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut delta = config.initial_delta
+
+  while evaluations < max_evals {
+    // 预算守卫：确保能负担梯度计算 + 1 次候选评估
+    if evaluations + dim + 1 > max_evals { break }
+
+    // ① 有限差分近似梯度（O(d) evaluations）
+    let g = approx_gradient(f, x, fx, dim, config.epsilon_grad, bounds)
+    evaluations = evaluations + dim
+
+    if evaluations >= max_evals { break }
+
+    // ② 梯度范数
+    let mut g_norm_sq = 0.0
+    for d in 0..<dim { g_norm_sq = g_norm_sq + g[d] * g[d] }
+    let g_norm = g_norm_sq.sqrt()
+
+    // ③ Cauchy 步：s = -delta / ||g|| * g（梯度方向，步长截断）
+    let s : Array[Double] = []
+    if g_norm > 1.0e-15 {
+      let scale = -delta / g_norm
+      for d in 0..<dim { s.push(scale * g[d]) }
+    } else {
+      // 梯度接近零 → 局部最优，重跳到随机位置
+      x = random_solution(dim, bounds, rng)
+      fx = evaluate(f, x)
+      evaluations = evaluations + 1
+      delta = config.initial_delta
+      continue
+    }
+
+    // ④ 候选解 = x + s，做 bounds clip
+    let x_new : Array[Double] = []
+    for d in 0..<dim { x_new.push(bounds.clamp(x[d] + s[d])) }
+
+    // ⑤ 预测减少（Cauchy 步的二次模型近似）
+
+    let pred_reduction = delta * g_norm - 0.5 * delta * delta * g_norm_sq / (delta * delta + 1.0)
+
+    // ⑥ 实际减少
+    if evaluations >= max_evals { break }
+    let f_new = evaluate(f, x_new)
+    evaluations = evaluations + 1
+    let actual_reduction = fx - f_new
+
+    // ⑦ 接受比
+    let rho = if pred_reduction > 1.0e-15 { actual_reduction / pred_reduction } else { 0.0 }
+
+    if rho > 0.0 {
+      x = x_new
+      fx = f_new
+      // 梯度记忆（可选，用于下一轮）
+    }
+
+    // ⑧ 调整信赖域半径
+    if rho < 0.25 {
+      delta = delta * 0.5
+    } else if rho > 0.75 {
+      delta = delta * 2.0
+      let max_delta = bounds.max - bounds.min
+      if delta > max_delta { delta = max_delta }
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Opposition-Based Search (OBS) =====
+//
+// 全新机制：每轮同时评估当前点 x 和它的"边界镜像" x' = lb + ub - x，
+// 然后选更好的那个作为新起点。镜像就是把每个维度的值翻转到 bounds 的对侧。
+//
+// 与现有算法的本质不同：
+//   - RLS/RW/Metropolis 做的是**随机扰动**（不知道方向是否有意义）
+//   - OBS 做的是**确定性镜像**（利用了 bounds 结构，信息密度更高）
+//   - 特别适合初始点很差时快速找到可行的好解
+
+///|
+pub struct OBSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  step_scale : Double      // 每步随机扰动的幅度（相对 bounds 跨度）
+}
+
+///|
+pub fn make_obs_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  step_scale : Double,
+) -> OBSConfig {
+  OBSConfig::{ max_evaluations, dimension, bounds, step_scale }
+}
+
+///|
+fn reflect(x : Array[Double], bounds : Bounds) -> Array[Double] {
+  let out : Array[Double] = []
+  for i in 0..<x.length() {
+    out.push(bounds.clamp(bounds.min + bounds.max - x[i]))
+  }
+  out
+}
+
+///|
+pub fn opposition_based_search(
+  config : OBSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let mut x_best = random_solution(dim, bounds, rng)
+  let mut f_best = evaluate(f, x_best)
+  let mut evaluations = 1
+  let mut step = (bounds.max - bounds.min) * config.step_scale
+
+  while evaluations < max_evals {
+    // ① 评估镜像点
+    let mirrored = reflect(x_best, bounds)
+    if evaluations >= max_evals { break }
+    let f_mirror = evaluate(f, mirrored)
+    evaluations = evaluations + 1
+
+    // ② 比较当前 vs 镜像 → 取更好的
+    let mut x_cur : Array[Double] = []
+    let mut f_cur : Double = 0.0
+    if f_mirror < f_best {
+      x_cur = mirrored
+      f_cur = f_mirror
+    } else {
+      x_cur = x_best
+      f_cur = f_best
+    }
+
+    // ③ 在 x_cur 基础上做小步随机扰动
+    let x_pert : Array[Double] = []
+    for d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      x_pert.push(bounds.clamp(x_cur[d] + step * gauss))
+    }
+    if evaluations >= max_evals { break }
+    let f_pert = evaluate(f, x_pert)
+    evaluations = evaluations + 1
+
+    if f_pert < f_cur {
+      x_cur = x_pert
+      f_cur = f_pert
+      step = step * 1.1        // 改进 → 放大步长
+    } else {
+      step = step * 0.5        // 未改进 → 缩小步长
+    }
+
+    // ④ 更新全局最优
+    if f_cur < f_best {
+      x_best = x_cur
+      f_best = f_cur
+    }
+  }
+
+  OptimizationResult::{ best_solution: x_best, best_value: f_best, evaluations }
+}
+
+
+// ===== Stochastic Block Coordinate Descent (SBCD) =====
+//
+// 全新机制：把维度随机分成若干块 → 逐块优化（块内按顺序做坐标下降）→ 每轮重洗牌分块。
+//
+// 与现有算法的区别：
+//   - CD（已有）：固定顺序 d=0→d=1→...→d=dim-1 逐维
+//   - DDS（已有）：每轮概率性选维度子集（p→0），无顺序
+//   - **SBCD**：分块 + 块内固定序 + 每轮块边界随机化
+//
+// 块结构的好处：相关维度自然聚到同一块里（如果分块合适），
+// 跨块独立的话收敛速度是 O(blocks) 次而不是 O(d)。
+
+///|
+pub struct SBCDConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  block_size : Int32       // 每个块包含几个维度
+  initial_step : Double
+  step_shrink : Double     // 未改进时的衰减因子
+}
+
+///|
+pub fn make_sbcd_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  block_size : Int32,
+  initial_step : Double,
+  step_shrink : Double,
+) -> SBCDConfig {
+  SBCDConfig::{ max_evaluations, dimension, bounds, block_size, initial_step, step_shrink }
+}
+
+///|
+/// Fisher-Yates shuffle of Int32 array
+fn shuffle_indices(n : Int32, rng : RNG) -> Array[Int32] {
+  let idx : Array[Int32] = []
+  for i in 0..<n { idx.push(i) }
+  // 简化版：用随机位置交换
+  let arr : Array[Int32] = []
+  for i in 0..<n { arr.push(i) }
+  for i in 0..<n {
+    let j = (RNG::next(rng) * n.to_double()).to_int()
+    let tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+  }
+  arr
+}
+
+///|
+pub fn stochastic_block_cd(
+  config : SBCDConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+  let mut step = config.initial_step
+  let bs = if config.block_size > 0 { config.block_size } else { 1 }
+
+  while evaluations < max_evals {
+    // ① 随机分块
+    let order = shuffle_indices(dim, rng)
+    let n_blocks = (dim + bs - 1) / bs
+
+    let mut found_improvement = false
+
+    for bi in 0..<n_blocks {
+      let start = bi * bs
+      let end = if (start + bs) > dim { dim } else { start + bs }
+
+      for pos in start..<end {
+        let d = order[pos]
+
+        // 正方向
+        let x_plus : Array[Double] = []
+        for dd in 0..<dim { x_plus.push(x[dd]) }
+        x_plus[d] = bounds.clamp(x[d] + step)
+        if evaluations >= max_evals { break }
+        let f_plus = evaluate(f, x_plus)
+        evaluations = evaluations + 1
+        if f_plus < fx {
+          x = x_plus; fx = f_plus; found_improvement = true; continue
+        }
+
+        // 负方向
+        let x_minus : Array[Double] = []
+        for dd in 0..<dim { x_minus.push(x[dd]) }
+        x_minus[d] = bounds.clamp(x[d] - step)
+        if evaluations >= max_evals { break }
+        let f_minus = evaluate(f, x_minus)
+        evaluations = evaluations + 1
+        if f_minus < fx {
+          x = x_minus; fx = f_minus; found_improvement = true
+        }
+      }
+      if evaluations >= max_evals { break }
+    }
+
+    // ② 未改进 → 缩小步长；太小就重跳（重跳需要预算守卫）
+    if !found_improvement {
+      step = step * config.step_shrink
+      if step < 1.0e-10 && evaluations + 1 < max_evals {
+        x = random_solution(dim, bounds, rng)
+        fx = evaluate(f, x)
+        evaluations = evaluations + 1
+        step = config.initial_step
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Finite-Difference Momentum Descent (FDMD) =====
+//
+// 全新机制：有限差分数值梯度 + 重球动量（Heavy Ball）。
+// 所有现有算法都是纯梯度无方法（无方向记忆）；FDMD 是第一个带"惯性"的。
+//
+// 核心：不仅用当前梯度方向，还保留上一次的更新方向做加权平均。
+//   v_{k+1} = μ·v_k + η·∇f(x_k)       (动量累积)
+//   x_{k+1} = x_k - v_{k+1}            (带动量更新)
+//
+// μ=0 时退化为纯 GD；μ 越大惯性越强，适合 ill-conditioned 问题（如 Rosenbrock）。
+
+///|
+pub struct FDMDConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  learning_rate : Double   // η，学习率
+  momentum : Double         // μ，动量系数 [0, 0.99]
+  grad_eps : Double         // 有限差分步长
+}
+
+///|
+pub fn make_fdmd_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  learning_rate : Double,
+  momentum : Double,
+  grad_eps : Double,
+) -> FDMDConfig {
+  FDMDConfig::{ max_evaluations, dimension, bounds, learning_rate, momentum, grad_eps }
+}
+
+///|
+pub fn finite_difference_momentum(
+  config : FDMDConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x)
+  let mut evaluations = 1
+
+  // 动量累积量 v，初始全零
+  let velocity : Array[Double] = []
+  for _d in 0..<dim { velocity.push(0.0) }
+
+  while evaluations < max_evals {
+    // 预算守卫：确保能负担梯度计算 + 1 次候选评估
+    if evaluations + dim + 1 > max_evals { break }
+
+    // ① 有限差分近似梯度（O(d) evaluations）
+    let g = approx_gradient(f, x, fx, dim, config.grad_eps, bounds)
+    evaluations = evaluations + dim
+    if evaluations >= max_evals { break }
+
+    // ② 动量累积 v = μ·v + η·g
+    let lr = config.learning_rate
+    let mu = config.momentum
+    for d in 0..<dim {
+      velocity[d] = mu * velocity[d] + lr * g[d]
+    }
+
+    // ③ 更新 x = x - v（梯度下降，v 已经乘了 η）
+    let x_new : Array[Double] = []
+    for d in 0..<dim {
+      x_new.push(bounds.clamp(x[d] - velocity[d]))
+    }
+    if evaluations >= max_evals { break }
+    let f_new = evaluate(f, x_new)
+    evaluations = evaluations + 1
+
+    if f_new < fx {
+      x = x_new
+      fx = f_new
+    } else {
+      // 没改进 → 衰减学习率，抑制动量
+      // 把动量重置（避免越滚越快的坏方向）
+      for d in 0..<dim { velocity[d] = 0.0 }
+    }
+  }
+
+  OptimizationResult::{ best_solution: x, best_value: fx, evaluations }
+}
+
+
+// ===== Adaptive Barrier Search (ABS) =====
+//
+// 全新机制：构造带 barrier 项的增广目标
+//   f_barrier(x) = f(x) + λ · Σ 1/(x[d]-lb[d]) + 1/(ub[d]-x[d])
+//
+// 这样解会被"推离"bounds（避免直接 clip 导致信息丢失），但 λ 太大时
+// 又会完全看不到原始 f 的信号。ABS 动态调整 λ：
+//   - 当前解距 bounds 太近 → λ 增大（推远）
+//   - 解远离 bounds → λ 减小（让 f 主导）
+//
+// 与所有现有算法的根本区别：现有算法在 bounds 处做**硬 clip**，
+// 这会丢失边界梯度信息；ABS 做**软约束**，在边界保持信号。
+
+///|
+pub struct ABSConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_lambda : Double
+  step_size : Double
+  lambda_grow : Double      // 每次增长倍数
+  lambda_shrink : Double    // 每次衰减倍数
+}
+
+///|
+pub fn make_abs_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_lambda : Double,
+  step_size : Double,
+  lambda_grow : Double,
+  lambda_shrink : Double,
+) -> ABSConfig {
+  ABSConfig::{ max_evaluations, dimension, bounds, initial_lambda, step_size, lambda_grow, lambda_shrink }
+}
+
+///|
+fn barrier_term(x : Array[Double], bounds : Bounds) -> Double {
+  let mut sum = 0.0
+  for d in 0..<x.length() {
+    let dist_lo = x[d] - bounds.min + 1.0e-10
+    let dist_hi = bounds.max - x[d] + 1.0e-10
+    sum = sum + 1.0 / dist_lo + 1.0 / dist_hi
+  }
+  sum
+}
+
+///|
+pub fn adaptive_barrier_search(
+  config : ABSConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let mut x_best = random_solution(dim, bounds, rng)
+  let mut f_best = evaluate(f, x_best)
+  let mut evaluations = 1
+  let mut lambda = config.initial_lambda
+  let mut step = config.step_size
+
+  while evaluations < max_evals {
+    // ① 计算增广目标 f_aug(x) = f(x) + λ·barrier(x)
+    let b_best = barrier_term(x_best, bounds)
+    let mut f_aug_best = f_best + lambda * b_best
+
+    // ② 生成候选（全维高斯扰动）
+    let cand : Array[Double] = []
+    for d in 0..<dim {
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      cand.push(bounds.clamp(x_best[d] + step * gauss))
+    }
+    if evaluations >= max_evals { break }
+    let f_cand_raw = evaluate(f, cand)
+    evaluations = evaluations + 1
+    let b_cand = barrier_term(cand, bounds)
+    let f_aug_cand = f_cand_raw + lambda * b_cand
+
+    // ③ 接受准则：看增广目标是否更好（兼顾原目标和边界距离）
+    if f_aug_cand < f_aug_best {
+      x_best = cand
+      f_best = f_cand_raw
+      f_aug_best = f_aug_cand
+      step = step * 1.2
+    } else {
+      step = step * 0.5
+    }
+
+    // ④ 动态调整 λ
+    let min_dist = 0.05 * (bounds.max - bounds.min)
+    let too_close = b_best > dim.to_double() / min_dist    // 任何维度接近 bound
+    if too_close {
+      lambda = lambda * config.lambda_grow    // 增大约束，把解推远
+    } else if b_best < dim.to_double() * 0.01 {
+      lambda = lambda * config.lambda_shrink  // 衰减约束，让 f 主导
+    }
+
+    // ⑤ λ 极端值保护
+    if lambda < 1.0e-8 { lambda = 1.0e-8 }
+    if lambda > 1.0e10 { lambda = 1.0e10 }
+  }
+
+  OptimizationResult::{ best_solution: x_best, best_value: f_best, evaluations }
+}
+
+
+// ===== Random Embedding Descent (RED) =====
+//
+// 【核心机制】在随机低维子空间 R^k 中优化，再映射回 R^d。
+//  所有 407 个现有算法都在全 d 维搜索，RED 是第一个真正降维搜索。
+//
+// 【流程】
+//   1. 构造投影矩阵 P ∈ R^(d×k)，列向量是归一化高斯随机向量（JL 引理）
+//   2. 外层循环：
+//      a. 把 x_best 投影到 R^k: z = P^T x_best
+//      b. 内层循环：在 R^k 中做坐标下降（±step 试探）
+//      c. 每接受改进就映射回全空间更新 x_best
+//      d. 内层收敛（step 太小）或预算用完就退出
+//   3. 外层 stagnation 太多 → 换投影矩阵 P + 可选重跳
+
+///|
+pub struct REDConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  subspace_dim : Int32
+  initial_step : Double
+  step_shrink : Double
+}
+
+///|
+pub fn make_red_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  subspace_dim : Int32,
+  initial_step : Double,
+  step_shrink : Double,
+) -> REDConfig {
+  REDConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, subspace_dim, initial_step, step_shrink }
+}
+
+///|
+pub fn random_embedding_descent(
+  config : REDConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let max_evals = config.max_evaluations
+  let bounds = config.bounds
+
+  // build.md 强制前置守卫
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let k_raw = if config.subspace_dim > dim { dim } else { config.subspace_dim }
+  let k_eff = if k_raw <= 0 { 1 } else { k_raw }
+
+  let current_rng = rng
+
+  // ① 入口 evaluate
+  let mut evaluations : Int32 = 0
+  let mut x_best = random_solution(dim, bounds, current_rng)
+  let mut fx_best = evaluate(f, x_best)
+  evaluations = evaluations + 1
+
+  let mut proj = build_projection_matrix(dim, k_eff, current_rng)
+  let mut step = config.initial_step
+  let mut stagnation = 0
+  let max_stag = 10
+
+  while evaluations < max_evals {
+    // a. 投影 x_best 到 k 维
+    let z : Array[Double] = []
+    for j in 0..<k_eff {
+      let mut c = 0.0
+      for i in 0..<dim { c = c + proj[i][j] * x_best[i] }
+      z.push(c)
+    }
+
+    // b. 内层：在 R^k 中逐维试探
+    let mut improved_outer = false
+
+    while evaluations < max_evals {
+      let mut improved_inner = false
+
+      for j in 0..<k_eff {
+        // 试探 +step
+        let zp : Array[Double] = []
+        for jj in 0..<k_eff { zp.push(z[jj]) }
+        zp[j] = zp[j] + step
+
+        let xp = project_back(dim, k_eff, proj, bounds, zp)
+
+        // ② evaluate 守卫：投影空间内每步
+        if evaluations + 1 >= max_evals { break }
+        let fp = evaluate(f, xp)
+        evaluations = evaluations + 1
+
+        if fp < fx_best {
+          x_best = xp
+          fx_best = fp
+          // 更新 z（新的 x_best 在当前投影下的坐标）
+          for jj in 0..<k_eff {
+            let mut c = 0.0
+            for ii in 0..<dim { c = c + proj[ii][jj] * x_best[ii] }
+            z[jj] = c
+          }
+          improved_inner = true
+          improved_outer = true
+          break  // 找到一个改进就重新开始内层循环
+        }
+
+        // 试探 -step
+        let zm : Array[Double] = []
+        for jj in 0..<k_eff { zm.push(z[jj]) }
+        zm[j] = zm[j] - step
+
+        let xm = project_back(dim, k_eff, proj, bounds, zm)
+
+        if evaluations + 1 >= max_evals { break }
+        let fm = evaluate(f, xm)
+        evaluations = evaluations + 1
+
+        if fm < fx_best {
+          x_best = xm
+          fx_best = fm
+          for jj in 0..<k_eff {
+            let mut c = 0.0
+            for ii in 0..<dim { c = c + proj[ii][jj] * x_best[ii] }
+            z[jj] = c
+          }
+          improved_inner = true
+          improved_outer = true
+          break
+        }
+
+        if evaluations >= max_evals { break }
+      }
+
+      if !improved_inner {
+        // 所有 k 维都没改进 → 缩小步长
+        step = step * config.step_shrink
+        if step < 1.0e-10 { break }  // 内层收敛
+      }
+    }
+
+    // c. 外层停滞跟踪
+    if improved_outer {
+      stagnation = 0
+    } else {
+      stagnation = stagnation + 1
+    }
+
+    // d. 重投影或重跳
+    if stagnation > max_stag {
+      // ③ evaluate 守卫：restart
+      if evaluations + 1 < max_evals {
+        proj = build_projection_matrix(dim, k_eff, current_rng)
+        let new_x = random_solution(dim, bounds, current_rng)
+        let f_new = evaluate(f, new_x)
+        evaluations = evaluations + 1
+        if f_new < fx_best {
+          x_best = new_x
+          fx_best = f_new
+        }
+        stagnation = 0
+        step = config.initial_step
+      } else {
+        break
+      }
+    }
+
+    if evaluations >= max_evals { break }
+  }
+
+  OptimizationResult::{ best_solution: x_best, best_value: fx_best, evaluations }
+}
+
+
+/// 构造随机投影矩阵 P ∈ R^(dim × k)
+/// 每列是独立高斯随机向量归一化到单位长度（Johnson-Lindenstrauss 标准构造）
+fn build_projection_matrix(dim : Int32, k : Int32, rng : RNG) -> Array[Array[Double]] {
+  let p : Array[Array[Double]] = []
+  for _i in 0..<dim {
+    let row : Array[Double] = []
+    for _j in 0..<k { row.push(0.0) }
+    p.push(row)
+  }
+  for j in 0..<k {
+    let mut norm_sq = 0.0
+    for i in 0..<dim {
+      let u1 = RNG::next(rng)
+      let u2 = RNG::next(rng)
+      let gauss = box_muller(u1, u2)
+      p[i][j] = gauss
+      norm_sq = norm_sq + gauss * gauss
+    }
+    let norm = norm_sq.sqrt()
+    if norm > 1.0e-15 {
+      for i in 0..<dim { p[i][j] = p[i][j] / norm }
+    } else {
+      p[0][j] = 1.0
+      for i in 1..<dim { p[i][j] = 0.0 }
+    }
+  }
+  p
+}
+
+
+/// z ∈ R^k → x ∈ R^d，x[i] = sum_j P[i][j]*z[j]，再 clamp
+fn project_back(dim : Int32, k : Int32, proj : Array[Array[Double]], bounds : Bounds, z : Array[Double]) -> Array[Double] {
+  let x : Array[Double] = []
+  for i in 0..<dim {
+    let mut v = 0.0
+    for j in 0..<k { v = v + proj[i][j] * z[j] }
+    if v < bounds.min { v = bounds.min }
+    if v > bounds.max { v = bounds.max }
+    x.push(v)
+  }
+  x
+}
+
+// ===== 第四批：Weighted Direction Aggregation (WDA) =====
+// 核心机制：同时试探 k 个随机方向，用"改进率"加权聚合出经验方向，
+// 再沿经验方向做 Armijo 线搜索。区别于 RDLS（单方向+线搜索）和
+// FDMD（全维有限差分梯度），WDA 用多方向试探 + 函数值差异做方向估计。
+
+///|
+pub struct WDAConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  num_directions : Int32
+  probe_step : Double
+  initial_step : Double
+  shrink_rate : Double
+}
+
+///|
+pub fn make_wda_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  num_dir : Int32,
+  probe_step : Double,
+  initial_step : Double,
+  shrink_rate : Double,
+) -> WDAConfig {
+  WDAConfig::{ max_evaluations: max_evals, dimension: dim, bounds: b, num_directions: num_dir, probe_step, initial_step, shrink_rate, }
+}
+
+///|
+pub fn weighted_direction_aggregation(
+  config : WDAConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  // Phase 0 Q3 前置守卫
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+  }
+
+  let span = bounds.max - bounds.min
+  let k_eff = if config.num_directions <= 0 { 3 } else { if config.num_directions > dim { dim } else { config.num_directions } }
+  let probe_step_actual = span * config.probe_step  // 试探步长（相对 span）
+  let min_alpha = span * 1.0e-12
+
+  let current_rng = rng
+  let mut x : Array[Double] = random_solution(dim, bounds, current_rng)
+  let mut evaluations = 1
+  let mut fx = evaluate(f, x)  // evaluate 守卫 1：入口初始解
+  let best_pos : Array[Double] = []
+  for _i in 0..<dim { best_pos.push(x[_i]) }
+  let mut best_val = fx
+
+  let mut restart_count = 0
+  while evaluations + k_eff + 1 <= max_evals {  // evaluate 守卫 2：k 次方向试探 + 后续成本
+    // 1. 生成 k_eff 个随机高斯方向，归一化
+    let dirs : Array[Array[Double]] = []
+    for _j in 0..<k_eff {
+      let d : Array[Double] = []
+      let mut nsq = 0.0
+      for _i in 0..<dim {
+        let v = box_muller(RNG::next(current_rng), RNG::next(current_rng))
+        d.push(v)
+        nsq = nsq + v * v
+      }
+      let inv = if nsq > 1.0e-30 { 1.0 / nsq.sqrt() } else { 0.0 }
+      for _i in 0..<dim { d[_i] = d[_i] * inv }
+      dirs.push(d)
+    }
+
+    // 2. 沿每个方向做试探（probe_step_actual 步长），记录改进率
+    let weights : Array[Double] = []
+    let mut best_f_delta = 0.0  // 最大改进量
+    let mut has_improvement = false
+    for _j in 0..<k_eff {
+      if evaluations + 1 > max_evals { break }  // evaluate 守卫 2a：每个试探
+      let d = dirs[_j]
+      let x_probe : Array[Double] = []
+      for _i in 0..<dim {
+        let v = x[_i] + probe_step_actual * d[_i]
+        if v < bounds.min { x_probe.push(bounds.min) } else if v > bounds.max { x_probe.push(bounds.max) } else { x_probe.push(v) }
+      }
+      let f_probe = evaluate(f, x_probe)
+      evaluations = evaluations + 1
+      let delta = fx - f_probe  // 正值 = 改进
+      let w = if delta > 0.0 { delta / probe_step_actual } else { 0.0 }  // 改进率
+      weights.push(w)
+      if delta > best_f_delta { best_f_delta = delta; has_improvement = true }
+    }
+
+    // 如果没有改进方向 → restart
+    if !has_improvement {
+      restart_count = restart_count + 1
+      if evaluations + 1 > max_evals { break }
+      x = random_solution(dim, bounds, current_rng)
+      fx = evaluate(f, x)
+      evaluations = evaluations + 1
+      if fx < best_val {
+        best_val = fx
+        for _i in 0..<dim { best_pos[_i] = x[_i] }
+      }
+      if restart_count > 10 { break }
+      continue
+    }
+
+    // 3. 加权聚合出经验方向 d_combo = Σ w_j * d_j / Σ w_j
+    let mut w_sum = 0.0
+    for _j in 0..<weights.length() { w_sum = w_sum + weights[_j] }
+    if w_sum < 1.0e-30 {
+      restart_count = restart_count + 1
+      continue
+    }
+    let d_combo : Array[Double] = []
+    for _i in 0..<dim {
+      let mut v = 0.0
+      for _j in 0..<weights.length() { v = v + weights[_j] * dirs[_j][_i] }
+      d_combo.push(v / w_sum)
+    }
+
+    // 归一化 d_combo
+    let mut dnorm = 0.0
+    for _i in 0..<dim { dnorm = dnorm + d_combo[_i] * d_combo[_i] }
+    dnorm = dnorm.sqrt()
+    if dnorm < 1.0e-24 {
+      restart_count = restart_count + 1
+      continue
+    }
+
+    // 4. Armijo backtracking 线搜索
+    let mut alpha = config.initial_step
+    let mut accepted = false
+    let mut tries = 0
+    let max_tries = 20
+    while tries < max_tries && alpha > min_alpha && evaluations + 1 <= max_evals {  // evaluate 守卫 3：线搜索每次试探
+      let x_try : Array[Double] = []
+      for _i in 0..<dim {
+        let v = x[_i] + alpha / dnorm * d_combo[_i]
+        if v < bounds.min { x_try.push(bounds.min) } else if v > bounds.max { x_try.push(bounds.max) } else { x_try.push(v) }
+      }
+      let f_try = evaluate(f, x_try)
+      evaluations = evaluations + 1
+      if f_try < fx {
+        x = x_try
+        fx = f_try
+        accepted = true
+        break
+      }
+      alpha = alpha * config.shrink_rate
+      tries = tries + 1
+    }
+
+    if !accepted {
+      restart_count = restart_count + 1
+      if evaluations + 1 > max_evals { break }
+      x = random_solution(dim, bounds, current_rng)
+      fx = evaluate(f, x)
+      evaluations = evaluations + 1
+    } else {
+      restart_count = 0
+    }
+
+    if fx < best_val {
+      best_val = fx
+      for _i in 0..<dim { best_pos[_i] = x[_i] }
+    }
+  }
+
+  if best_pos.length() != dim {
+    for _i in 0..<dim { best_pos.push(x[_i]) }
+    best_val = fx
+  }
+
+  OptimizationResult::{ best_solution: best_pos, best_value: best_val, evaluations, }
+}

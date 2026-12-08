@@ -2587,6 +2587,113 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       psocf(make_psocf_config(e, d, b, 30, 0.72, 2.0, 2.0, 0.3), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "RLS",
+    run: (e, d, b, r, f) => {
+      rls(make_rls_config(e, d, b, 1.0, 0.995), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Metropolis",
+    run: (e, d, b, r, f) => {
+      metropolis(make_metropolis_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Random Walk",
+    run: (e, d, b, r, f) => {
+      random_walk(make_random_walk_config(e, d, b, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Coordinate Descent",
+    run: (e, d, b, r, f) => {
+      coordinate_descent(make_coordinate_descent_config(e, d, b, 0.5, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Pattern Search",
+    run: (e, d, b, r, f) => {
+      pattern_search(make_pattern_search_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DDS",
+    run: (e, d, b, r, f) => {
+      dds(make_dds_config(e, d, b, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "First-Improvement HC",
+    run: (e, d, b, r, f) => {
+      first_improvement_hc(make_first_improvement_hc_config(e, d, b, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Multi-Start LS",
+    run: (e, d, b, r, f) => {
+      multi_start_ls(make_multi_start_ls_config(e, d, b, 5, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Gaussian Search",
+    run: (e, d, b, r, f) => {
+      adaptive_gaussian_search(make_ags_config(e, d, b, 1.0, 2.0, 10), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Random Direction LS",
+    run: (e, d, b, r, f) => {
+      random_direction_line_search(make_rdls_config(e, d, b, 1.0, 0.5, 1.0e-6), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Trust Region Reflective",
+    run: (e, d, b, r, f) => {
+      trust_region_reflective(make_trr_config(e, d, b, 1.0, 1.0e-5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Opposition-Based Search",
+    run: (e, d, b, r, f) => {
+      opposition_based_search(make_obs_config(e, d, b, 0.25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Stochastic Block CD",
+    run: (e, d, b, r, f) => {
+      let bs = if d >= 4 { 2 } else { 1 }
+      stochastic_block_cd(make_sbcd_config(e, d, b, bs, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "FD Momentum Descent",
+    run: (e, d, b, r, f) => {
+      finite_difference_momentum(make_fdmd_config(e, d, b, 0.1, 0.9, 1.0e-4), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Barrier Search",
+    run: (e, d, b, r, f) => {
+      adaptive_barrier_search(make_abs_config(e, d, b, 1.0, 0.5, 2.0, 0.5), f, r)
+    },
+  })
+  // ===== 第四批：Random Embedding Descent =====
+  entries.push(AlgoEntry::{
+    name: "Random Embedding Descent",
+    run: (e, d, b, r, f) => {
+      let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
+      random_embedding_descent(make_red_config(e, d, b, k, 1.0, 0.5), f, r)
+    },
+  })
+  // ===== 第五批：Weighted Direction Aggregation =====
+  entries.push(AlgoEntry::{
+    name: "Weighted Direction Aggregation",
+    run: (e, d, b, r, f) => {
+      let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
+      weighted_direction_aggregation(make_wda_config(e, d, b, k, 0.01, 1.0, 0.5), f, r)
+    },
+  })
   entries
 }
 
