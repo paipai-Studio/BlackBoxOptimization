@@ -47037,3 +47037,227 @@ pub fn simulated_kalman_filter_optimization(
     evaluations,
   }
 }
+
+// ===== PFO: particle filter optimization (SIR) =====
+
+///|
+pub struct PfoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+}
+
+///|
+pub fn make_pfo_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  pop_sz : Int32,
+) -> PfoConfig {
+  PfoConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    population_size: pop_sz,
+  }
+}
+
+///|
+fn pfo_clip(v : Double, b : Bounds) -> Double {
+  let lo = if v < b.min { b.min } else { v }
+  if lo > b.max {
+    b.max
+  } else {
+    lo
+  }
+}
+
+///|
+/// Particle Filter Optimization (sequential-importance-resampling variant) —
+/// the library's only **particle-weight-domain** optimizer: selection
+/// pressure lives in continuous importance weights, not in distribution
+/// parameters (EDA family) or fitness ranks. Every generation:
+///   * move — each particle draws a roulette-selected weight leader g (weak
+///     particles are almost never chosen, strong ones are frequently
+///     followed) and applies cand = x_i + pull·(x_g−x_i) + 0.35·(x_a−x_b) +
+///     Gaussian jitter with σ = 0.12·span·e^{-t/1500};
+///   * reweight — likelihoods l_i ∝ exp(−(f_i−f_best)/T) with
+///     T = 0.08·(1+|f_best|)·e^{-t/1500}, smoothed w ← (w + l)/2 and
+///     normalized, so weight mass migrates continuously toward promising
+///     regions;
+///   * resample — the effective sample size ESS = 1/Σw² is the degeneracy
+///     diagnostic: when ESS < N/2 (or after 40 stalled generations, which
+///     also triples the jitter for one sweep) systematic resampling with a
+///     random-start pointer copies strong particles, drops weak ones, resets
+///     all weights to 1/N and adds a 50%-probability 0.04·span jitter to
+///     every copy (fitness inherited until the copy re-moves next round).
+/// All schedule terms depend only on evaluations already spent, so a larger
+/// budget is a strict continuation and the historical best is monotone.
+pub fn particle_filter_optimization(
+  config : PfoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let current_rng = rng
+  let span = bounds.max - bounds.min
+  let pop_size = if config.population_size < 8 {
+    8
+  } else {
+    config.population_size
+  }
+  let mut evaluations = 0
+
+  let pos : Array[Array[Double]] = []
+  let fits : Array[Double] = []
+  let weights : Array[Double] = []
+  let mut best_pos : Array[Double] = []
+  let mut best_val = 1.0e300
+  for _i in 0..<pop_size {
+    let x = random_solution(dim, bounds, current_rng)
+    let fv = evaluate(f, x)
+    evaluations = evaluations + 1
+    pos.push(x)
+    fits.push(fv)
+    weights.push(1.0 / pop_size.to_double())
+    if fv < best_val {
+      best_val = fv
+      best_pos = []
+      for d in 0..<dim {
+        best_pos.push(x[d])
+      }
+    }
+  }
+
+  let mut stall = 0
+  while evaluations < max_evals {
+    let decay = @math.exp(0.0 - evaluations.to_double() / 1500.0)
+    let jitter_base = 0.12 * span * decay
+    let jitter_sd = if jitter_base < 1.0e-5 * span {
+      1.0e-5 * span
+    } else {
+      jitter_base
+    }
+    let pull = 0.55 * decay + 0.15
+    let hard_stall = stall >= 40
+    stall = stall + 1
+    // move stage: one evaluation per particle
+    for i in 0..<pop_size {
+      if evaluations + 1 > max_evals {
+        break
+      }
+      // roulette leader over the importance weights
+      let r = RNG::next(current_rng)
+      let mut g = 0
+      let mut acc = weights[0]
+      while acc < r && g < pop_size - 1 {
+        g = g + 1
+        acc = acc + weights[g]
+      }
+      let a = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
+        pop_size
+      let mut b = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
+        pop_size
+      if b == a {
+        b = (b + 1) % pop_size
+      }
+      let cand : Array[Double] = []
+      for d in 0..<dim {
+        let u1 = RNG::next(current_rng)
+        let u2 = RNG::next(current_rng)
+        let z = box_muller(u1, u2)
+        let v = pos[i][d] +
+          pull * (pos[g][d] - pos[i][d]) +
+          0.35 * (pos[a][d] - pos[b][d]) +
+          z * jitter_sd
+        cand.push(pfo_clip(v, bounds))
+      }
+      let fc = evaluate(f, cand)
+      evaluations = evaluations + 1
+      if fc < fits[i] {
+        pos[i] = cand
+        fits[i] = fc
+        if fc < best_val {
+          best_val = fc
+          best_pos = []
+          for d in 0..<dim {
+            best_pos.push(cand[d])
+          }
+          stall = 0
+        }
+      }
+    }
+    // reweight stage: likelihood in the temperature-graded f domain
+    let temp = 0.08 * (abs_val(best_val) + 1.0) * decay + 1.0e-12
+    let likes : Array[Double] = []
+    let mut sum_l = 0.0
+    for i in 0..<pop_size {
+      let l = @math.exp(0.0 - (fits[i] - best_val) / temp)
+      likes.push(l)
+      sum_l = sum_l + l
+    }
+    if sum_l > 0.0 {
+      for i in 0..<pop_size {
+        weights[i] = 0.5 * weights[i] + 0.5 * (likes[i] / sum_l)
+      }
+    }
+    let mut sum_w = 0.0
+    for i in 0..<pop_size {
+      sum_w = sum_w + weights[i]
+    }
+    if sum_w > 0.0 {
+      for i in 0..<pop_size {
+        weights[i] = weights[i] / sum_w
+      }
+    }
+    // resample stage: ESS degeneracy diagnostic (or hard stall) triggers SIR
+    let mut sq = 0.0
+    for i in 0..<pop_size {
+      sq = sq + weights[i] * weights[i]
+    }
+    let ess = 1.0 / (sq + 1.0e-300)
+    if ess < 0.5 * pop_size.to_double() || hard_stall {
+      // systematic resampling with a random-start pointer
+      let r0 = RNG::next(current_rng) / pop_size.to_double()
+      let new_pos : Array[Array[Double]] = []
+      let new_fits : Array[Double] = []
+      let mut src = 0
+      let mut cum = weights[0]
+      for k in 0..<pop_size {
+        let ptr = r0 + k.to_double() / pop_size.to_double()
+        while cum < ptr && src < pop_size - 1 {
+          src = src + 1
+          cum = cum + weights[src]
+        }
+        let jx = if RNG::next(current_rng) < 0.5 {
+          0.04 * span * decay
+        } else {
+          0.0
+        }
+        let child : Array[Double] = []
+        for d in 0..<dim {
+          let u1 = RNG::next(current_rng)
+          let u2 = RNG::next(current_rng)
+          let z = box_muller(u1, u2)
+          child.push(pfo_clip(pos[src][d] + z * jx, bounds))
+        }
+        new_pos.push(child)
+        new_fits.push(fits[src])
+      }
+      for i in 0..<pop_size {
+        pos[i] = new_pos[i]
+        fits[i] = new_fits[i]
+        weights[i] = 1.0 / pop_size.to_double()
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
