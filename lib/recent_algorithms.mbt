@@ -46658,3 +46658,382 @@ pub fn differential_grouping_decomposition(
     evaluations,
   }
 }
+
+// ===== COS: chaos optimization search (1997) =====
+
+///|
+pub struct CosConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+}
+
+///|
+pub fn make_cos_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  pop_sz : Int32,
+) -> CosConfig {
+  CosConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    population_size: pop_sz,
+  }
+}
+
+///|
+fn chaos_clip(v : Double, b : Bounds) -> Double {
+  let lo = if v < b.min { b.min } else { v }
+  if lo > b.max {
+    b.max
+  } else {
+    lo
+  }
+}
+
+///|
+/// Deterministic re-entry for a degenerating logistic orbit: bounded in
+/// [0.29, 0.43], safely clear of the map's fixed points and endpoints.
+fn chaos_reseed(idx : Int32, tick : Int32) -> Double {
+  0.36 +
+  0.07 * @math.sin(0.6180339887 * idx.to_double() + 0.037 * tick.to_double())
+}
+
+///|
+/// One logistic-map step c -> 4c(1-c); degenerate round-off states (collapse
+/// onto 0/1 or the unstable fixed point 0.5) are deterministically re-seeded
+/// back into the chaotic band.
+fn chaos_map_step(c : Double, idx : Int32, tick : Int32) -> Double {
+  let x = 4.0 * c * (1.0 - c)
+  if x < 1.0e-10 || x > 1.0 - 1.0e-10 || abs_val(x - 0.5) < 1.0e-10 {
+    chaos_reseed(idx, tick)
+  } else {
+    x
+  }
+}
+
+///|
+/// Chaos Optimization Algorithm (Li & Yang 1997; Tang, Liu & Zhang 1998) —
+/// the library's only **deterministically chaotic, non-random** search
+/// engine. Each of the `population_size` orbits carries an independent
+/// per-dimension logistic state `c = 4c(1-c)` (initial values folded into
+/// the safe band [0.29, 0.43] by golden-ratio sine offsets and
+/// de-synchronized across orbits and dimensions; the shared RNG only seeds
+/// the common phase, so a given seed reproduces the whole trajectory
+/// exactly). Random sampling is replaced by **chaotic carrier iteration**:
+///   * coarse sweep (first 20·pop evaluations) — carrier `y = 2c - 1 ∈
+///     [-1,1]^d` maps each orbit across the full box (x = center + 0.5·span·y);
+///     the logistic orbit's ergodicity yields quasi-uniform, low-collision
+///     coverage that plain RNG sampling does not guarantee;
+///   * chaotic refinement — carrier iteration around the historical best
+///     with radius 0.45·span·e^{-t/1200} (floor 1e-5·span); ergodic coverage
+///     of a shrinking neighborhood replaces Gaussian jitter, and a stall of
+///     40·pop evaluations re-expands the radius ×4 for one fresh sweep.
+/// All schedule decisions depend only on evaluations already spent, so a
+/// larger budget is a strict continuation and the historical best is
+/// monotone.
+pub fn chaos_optimization_search(
+  config : CosConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let current_rng = rng
+  let span = bounds.max - bounds.min
+  let center = 0.5 * (bounds.min + bounds.max)
+  let pop_size = if config.population_size < 8 {
+    8
+  } else {
+    config.population_size
+  }
+  let coarse_budget = 20 * pop_size
+  let mut evaluations = 0
+
+  // per-orbit, per-dimension logistic states; the RNG only seeds the common
+  // phase, golden-ratio sine folding keeps every initial value in [0.29, 0.43]
+  let phase = 7.9 * RNG::next(current_rng)
+  let chaos : Array[Array[Double]] = []
+  for i in 0..<pop_size {
+    let row : Array[Double] = []
+    for d in 0..<dim {
+      let idx = i * dim + d
+      row.push(0.36 + 0.07 * @math.sin(0.6180339887 * idx.to_double() + phase))
+    }
+    chaos.push(row)
+  }
+
+  // initial pass: first carrier sample of every orbit
+  let mut best_pos : Array[Double] = []
+  let mut best_val = 1.0e300
+  for i in 0..<pop_size {
+    if evaluations + 1 > max_evals {
+      break
+    }
+    let x : Array[Double] = []
+    for d in 0..<dim {
+      x.push(
+        chaos_clip(center + (2.0 * chaos[i][d] - 1.0) * 0.5 * span, bounds),
+      )
+    }
+    let fv = evaluate(f, x)
+    evaluations = evaluations + 1
+    if fv < best_val {
+      best_val = fv
+      best_pos = []
+      for d in 0..<dim {
+        best_pos.push(x[d])
+      }
+    }
+  }
+
+  let mut stall = 0
+  while evaluations < max_evals {
+    // advance every orbit's logistic state once per round
+    for i in 0..<pop_size {
+      for d in 0..<dim {
+        let idx = i * dim + d
+        chaos[i][d] = chaos_map_step(chaos[i][d], idx, evaluations)
+      }
+    }
+    let coarse = evaluations < coarse_budget
+    let base = 0.45 * @math.exp(0.0 - evaluations.to_double() / 1200.0)
+    let expanded = base * (if stall >= 40 * pop_size { 4.0 } else { 1.0 })
+    let fine_radius = if expanded < 1.0e-5 { 1.0e-5 } else { expanded }
+    stall = stall + pop_size
+    for i in 0..<pop_size {
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let x : Array[Double] = []
+      for d in 0..<dim {
+        let y = 2.0 * chaos[i][d] - 1.0
+        let v = if coarse {
+          center + y * 0.5 * span
+        } else {
+          best_pos[d] + y * fine_radius * span
+        }
+        x.push(chaos_clip(v, bounds))
+      }
+      let fv = evaluate(f, x)
+      evaluations = evaluations + 1
+      if fv < best_val {
+        best_val = fv
+        best_pos = []
+        for d in 0..<dim {
+          best_pos.push(x[d])
+        }
+        stall = 0
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}
+
+// ===== SKF: simulated Kalman filter optimization (2015) =====
+
+///|
+pub struct SkfConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  population_size : Int32
+}
+
+///|
+pub fn make_skf_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  pop_sz : Int32,
+) -> SkfConfig {
+  SkfConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    population_size: pop_sz,
+  }
+}
+
+///|
+fn skf_clip(v : Double, b : Bounds) -> Double {
+  let lo = if v < b.min { b.min } else { v }
+  if lo > b.max {
+    b.max
+  } else {
+    lo
+  }
+}
+
+///|
+/// Simulated Kalman Filter optimization (Abd Hamid, Rahmat & Hashim 2015) —
+/// the library's only **state-estimator** optimizer: every agent maintains a
+/// scalar error covariance, and the step size is never hand-scheduled — it
+/// is **derived online from the covariance ratio**. Each iteration runs the
+/// three canonical Kalman stages:
+///   * predict — the static model keeps the estimate, the error covariance
+///     is inflated by decaying process noise Q = 0.08·span²·e^{-t/800}
+///     (rejected measurements additionally keep their inflated covariance,
+///     so uncertainty — and with it the gain — keeps growing until progress
+///     resumes);
+///   * measure — a noisy observation of a tournament reference (80% global
+///     best / 20% random peer, plus a 0.3 differential kick) with measurement
+///     variance R = 0.0324·span²·e^{-t/2400} is evaluated once, i.e. the
+///     measurement itself is a real evaluation;
+///   * update — the Kalman gain k = P/(P+R) blends the estimate toward the
+///     measurement (posterior P ← (1−k)·P on accepted innovations); the
+///     Riccati steady state k* ≈ √(Q/R)/(1+√(Q/R)) self-shrinks from 0.61
+///     toward 0.18 as Q decays faster than R — an adaptive gain with no
+///     explicit step schedule.
+/// A global stall of 50 generations resets every covariance to the wide
+/// prior (gain → 1, full-trust exploratory jumps). All schedule terms depend
+/// only on evaluations already spent, so a larger budget is a strict
+/// continuation and the historical best is monotone.
+pub fn simulated_kalman_filter_optimization(
+  config : SkfConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let current_rng = rng
+  let span = bounds.max - bounds.min
+  let pop_size = if config.population_size < 8 {
+    8
+  } else {
+    config.population_size
+  }
+  let init_p = span * span / 16.0
+  let mut evaluations = 0
+
+  let pos : Array[Array[Double]] = []
+  let fits : Array[Double] = []
+  let cov : Array[Double] = []
+  let mut best_pos : Array[Double] = []
+  let mut best_val = 1.0e300
+  for _i in 0..<pop_size {
+    let x = random_solution(dim, bounds, current_rng)
+    let fv = evaluate(f, x)
+    evaluations = evaluations + 1
+    pos.push(x)
+    fits.push(fv)
+    cov.push(init_p)
+    if fv < best_val {
+      best_val = fv
+      best_pos = []
+      for d in 0..<dim {
+        best_pos.push(x[d])
+      }
+    }
+  }
+
+  let mut stall = 0
+  while evaluations < max_evals {
+    // predict-stage noise schedules (absolute evaluation counts only)
+    let process_q = 0.08 *
+      span *
+      span *
+      @math.exp(0.0 - evaluations.to_double() / 800.0)
+    let meas_var = 0.0324 *
+      span *
+      span *
+      @math.exp(0.0 - evaluations.to_double() / 2400.0)
+    let reset = stall >= 100 * pop_size
+    stall = stall + 2 * pop_size
+    for i in 0..<pop_size {
+      if evaluations + 1 > max_evals {
+        break
+      }
+      // predict: inflate the error covariance by the process noise
+      let prior = if reset { init_p } else { cov[i] }
+      let p_pred = prior + process_q
+      // measure: noisy observation of a tournament reference + differential kick
+      let use_best = RNG::next(current_rng) < 0.8
+      let ref_pos : Array[Double] = []
+      if use_best {
+        for d in 0..<dim {
+          ref_pos.push(best_pos[d])
+        }
+      } else {
+        let ri = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
+          pop_size
+        for d in 0..<dim {
+          ref_pos.push(pos[ri][d])
+        }
+      }
+      let xa = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
+        pop_size
+      let mut xb = (RNG::next(current_rng) * pop_size.to_double()).to_int() %
+        pop_size
+      if xb == xa {
+        xb = (xb + 1) % pop_size
+      }
+      let noise_sd = meas_var.sqrt()
+      let m : Array[Double] = []
+      for d in 0..<dim {
+        let u1 = RNG::next(current_rng)
+        let u2 = RNG::next(current_rng)
+        let z = box_muller(u1, u2)
+        m.push(
+          skf_clip(
+            ref_pos[d] + 0.3 * (pos[xa][d] - pos[xb][d]) + z * noise_sd,
+            bounds,
+          ),
+        )
+      }
+      let fm = evaluate(f, m)
+      evaluations = evaluations + 1
+      // update: Kalman gain from the covariance ratio pulls toward measurement
+      let k = p_pred / (p_pred + meas_var)
+      let cand : Array[Double] = []
+      for d in 0..<dim {
+        cand.push(skf_clip(pos[i][d] + k * (m[d] - pos[i][d]), bounds))
+      }
+      let fc = if evaluations < max_evals {
+        let v = evaluate(f, cand)
+        evaluations = evaluations + 1
+        v
+      } else {
+        fm
+      }
+      if fc < fits[i] || fm < fits[i] {
+        if fc <= fm {
+          pos[i] = cand
+          fits[i] = fc
+        } else {
+          pos[i] = m
+          fits[i] = fm
+        }
+        // accepted innovation: posterior covariance shrinks
+        cov[i] = (1.0 - k) * p_pred
+        if fits[i] < best_val {
+          best_val = fits[i]
+          best_pos = []
+          for d in 0..<dim {
+            best_pos.push(pos[i][d])
+          }
+          stall = 0
+        }
+      } else {
+        // rejected measurement: keep the inflated uncertainty (gain grows)
+        cov[i] = p_pred
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_pos,
+    best_value: best_val,
+    evaluations,
+  }
+}

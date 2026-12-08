@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 367 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 369 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **367 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **369 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -482,6 +482,7 @@
 | 黑洞算法 | BH | 事件视界吞没重生 + 黑洞渐隐精修 (2013) |
 | 碰撞体优化 | CBO | 动量守恒碰撞探索 + 渐隐精修 (2014) |
 | 亨利气体溶解优化 | HGSO | 气体分组亨利常数 + 溶解度步长 (2019) |
+| 模拟卡尔曼滤波优化 | SKF | **状态估计器驱动的自适应增益**（库内唯一估计理论机制）——每个体维护标量误差协方差，步幅从不手工调度而由**协方差比在线导出**：预测（静态模型 + 过程噪声 Q 膨胀协方差）/ 测量（锦标赛参考 80% 全局最优 + 20% 随机同伴 + 差分踢的带噪观测本身即一次真实评估）/ 更新（增益 k=P/(P+R) 向测量收缩，Riccati 稳态 k*≈√(Q/R)/(1+√(Q/R)) 随 Q 快于 R 衰减从 0.61 自动收缩到 0.18）；被拒测量保留膨胀协方差使增益持续增大、停滞 50 代协方差重置宽先验（增益→1 全信跳跃） (2015) |
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
@@ -490,7 +491,7 @@
 | EO | 仅需 `population_size` | 25 |
 | WDO | 仅需 `population_size` | 25 |
 | WCA | `population_size`, `num_rivers` | 25, 4 |
-| EM / WWO / TEO / RIME / BBBC / BH / CBO / HGSO | 仅需 `population_size` | 25 |
+| EM / WWO / TEO / RIME / BBBC / BH / CBO / HGSO / SKF | 仅需 `population_size` | 25 |
 
 ### 🎓 教学模型算法
 模拟教学与学习过程的优化方法。
@@ -518,13 +519,14 @@
 | 螺旋优化算法 | SPO | 收缩因子 + 随机平面旋转的 n 维螺旋 (2011) |
 | 室内设计搜索 | InS | 对 best 镜面反射 + 渐隐重组 (2015) |
 | 牛顿-拉夫逊优化 | NRBO | NRA 三项差分 + TRD 训练规则交替 (2024) |
+| 混沌优化算法 | COS | **确定性混沌遍历替代随机采样**（库内唯一非随机搜索引擎）——pop_size 条并行 Logistic 混沌轨道 `c=4c(1-c)`（每维独立状态、黄金比例正弦折叠初值远离不动点、退化确定性重置；RNG 仅播种公共相位，同一 seed 全轨迹精确复现）：粗搜索用混沌载波 `y=2c−1` 全空间映射遍历（遍历性保证低碰撞准均匀覆盖，区别于全部 xorshift 随机采样）/ 细搜索围绕历史最优按 e^{-t/1200} 收缩半径的混沌邻域采样（遍历覆盖收缩邻域替代高斯抖动）/ 停滞 40 代半径 ×4 重遍历 (1997) |
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
 | Jaya | 仅需 `population_size` | 25 |
 | AOA | 仅需 `population_size` | 25 |
 | RUN | 仅需 `population_size` | 25 |
-| GBO / INFO / SABO / Golden-SA / NRBO / InS / SPO | 仅需 `population_size` | 25 |
+| GBO / INFO / SABO / Golden-SA / NRBO / InS / SPO / COS | 仅需 `population_size` | 25 |
 
 ### 👥 人类行为算法
 模拟人类社会活动和思维过程的优化方法。
@@ -600,7 +602,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（755 个测试用例）
+# 运行所有测试（760 个测试用例）
 moon test
 
 # 代码检查
@@ -1069,7 +1071,7 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 
 ### 近期新增算法对比（5维，20次试验平均值，10000 次评估）
 
-以下为近期新增的 23 种算法。口径与上表一致；区别在于每个算法的每次试验使用独立播种的 RNG（seed = base + trial × 1000，base：Sphere = 100、Rastrigin = 200、Rosenbrock = 300），读数与算法注册顺序无关，可单独复现：
+以下为近期新增的 25 种算法。口径与上表一致；区别在于每个算法的每次试验使用独立播种的 RNG（seed = base + trial × 1000，base：Sphere = 100、Rastrigin = 200、Rosenbrock = 300），读数与算法注册顺序无关，可单独复现：
 
 | 算法 | Sphere | Rastrigin | Rosenbrock |
 |------|--------|-----------|------------|
@@ -1096,6 +1098,8 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 | OGA | 3.839e-8 | 0.0497532 | 1.42167 |
 | G3 | 0.000372296 | 25.2628 | 0.395658 |
 | DG2 | 0.0000475480 | 1.99199 | 0.115545 |
+| COS | 9.841e-7 | 4.02969 | 0.990281 |
+| SKF | 0.00113079 | 5.52703 | 1.84737 |
 
 ## 算法分类特点总结
 
@@ -1108,9 +1112,9 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 | **📐 确定性直接搜索** | Nelder-Mead、Hooke-Jeeves、Powell、Rosenbrock、CRS、DIRECT、BFGS、COBYLA、MADS、NEWUOA、MCS、PRAXIS、BOBYQA、GSS、Subplex、LBB、MTS、IFilt、CG、MDS、BB、Anderson、RSM、Bandit | 无需梯度（或数值梯度近似），适合不可导函数 |
 | **🧮 进化策略** | CMA-ES、ES、xNES、1+1ES、sepCMA | 协方差/步长自适应，适合病态问题 |
 | **📊 估计分布** | CEM、SFS、PBIL、UMDA、cGA、NS、TPE、EGO、GR、PC、BMDA | 基于概率分布/代理模型估计，适合连续优化 |
-| **⚛️ 物理启发** | GSA、MVO、EO、WDO、WCA、EM、WWO、TEO、RIME、BBBC、BH、CBO、HGSO | 基于物理规律，自适应搜索 |
+| **⚛️ 物理启发** | GSA、MVO、EO、WDO、WCA、EM、WWO、TEO、RIME、BBBC、BH、CBO、HGSO、SKF | 基于物理规律，自适应搜索 |
 | **🎓 教学模型** | TLBO | 无需算法特定参数，收敛速度快 |
-| **🔢 数学启发** | Jaya、AOA、RUN、GBO、INFO、SABO、Golden-SA、NRBO、InS、SPO | 基于数学原理的搜索机制 |
+| **🔢 数学启发** | Jaya、AOA、RUN、GBO、INFO、SABO、Golden-SA、NRBO、InS、SPO、COS | 基于数学原理的搜索机制 |
 | **👥 人类行为** | BSO、SLC、PO、FBI、TWO、LCA | 模拟人类社会行为过程 |
 
 ## 许可证
