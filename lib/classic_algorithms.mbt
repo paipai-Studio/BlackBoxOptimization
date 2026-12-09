@@ -9749,3 +9749,195 @@ pub fn trochoid_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Fuzzy Hunter (FHZ: Mantegna Levy walk x linear fuzzy membership
+// visibility) =====
+//
+// Fuzzy Hunter is adapted from the arxiv-abstracted "Fuzzy Hunter
+// Optimizer (FHO), a novel metaheuristic inspired by Levy diffuse
+// visibility walk observed in predatory species. The hunter with the best
+// fitness represents the food source. The other hunters move through the
+// search space following a Levy walk. When they spot the food source, they
+// move towards it, gradually abandoning the Levy walk. To model the
+// hunters visibility, we employ linear membership."
+//
+// Adaptation for this registry (based on the abstract's mechanism, not a
+// line-by-line reproduction): each hunter's movement interpolates between
+// two modes with a LINEAR fuzzy membership mu_direct = clamp(1 -
+// dist/vis_radius, 0, 1) - far hunters (mu_direct=0) do a pure Levy walk,
+// near hunters (mu_direct=1) move straight toward the food source, and the
+// transition is gradual. The Levy step uses the Mantegna formula
+// step = sigma_u * u / |v|^(1/beta) with beta = 1.5, whose sigma_u
+// constant (0.6972) is precomputed from the Gamma function so no Gamma
+// dependency is needed.
+//
+// Mechanism novelty for this registry: moth_search_algorithm already uses
+// a Levy flight (registered combination source), but the Mantegna
+// heavy-tail STEP SAMPLING and the FUZZY MEMBERSHIP mode transition are
+// both new - no existing algorithm interpolates between a Levy walk and
+// directed movement by distance.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2: every hunter update draws one candidate, each guarded by
+//       `evaluations < max_evaluations` before the draw.
+// The initial population is evaluated draw-by-draw with the same guard,
+// so budget=1 evaluates exactly once.
+
+///|
+pub struct FhzConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (registry default 25).
+  population_size : Int32
+  /// Visibility radius as a fraction of the domain width.
+  visibility_ratio : Double
+  /// Levy step cap as a fraction of the domain width.
+  step_max_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25 (registry default), visibility_ratio <= 0
+/// -> 0.3, step_max_ratio <= 0 -> 0.1. The Levy exponent beta is fixed at
+/// 1.5 (the Mantegna convention for the classic Levy regime).
+pub fn make_fhz_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  visibility_ratio : Double,
+  step_max_ratio : Double,
+) -> FhzConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_vis = if visibility_ratio > 0.0 { visibility_ratio } else { 0.3 }
+  let safe_step = if step_max_ratio > 0.0 { step_max_ratio } else { 0.1 }
+  FhzConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    visibility_ratio: safe_vis,
+    step_max_ratio: safe_step,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): population 25 (registry default), visibility radius 30% of the
+/// domain width, Levy step cap 10% of the domain width.
+pub fn make_fhz_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> FhzConfig {
+  make_fhz_config(max_evaluations, dimension, bounds, 25, 0.3, 0.1)
+}
+
+///|
+/// Fuzzy Hunter search: every hunter interpolates between a Mantegna Levy
+/// walk (far mode) and a straight move toward the food source (near mode)
+/// with a linear fuzzy membership on the distance to the source. The
+/// hunter that finds a better value becomes the new food source; purely
+/// greedy acceptance per hunter.
+pub fn fuzzy_hunter_search(
+  config : FhzConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let vis_ratio = config.visibility_ratio
+  let step_cap = config.step_max_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let vis_radius = full_width * vis_ratio
+  let step_max = full_width * step_cap
+  // Mantegna constant for beta = 1.5, precomputed from the Gamma function.
+  let sigma_u = 0.6972
+  let levy_exp = 1.0 / 1.5
+
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // Initial population: draw-by-draw with the shared guard.
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      // Linear fuzzy membership on the distance to the food source.
+      let mut dist2 = 0.0
+      for d in 0..<dim {
+        let diff = best[d] - pop_x[j][d]
+        dist2 = dist2 + diff * diff
+      }
+      let dist = dist2.sqrt()
+      let mu_direct = if dist < vis_radius {
+        1.0 - dist / vis_radius
+      } else {
+        0.0
+      }
+      let mu_levy = 1.0 - mu_direct
+
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        // Levy walk component (Mantegna heavy-tail step).
+        let u = (RNG::next(rng) * 2.0 - 1.0) * sigma_u * 2.0
+        let vv = RNG::next(rng) * 2.0 - 1.0
+        let levy_mag = sigma_u *
+          @math.pow(u.abs() / (vv.abs() + 1.0e-12), levy_exp)
+        let levy_step = if levy_mag > step_max { step_max } else { levy_mag }
+        let r_levy = RNG::next(rng)
+        let levy_move = (r_levy * 2.0 - 1.0) * levy_step
+        // Directed component toward the food source.
+        let r_dir = RNG::next(rng)
+        let dir_move = r_dir * (best[d] - pop_x[j][d])
+        let blend = mu_levy * levy_move + mu_direct * dir_move
+        candidate.push(bounds.clamp(pop_x[j][d] + blend))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

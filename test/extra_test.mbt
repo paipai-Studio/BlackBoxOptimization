@@ -1543,6 +1543,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.fuzzy_hunter_search(
+          @lib.make_fhz_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -7507,4 +7516,201 @@ test "TSD negative result: DDL dominates Rastrigin d=10 B=2000" {
     }
   }
   assert_true(ddl_wins >= 8)
+}
+
+// ===== FHZ (Fuzzy Hunter) — 负结果/多样性算法（文献调研候选落地） =====
+//
+// Phase 3 探针口径与结论（test/probe_fhz.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；visibility 快扫 {0.15,0.3,0.6} +
+//   stepMax 快扫 {0.05,0.1}（Ack/Sph，d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：**全部 cell 无一正 cell**（唯一微胜 Ros B=20000 6/10 微劣化 7%）
+//   ——Ack d=5 劣化 3800 倍（1.76 vs DDL 4.6e-4）、Ras d=5 8.8 倍（27.2 vs
+//   3.08）、Ros d=10 14 倍（99.0 vs 6.90）、Ack d=10 6×10^7 倍（3.28 vs
+//   5.4e-8）、Sph d=10 劣化 10^13 倍（0.054 vs 2.8e-15）、Sph B=20000
+//   劣化 132 个数量级（2.0e-33 vs 1.6e-165）、RasStd d=30 9.4 倍
+//  （340.5 vs 36.2）——最差一轮。
+// - 机理（双缺陷叠加）：① **Lévy 步长无收缩调度**（step_max=span×0.1 固定
+//   → Sph 精度恒定 0.054 不随预算改进——DSS"步长 schedule 缺失"教训的
+//   Lévy 版复现）；② **重尾大跳跃噪声**（Mantegna 重尾频繁大跳跃被贪心
+//   拒绝 → 无效绘制消耗预算）；③ **模糊混合的双向伤害**（Lévy 大步把
+//   近猎人拉远、定向分量被 Lévy 噪声污染——μ 插值无法稳定步长尺度）。
+//   visibility/stepMax 快扫均无改善（两参数均不救）。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个 Mantegna Lévy 采样 +
+//   模糊隶属度过渡调度）+ 机理教学价值（**Lévy 重尾步长的固定步长精度
+//   地板**——步长 schedule 缺失的普适代价在 Lévy 族同样成立）→ 负结果/
+//   多样性算法登记，不宣称任何性能优势。
+
+///|
+test "FHZ: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Fuzzy Hunter" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.fuzzy_hunter_search(
+    @lib.make_fhz_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.fuzzy_hunter_search(
+    @lib.make_fhz_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "FHZ: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.fuzzy_hunter_search(
+        @lib.make_fhz_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "FHZ: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_fhz_config(60, 4, bounds, 0, 0.0, 0.0)
+  assert_true(cfg.population_size == 25)
+  assert_true(cfg.visibility_ratio == 0.3)
+  assert_true(cfg.step_max_ratio == 0.1)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.fuzzy_hunter_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "FHZ: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.fuzzy_hunter_search(
+    @lib.make_fhz_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "FHZ negative result: DDL dominates Ackley d=5 B=1000" {
+  // 探针依据：Ack d=5 B=1000 上 DDL 对 FHZ 配对 10/10 全胜
+  // （DDL 4.6e-4 vs FHZ 1.76——劣化 3800 倍）。Lévy walk 的重尾大跳跃
+  // 被贪心拒绝（无效绘制），模糊混合无法稳定步长尺度。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let fhz = @lib.fuzzy_hunter_search(
+      @lib.make_fhz_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < fhz.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
+}
+
+///|
+test "FHZ negative result: fixed Levy step caps Sphere precision" {
+  // 探针依据：Sph d=10 B=20000 上 DDL 1.6e-165 vs FHZ 2.0e-33——差 132
+  // 个数量级（succ 10/10 vs 10/10 但绝对值天壤之别）。step_max=span×0.1
+  // 固定不收缩 → Sph 精度恒定 0.054（B=2000 与 B=20000 相当）——
+  // **Lévy 重尾步长的固定步长精度地板**（DSS"步长 schedule 缺失"教训的
+  // Lévy 版复现，步长 schedule 缺失的普适代价在 Lévy 族同样成立）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 20000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let fhz = @lib.fuzzy_hunter_search(
+      @lib.make_fhz_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < fhz.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
 }

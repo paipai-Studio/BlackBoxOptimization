@@ -2840,6 +2840,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Fuzzy Hunter",
+    run: (e, d, b, r, f) => {
+      fuzzy_hunter_search(make_fhz_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Multi-Resolution Subset Shrinking",
     run: (e, d, b, r, f) => {
       multi_resolution_subset_shrinking_search(
