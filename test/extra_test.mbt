@@ -1473,8 +1473,17 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.subset_shrinking_search(
-          @lib.make_sss_default_config(budget, dim, bounds),
+        @lib.dds_lj_two_phase_search(
+          @lib.make_ddl_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.multi_resolution_shrinking_search(
+          @lib.make_mrs_default_config(budget, dim, bounds),
           f,
           rng,
         )
@@ -6010,4 +6019,230 @@ test "SSS boundary: no gain over DDL on Rosenbrock d=30" {
     }
   }
   assert_true(ddl_wins >= 5)
+}
+
+// ===== MRS (Multi-Resolution Shrinking) — 正面结果：三档宽度轮转 =====
+//
+// Phase 3 探针口径与结论（test/probe_mrs.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）。三档 width {full, /3, /9} 固定比例、
+//   同步收缩、每绘制轮转。seed=(s+1)*1000。
+// - 结果（默认 ratio=0.25）：**Ackley 显著改善**——d=5 10/10 胜 DDL
+//   （8.95e-5 vs 4.57e-4，-80%）、d=10 9/10（3.14e-8 vs 5.40e-8，-42%）；
+//   **Sphere 精度意外改善**——d=10 B=2000 10/10（5.6e-16 vs 2.8e-15，-80%）、
+//   B=20000 med -85%（粗档偶尔命中更优区域后细档精修）；Ras 全档逐位
+//   几乎相同（强多峰下粗档跳跃大多被贪心拒绝，粗档无效）；Ros d=10 5/10
+//  （微优 6.85 vs 6.90）、Ros d=5 4/10（2.17 vs 2.06 略差）；无劣化 cell。
+//   AckStd 大域仍差（19.4 vs DDL 11.98 / ATP 2.10——Phase 1 DDS 段缺陷，
+//   Phase 2 改进无法修复起点缺陷）。对 RS 仍大幅胜。
+// - 机理：多分辨率宽度保留跨尺度采样通道——粗档偶尔跳出 DDS incumbent
+//   的局部（Ackley 多盆地/Sphere 的 DDS 局部偏差），细档立即精修；
+//   Ras 的密集局部最优使粗档跳跃几乎必然更差（贪心拒绝）→ 粗档无效
+//   → 与 DDL 逐位相同——粗档收益依赖盆地质量差（Ackley 宽盆地）。
+// - 判定（build.md 0.6 条款 1）：正面结果——Ackley 显著改善 + Sphere
+//   精度改善 + 无劣化 cell（Ras 无差异非劣化）；AckStd 大域边界如实
+//   登记（Phase 1 起点缺陷是 DDL/SSS/MRS 共同的未修复边界）。
+
+///|
+test "MRS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Multi-Resolution Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.multi_resolution_shrinking_search(
+    @lib.make_mrs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.multi_resolution_shrinking_search(
+    @lib.make_mrs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "MRS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "MRS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_mrs_config(60, 4, bounds, 1.5, 0.0, 1.2, 0)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.multi_resolution_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "MRS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.multi_resolution_shrinking_search(
+    @lib.make_mrs_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "MRS quality: Ackley d=5 improves -80% vs DDL" {
+  // 探针依据：Ack d=5 B=1000 上 MRS 对 DDL 配对 10/10 全胜
+  // （MRS 8.95e-5 vs DDL 4.57e-4，-80%）。多分辨率宽度在 Ackley 的
+  // 宽盆地结构上有效：粗档偶尔跳出 DDS incumbent 的局部盆地，细档
+  // 立即精修——单一宽度（DDL）失去这条跨盆地通道。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut mrs_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let mrs = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if mrs.best_value < ddl.best_value {
+      mrs_wins = mrs_wins + 1
+    }
+  }
+  assert_true(mrs_wins >= 8)
+}
+
+///|
+test "MRS quality: Ackley d=10 improves -42% vs DDL" {
+  // 探针依据：Ack d=10 B=2000 上 MRS 对 DDL 配对 9/10 胜
+  // （MRS 3.14e-8 vs DDL 5.40e-8，-42%；两者 succ 均 10/10——mean 是
+  // 关键差异）。d=10 上三档宽度的跨尺度采样同样有效。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut mrs_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let mrs = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if mrs.best_value < ddl.best_value {
+      mrs_wins = mrs_wins + 1
+    }
+  }
+  assert_true(mrs_wins >= 7)
+}
+
+///|
+test "MRS boundary: ATP keeps wide-domain Ackley crown" {
+  // 探针依据：AckStd d=10 B=2000 上 ATP 2.10 vs MRS 19.42（ATP 配对
+  // 推断 ≥8/10）。大域 Ackley 的瓶颈在 Phase 1 DDS 段（步长 1.0 相对
+  // 域宽 65.5 失配 → 起点差），Phase 2 的多分辨率改进无法修复起点
+  // 缺陷——与 SSS 轮结论一致。适用边界（登记依据），不是待修复 bug；
+  // 修复方向：Phase 1 DDS 步长的域宽缩放（ATP 的停滞早切已部分补偿）。
+  let bounds = @lib.make_bounds(-32.768, 32.768)
+  let budget = 2000
+  let dim = 10
+  let mut atp_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let mrs = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let atp = @lib.adaptive_two_phase_search(
+      @lib.make_atp_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if atp.best_value < mrs.best_value {
+      atp_wins = atp_wins + 1
+    }
+  }
+  assert_true(atp_wins >= 8)
 }

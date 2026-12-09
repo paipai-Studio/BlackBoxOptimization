@@ -2799,6 +2799,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       subset_shrinking_search(make_sss_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Multi-Resolution Shrinking",
+    run: (e, d, b, r, f) => {
+      multi_resolution_shrinking_search(make_mrs_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
