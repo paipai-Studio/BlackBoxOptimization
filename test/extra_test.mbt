@@ -1509,8 +1509,8 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.adaptive_dds_shrinking_search(
-          @lib.make_adl_default_config(budget, dim, bounds),
+        @lib.credit_guided_subset_shrinking_search(
+          @lib.make_cgs_default_config(budget, dim, bounds),
           f,
           rng,
         )
@@ -1518,8 +1518,17 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.multi_resolution_subset_shrinking_search(
-          @lib.make_mrss_default_config(budget, dim, bounds),
+        @lib.ecological_cycle_search(
+          @lib.make_eco_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.adaptive_dds_shrinking_search(
+          @lib.make_adl_default_config(budget, dim, bounds),
           f,
           rng,
         )
@@ -7100,4 +7109,193 @@ test "ADL negative result: high-dim catastrophe on Rosenbrock d=30" {
     }
   }
   assert_true(ddl_wins >= 8)
+}
+
+// ===== ECO (Ecological Cycle Optimizer) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_eco.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；roleCycle 扫描 {5,10,20}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：**全部 20 cell 对 DDL 0-2/10 无一个正 cell**——Ack d=5 劣化
+//   730 倍（0.336 vs 4.6e-4）、Sph d=10 劣化 10^13 倍（0.030 vs 2.8e-15）、
+//   Sph B=20000 劣化 10^162 倍（0.027 vs 1.6e-165）、Ras d=30 劣化 3.8 倍
+//  （130.9 vs 34.4）；vs MRS/SSS/ATP/LJ/DDS 全部劣化。
+// - roleCycle 扫描反直觉发现：Ros d=10 上 cycle=5→34.1、10→23.2、
+//  **20→12.4**（轮转越少越优）——**"role 轮转的打断效应"**：三角色分工
+//   被周期轮转打断，等效于随机重分配噪声源；机理教学价值。
+// - 机理：三角色更新策略（producer 向优生长/ consumer 向源移动/
+//   decomposer 差解重随机）的效率全面低于 DDS 概率子集调度。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个三角色轮转结构）+
+//   机理教学价值（role 轮转打断效应）→ 负结果/多样性算法登记，
+//   不宣称任何性能优势。
+
+///|
+test "ECO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Ecological Cycle Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.ecological_cycle_search(
+    @lib.make_eco_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.ecological_cycle_search(
+    @lib.make_eco_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "ECO: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.ecological_cycle_search(
+        @lib.make_eco_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "ECO: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_eco_config(60, 4, bounds, 0, 0)
+  assert_true(cfg.population_size == 25)
+  assert_true(cfg.role_cycle == 10)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.ecological_cycle_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "ECO: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.ecological_cycle_search(
+    @lib.make_eco_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "ECO negative result: DDL dominates Ackley d=5 B=1000" {
+  // 探针依据：Ack d=5 B=1000 上 DDL 4.6e-4 vs ECO 0.336——劣化 730 倍
+  // （配对 0/10 ECO 胜）。三角色更新策略效率全面低于 DDS 概率子集调度。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let eco = @lib.ecological_cycle_search(
+      @lib.make_eco_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < eco.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
+}
+
+///|
+test "ECO negative result: Sphere long-budget 1e13 gap vs DDL" {
+  // 探针依据：Sph d=10 B=20000 上 DDL 1.6e-165 vs ECO 0.027——劣化
+  // 10^162 倍（succ 0/10 vs 10/10）。三角色更新无任何指数收敛梯度，
+  // producer 向优生长的 r1 系数让步长无法按几何速率收缩。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 20000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let eco = @lib.ecological_cycle_search(
+      @lib.make_eco_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < eco.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
 }

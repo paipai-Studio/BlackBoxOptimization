@@ -9311,3 +9311,192 @@ pub fn adaptive_dds_shrinking_search(
 
   OptimizationResult::{ best_solution: x_cur, best_value: f_cur, evaluations, }
 }
+
+// ===== Ecological Cycle Optimizer (ECO: three-role ecological cycle with
+// role rotation) =====
+//
+// ECO is adapted from the arxiv-abstracted "Ecological Cycle Optimizer: A
+// novel nature-inspired metaheuristic algorithm for non-convex global
+// optimization" (energy flow and material cycling within ecosystems).
+// The population splits into three ecological roles - producers (grow
+// toward the best plus diffuse), consumers (move toward a random energy
+// source), decomposers (re-randomize the worst individual) - and every
+// role_cycle rounds the roles ROTATE across the population (producer ->
+// consumer -> decomposer -> producer), which is the registry's first
+// three-role rotation structure: the material-cycling analogy becomes an
+// explicit role schedule.
+//
+// Why this candidate (Phase 0 literature survey, arxiv abstract): the
+// three-role division is a population structure the registry does not
+// have (existing swarm algorithms use homogeneous particles), and role
+// rotation gives a principled way to balance growth / consumption /
+// cleanup behaviours over the run. The implementation is an adaptation
+// from the abstract's mechanism description (producer growth toward the
+// best, consumer movement toward a random energy source, decomposer
+// cleanup of the worst individual), not a line-by-line reproduction of
+// the paper.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 2): every role update draws one candidate, each guarded by
+//       `evaluations < max_evaluations` before the draw.
+// The initial population is evaluated draw-by-draw with the same guard,
+// so budget=1 evaluates exactly once.
+
+///|
+pub struct EcoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (registry default 25).
+  population_size : Int32
+  /// Rounds between role rotations (producer -> consumer -> decomposer).
+  role_cycle : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25 (registry default), role_cycle <= 0 -> 10.
+pub fn make_eco_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  role_cycle : Int32,
+) -> EcoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_cycle = if role_cycle > 0 { role_cycle } else { 10 }
+  EcoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    role_cycle: safe_cycle,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): population 25 (registry default), role rotation every 10
+/// rounds.
+pub fn make_eco_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> EcoConfig {
+  make_eco_config(max_evaluations, dimension, bounds, 25, 10)
+}
+
+///|
+/// Ecological Cycle Optimizer search: three ecological roles (producer /
+/// consumer / decomposer) with role rotation every role_cycle rounds.
+/// Producers grow toward the global best with diffusion, consumers move
+/// toward a random energy source (any individual), decomposers
+/// re-randomize the worst individual. Purely greedy per-individual
+/// acceptance; the global best is tracked across all roles.
+pub fn ecological_cycle_search(
+  config : EcoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let cycle = config.role_cycle
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // Initial population: draw-by-draw with the shared guard.
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _i in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // Role of individual j at rotation offset o: (j + o) % 3
+  // 0 = producer, 1 = consumer, 2 = decomposer.
+  let mut round = 0
+  let mut worst_idx = 0
+
+  while evaluations < max_evals {
+    let role_offset = round / cycle % 3
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let role = (j + role_offset) % 3
+      let candidate : Array[Double] = []
+      if role == 0 {
+        // Producer: grow toward the global best plus random diffusion.
+        for d in 0..<dim {
+          let r1 = RNG::next(rng)
+          let r2 = RNG::next(rng)
+          let grow = r1 * (best[d] - pop_x[j][d])
+          let diffuse = (r2 * 2.0 - 1.0) * full_width * 0.05
+          candidate.push(bounds.clamp(pop_x[j][d] + grow + diffuse))
+        }
+      } else if role == 1 {
+        // Consumer: move toward a random energy source (any individual).
+        let src = (RNG::next(rng) * n_pop.to_double()).to_int()
+        let si = if src >= n_pop { n_pop - 1 } else { src }
+        for d in 0..<dim {
+          let r = RNG::next(rng)
+          let move_step = r * (pop_x[si][d] - pop_x[j][d])
+          candidate.push(bounds.clamp(pop_x[j][d] + move_step))
+        }
+      } else {
+        // Decomposer: re-randomize the worst individual around its
+        // position (cleanup of the least fit member).
+        for d in 0..<dim {
+          let r = RNG::next(rng)
+          let remix = pop_x[worst_idx][d] + (r * 2.0 - 1.0) * full_width * 0.2
+          candidate.push(bounds.clamp(remix))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // Track the worst individual for the decomposer role.
+    worst_idx = 0
+    for j in 1..<n_pop {
+      if pop_v[j] > pop_v[worst_idx] {
+        worst_idx = j
+      }
+    }
+    round = round + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

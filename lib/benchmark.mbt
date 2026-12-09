@@ -2822,6 +2822,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Ecological Cycle Optimizer",
+    run: (e, d, b, r, f) => {
+      ecological_cycle_search(make_eco_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Adaptive DDS Shrinking",
     run: (e, d, b, r, f) => {
       adaptive_dds_shrinking_search(make_adl_default_config(e, d, b), f, r)
