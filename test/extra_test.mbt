@@ -1500,6 +1500,24 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
+        @lib.credit_guided_subset_shrinking_search(
+          @lib.make_cgs_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.adaptive_dds_shrinking_search(
+          @lib.make_adl_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
         @lib.multi_resolution_subset_shrinking_search(
           @lib.make_mrss_default_config(budget, dim, bounds),
           f,
@@ -6878,4 +6896,208 @@ test "CGS negative result: credit monopoly defeats width shrinkage on Sphere" {
     }
   }
   assert_true(ddl_wins >= 9)
+}
+
+// ===== ADL (Adaptive DDS Shrinking) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_adl.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；stagLimit 扫描 {20,50,100}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：**混合且高维灾难**——Sphere 精度恢复成功（d=10 B=2000 2.4e-18
+//   ≈ ATP 1.4e-18、B=20000 2.0e-219 ≈ LJ 2.0e-221——ATP 模式移植成功）；
+//   AckStd d=10 改善 -33%（8.08 vs DDL 11.98，3/5）但仍差 ATP 2.10；
+//   **Ack d=10 劣化**（1.33 vs DDL 5.4e-8，succ 3/10 vs 10/10）、
+//   **Ros/Ras d=30 灾难**（794 vs DDL 100、239 vs 34.4——8 倍/7 倍劣化）；
+//   Ras d=10 4.4 倍劣化（49.9 vs 11.3）；对 RS 大幅胜。
+// - stag 扫描：**stag 两难的内核依赖性**——Ack（多峰）晚切优（stag=100
+//   med 0.146 vs 50 的 1.65）、Sph（单峰）早切优（stag=20 med 4.2e-20 vs
+//   100 的 4.2e-18）、Ros 不敏感——无全局最优 stag（ratio 两难在 stag 上
+//   重现）。ATP 在 SA 内核成功（全域采样改进频率均匀→停滞信号跨函数
+//   一致），ADL 在 DDS 内核失败（p(t) 递减的改进频率强函数依赖→停滞
+//   信号函数相关）——**调度机制与内核改进频率分布的匹配性**机理。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个双正面正交组合 ATP×DDL，
+//   MRSS 先例第二次正交组合验证模式可行）+ 机理教学价值（停滞调度不可
+//   跨内核移植——改进频率分布决定停滞信号质量）→ 负结果/多样性算法
+//   登记，不宣称任何性能优势；默认 stag=50 保持（ATP 值延续，Ack 晚切
+//   优/Sph 早切优的两难不做单 cell 修正）。
+
+///|
+test "ADL: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Adaptive DDS Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.adaptive_dds_shrinking_search(
+    @lib.make_adl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.adaptive_dds_shrinking_search(
+    @lib.make_adl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "ADL: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.adaptive_dds_shrinking_search(
+        @lib.make_adl_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "ADL: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_adl_config(60, 4, bounds, 0, 0.0, 1.2, 0)
+  assert_true(cfg.stagnation_limit == 50)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.adaptive_dds_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "ADL: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.adaptive_dds_shrinking_search(
+    @lib.make_adl_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "ADL negative result: early switch collapses Ackley depth d=10" {
+  // 探针依据：Ack d=10 B=2000 上 DDL 对 ADL 配对 10/10 全胜
+  // （DDL succ 10/10 mean 5.4e-8 vs ADL succ 3/10 mean 1.33）。
+  // 停滞早切牺牲 DDS 段深度：Ackley 的 DDS p(t) 后期精修持续改进，
+  // stag=50 早切把 DDS 段砍短——succ 10/10 → 3/10。机理边界固化
+  // （调度机制与内核改进频率分布的匹配性）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let adl = @lib.adaptive_dds_shrinking_search(
+      @lib.make_adl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < adl.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  // Mean gap is 5.4e8x (5.4e-8 vs 1.33) but PAIRED wins can be lower when
+  // an ADL seed luckily lands a deeper basin than the DDL seed on the same
+  // stream - the assertion uses a conservative threshold accordingly.
+  assert_true(ddl_wins >= 6)
+}
+
+///|
+test "ADL negative result: high-dim catastrophe on Rosenbrock d=30" {
+  // 探针依据：Ros d=30 B=6000 上 DDL 100.3 vs ADL 794.4——8 倍劣化
+  // （Ras d=30 同款 7 倍：34.4 vs 239.5）。停滞早切让 DDS 段过短
+  // （Ros/Ras d=30 的 DDS p(t) 递减期改进间隔 > stag=50 → 早切），
+  // 起点劣化 + Phase 2 LJ 高维低效（速查表已知）双重叠加 → 灾难。
+  // 高维多峰场景用 DDL（全预算 DDS），不用 ADL。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 6000
+  let dim = 30
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let adl = @lib.adaptive_dds_shrinking_search(
+      @lib.make_adl_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < adl.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 8)
 }

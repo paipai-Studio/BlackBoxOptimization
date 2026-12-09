@@ -9097,3 +9097,217 @@ pub fn credit_guided_subset_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Adaptive DDS Shrinking (ADL: ATP stagnation scheduling x DDL DDS
+// kernel) =====
+//
+// ADL is the orthogonal composition of the two VERIFIED-POSITIVE
+// mechanisms that have never been combined: ATP's stagnation-triggered
+// scheduling (which removed the fixed-ratio dilemma of TPAS) and DDL's DDS
+// exploration kernel (which removed TPAS's weak SA incumbent). Phase 1 is
+// an INLINE DDS walk (faithful to the dds() kernel: p_select =
+// (1-t/T)^(1+2t/T) dimension subset, Gaussian perturbation at
+// dds_step_size, purely greedy) extended with a stagnation counter - the
+// phase ends as soon as stagnation_limit consecutive draws fail to improve
+// the global best (the DDS p(t) late-stage refinement keeps improving for
+// a while, so the trigger fires when DDS has genuinely converged). Phase 2
+// is the purely greedy LJ shrinkage around the DDS incumbent.
+//
+// Why the combination (build.md 0.2 clause 2): DDL's recorded boundary is
+// the wide-domain AckStd cell (11.98 vs ATP 2.10) - its FIXED ratio spends
+// the DDS-segment budget even after DDS has converged, starving the
+// refinement phase. ATP's stagnation trigger reclaims exactly that wasted
+// budget. MRSS already validated the orthogonal-composition pattern (MRS x
+// SSS -> marginal positive); ADL applies it to the two strongest
+// predecessors (ATP scheduling x DDL kernel), targeting the shared
+// wide-domain boundary.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): inline-DDS draws, each guarded by
+//       `evaluations < max_evaluations - 1` (at least one refinement draw
+//       reserved); the phase also ends early on stagnation.
+//   E3 (Phase 2): shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The first DDS draw is the initial evaluation (DDS convention:
+// x_best = random + evaluate), so budget=1 evaluates exactly once.
+
+///|
+pub struct AdlConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Consecutive draws without a global-best improvement that end the DDS
+  /// exploration phase.
+  stagnation_limit : Int32
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// stagnation_limit <= 0 -> 50 (the ATP probe's sweep value),
+/// dds_step_size <= 0 -> 1.0 (the registry default), shrink_rate outside
+/// (0,1) -> 0.95 (LJ's classic value), batch_size <= 0 -> 4 (LJ's
+/// registry default). The refinement phase always gets at least one draw
+/// (the exploration cap is max_evaluations - 1).
+pub fn make_adl_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  stagnation_limit : Int32,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> AdlConfig {
+  let safe_stag = if stagnation_limit > 0 { stagnation_limit } else { 50 }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  AdlConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    stagnation_limit: safe_stag,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): stagnation limit 50 (the ATP probe's sweep value), DDS step 1.0
+/// (registry default), shrink 0.95 (LJ's classic value), 4 draws per
+/// refinement round.
+pub fn make_adl_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AdlConfig {
+  make_adl_config(max_evaluations, dimension, bounds, 50, 1.0, 0.95, 4)
+}
+
+///|
+/// Adaptive DDS Shrinking search: an inline-DDS exploration phase (DDS
+/// kernel with a stagnation trigger) followed by a purely greedy LJ
+/// shrinkage phase around the DDS incumbent. The DDS phase ends early
+/// once stagnation_limit consecutive draws fail to improve the global
+/// best - reclaiming the DDS late-stage budget for the shrinking
+/// refinement, which is the fix for DDL's recorded wide-domain boundary.
+pub fn adaptive_dds_shrinking_search(
+  config : AdlConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let stag_limit = config.stagnation_limit
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Refinement reservation: at least one LJ draw after the DDS phase.
+  let p1_cap = max_evals - 1
+
+  // ---- Phase 1: inline DDS with stagnation trigger ----
+  // Faithful to the dds() kernel: the incumbent starts as a random draw
+  // plus its evaluation (DDS convention), p_select =
+  // (1-t/T)^(1+2t/T) with T = max_evals - 1, Gaussian perturbation at
+  // dds_step_size on the probability-selected subset (at least one
+  // dimension), purely greedy.
+  let mut x_cur = random_solution(dim, bounds, rng)
+  let mut f_cur = evaluate(f, x_cur)
+  let mut evaluations = 1
+  let total_iter = (max_evals - 1).to_double()
+  let mut stagnation = 0
+
+  while evaluations < p1_cap && stagnation < stag_limit {
+    let t = (evaluations - 1).to_double()
+    let p_select = @math.pow(1.0 - t / total_iter, 1.0 + 2.0 * t / total_iter)
+    // Construct the candidate: copy of the incumbent with the
+    // probability-selected subset Gaussian-perturbed.
+    let cand : Array[Double] = []
+    for d in 0..<dim {
+      cand.push(x_cur[d])
+    }
+    let mut perturbed = false
+    for d in 0..<dim {
+      if RNG::next(rng) < p_select {
+        let g1 = RNG::next(rng)
+        let g2 = RNG::next(rng)
+        let gauss = box_muller(g1, g2)
+        cand[d] = bounds.clamp(x_cur[d] + dds_step * gauss)
+        perturbed = true
+      }
+    }
+    if !perturbed {
+      let d = (RNG::next(rng) * dim.to_double()).to_int()
+      let di = if d >= dim { dim - 1 } else { d }
+      let g1 = RNG::next(rng)
+      let g2 = RNG::next(rng)
+      let gauss = box_muller(g1, g2)
+      cand[di] = bounds.clamp(x_cur[di] + dds_step * gauss)
+    }
+    // E2: guarded against the refinement reservation.
+    if evaluations >= p1_cap {
+      break
+    }
+    let f_cand = evaluate(f, cand)
+    evaluations = evaluations + 1
+
+    // Purely greedy (DDS kernel semantics: incumbent and best coincide).
+    if f_cand < f_cur {
+      x_cur = cand
+      f_cur = f_cand
+      stagnation = 0
+    } else {
+      // Stagnation tracks the incumbent (= global best, greedy coincide).
+      stagnation = stagnation + 1
+    }
+  }
+
+  // ---- Phase 2: purely greedy LJ shrinkage around the DDS incumbent ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: shrinkage draws, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(x_cur[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < f_cur {
+        x_cur = candidate
+        f_cur = v
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: x_cur, best_value: f_cur, evaluations, }
+}
