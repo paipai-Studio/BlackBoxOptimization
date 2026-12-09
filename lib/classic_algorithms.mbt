@@ -5073,3 +5073,238 @@ pub fn weighted_direction_aggregation(
 
   OptimizationResult::{ best_solution: best_pos, best_value: best_val, evaluations, }
 }
+
+// ===== SHCD: Success-History Coordinate Descent =====
+//
+// 与固定顺序 CD、概率选维 DDS、随机块 SBCD 的区别：
+// 每个坐标维护尝试次数、成功次数和最近成功方向，并用 UCB 风格分数
+// 分配下一次坐标试探。每个坐标还有独立步长：成功适度放大，失败缩小。
+// 长期没有改进时从新的随机起点重启，但始终单独保存全局最优解。
+
+///|
+pub struct SHCDConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  initial_step : Double
+  step_shrink : Double
+  exploration : Double
+}
+
+///|
+pub fn make_shcd_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+  initial_step : Double,
+  step_shrink : Double,
+  exploration : Double,
+) -> SHCDConfig {
+  SHCDConfig::{
+    max_evaluations: max_evals,
+    dimension: dim,
+    bounds: b,
+    initial_step,
+    step_shrink,
+    exploration,
+  }
+}
+
+///|
+/// 注册表与专项测试共享的默认参数，避免两处复制后发生漂移。
+pub fn make_shcd_default_config(
+  max_evals : Int32,
+  dim : Int32,
+  b : Bounds,
+) -> SHCDConfig {
+  let raw_span = b.max - b.min
+  let span = if raw_span > 0.0 && raw_span < 1.0e300 { raw_span } else { 1.0 }
+  make_shcd_config(max_evals, dim, b, span * 0.08, 0.25, 0.9)
+}
+
+///|
+pub fn success_history_coordinate_descent(
+  config : SHCDConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let raw_span = bounds.max - bounds.min
+  let span = if raw_span > 0.0 && raw_span < 1.0e300 { raw_span } else { 1.0 }
+  let initial_step = if config.initial_step > 0.0 &&
+    config.initial_step < 1.0e300 {
+    config.initial_step
+  } else {
+    span * 0.08
+  }
+  let shrink = if config.step_shrink > 0.0 && config.step_shrink < 1.0 {
+    config.step_shrink
+  } else {
+    0.25
+  }
+  let exploration = if config.exploration >= 0.0 && config.exploration < 1.0e100 {
+    config.exploration
+  } else {
+    0.9
+  }
+  let max_step = span * 0.5
+  let min_step = span * 1.0e-13
+  let stall_limit = if 6 * dim < 24 { 24 } else { 6 * dim }
+
+  let mut x = random_solution(dim, bounds, rng)
+  let mut fx = evaluate(f, x) // E1: 初始解
+  let mut evaluations = 1
+  let best_x : Array[Double] = []
+  for d in 0..<dim {
+    best_x.push(x[d])
+  }
+  let mut best_fx = fx
+
+  // 退化或反向 bounds 下没有可搜索的非空区间，初始点已是唯一合理结果。
+  if bounds.max <= bounds.min {
+    return OptimizationResult::{
+      best_solution: best_x,
+      best_value: best_fx,
+      evaluations,
+    }
+  }
+
+  let steps = Array::make(dim, initial_step)
+  let attempts = Array::make(dim, 0)
+  let successes = Array::make(dim, 0)
+  let last_direction = Array::make(dim, 1)
+  let scores = Array::make(dim, 0.0)
+  let mut total_selections = 1
+  let mut stall = 0
+  let mut no_eval_streak = 0
+  let max_no_eval = 32 + 8 * dim
+
+  while evaluations < max_evals {
+    // 加权 UCB 选择：成功率提供利用项，尝试次数提供探索项。
+    let log_total = @math.ln((total_selections + 1).to_double() + 1.0)
+    let mut score_sum = 0.0
+    for d in 0..<dim {
+      let n = (attempts[d] + 1).to_double()
+      let mean = (successes[d] + 1).to_double() / (attempts[d] + 2).to_double()
+      let bonus = exploration * (log_total / n).sqrt()
+      let score = mean + bonus + 0.001 / n
+      scores[d] = score
+      score_sum = score_sum + score
+    }
+    let mut selected = dim - 1
+    if score_sum > 0.0 {
+      let mut target = RNG::next(rng) * score_sum
+      for d in 0..<dim {
+        target = target - scores[d]
+        if target <= 0.0 {
+          selected = d
+          break
+        }
+      }
+    }
+
+    let d = selected
+    let old_value = x[d]
+    let first_sign = last_direction[d]
+    let mut improved = false
+    let mut actual_trials = 0
+
+    // E2/E3: 先试历史成功方向，失败且仍有预算时补试反方向。
+    for reverse in 0..<2 {
+      if evaluations >= max_evals || improved {
+        break
+      }
+      let sign = if reverse == 0 { first_sign } else { -first_sign }
+      let candidate_value = bounds.clamp(
+        old_value + sign.to_double() * steps[d],
+      )
+      if candidate_value == x[d] {
+        continue
+      }
+      x[d] = candidate_value
+      let candidate_f = evaluate(f, x)
+      evaluations = evaluations + 1
+      actual_trials = actual_trials + 1
+
+      if candidate_f < fx {
+        fx = candidate_f
+        improved = true
+        successes[d] = successes[d] + 1
+        last_direction[d] = sign
+        let grown = steps[d] * 1.2
+        steps[d] = if grown > max_step { max_step } else { grown }
+        if candidate_f < best_fx {
+          best_fx = candidate_f
+          for j in 0..<dim {
+            best_x[j] = x[j]
+          }
+        }
+      } else {
+        x[d] = old_value
+      }
+    }
+
+    attempts[d] = attempts[d] + 1
+    total_selections = total_selections + 1
+
+    if actual_trials == 0 {
+      no_eval_streak = no_eval_streak + 1
+      let shrunk = steps[d] * shrink
+      steps[d] = if shrunk < min_step { min_step } else { shrunk }
+      if no_eval_streak >= max_no_eval {
+        break
+      }
+    } else {
+      no_eval_streak = 0
+    }
+
+    if improved {
+      stall = 0
+    } else {
+      stall = stall + 1
+      let shrunk = steps[d] * shrink
+      steps[d] = if shrunk < min_step { min_step } else { shrunk }
+    }
+
+    // 坐标试探长期无改进时重新起点；历史最优不受重启影响。
+    if stall >= stall_limit {
+      if evaluations + 1 > max_evals {
+        break
+      }
+      x = random_solution(dim, bounds, rng)
+      fx = evaluate(f, x) // E4: 重启评估
+      evaluations = evaluations + 1
+      stall = 0
+      no_eval_streak = 0
+      for j in 0..<dim {
+        steps[j] = initial_step
+        attempts[j] = 0
+        successes[j] = 0
+        last_direction[j] = 1
+      }
+      if fx < best_fx {
+        best_fx = fx
+        for j in 0..<dim {
+          best_x[j] = x[j]
+        }
+      }
+    }
+  }
+
+  OptimizationResult::{
+    best_solution: best_x,
+    best_value: best_fx,
+    evaluations,
+  }
+}

@@ -1162,6 +1162,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         @lib.weighted_direction_aggregation(@lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5), f, rng)
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.success_history_coordinate_descent(
+          @lib.make_shcd_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -2620,13 +2629,22 @@ test "RED: registered in benchmark default_algorithms" {
 }
 
 
-// Layer 3: 核心收敛质量 — Sphere (RED 赢 CD 9 个数量级!)
+// Layer 3: 核心收敛质量 — Sphere (RED 赢 CD 至少 3 个数量级!)
 ///|
-test "RED beats CD on Sphere d=30 by 9 orders of magnitude (subspace advantage)" {
-  // 探针: RED=6.8e-33  vs  CD=8.7e-24
-  // 这不是偶然 — 降维到 k=5 后，RED 的坐标下降能快速找到
-  // 随机投影方向上的精确极小值，而 CD 在 30 维空间里
-  // 每次只沿一个坐标试探，要慢得多
+test "RED beats CD on Sphere d=30 by 3+ orders of magnitude (subspace advantage)" {
+  // 多 target 探针确认（native debug/release、wasm-gc release、js release）：
+  //   CD 每次都在 1e-23 ~ 1e-24 收敛；RED 每次都能到 1e-28 以下，
+  //   跨 seed 的最优值通常落在 1e-33 ~ 1e-182，是质的优势。
+  // 降维到 k=5 后，RED 的坐标下降能快速找到随机投影方向上的精确极小值；
+  // CD 在 30 维里每次只沿一个坐标试探，收敛慢得多。
+  //
+  // 注意：RED 的数值存在 target-specific 浮点差异（投影矩阵累加、
+  // box-muller 高斯随机数在 native/wasm/js 下累加顺序/舍入可能不同），
+  // 所以这里的 win 条件用 cd * 1e-3 而不是 red * 1e10 < cd：
+  //   - `red * 1e10 < cd` 等价于要求 RED 好 10 个数量级以上，
+  //     native 下 seed 2-4 只赢 8-9 个数量级，会被阈值挡掉；
+  //   - `red < cd * 1e-3` 只要求 RED 好 3 个数量级，
+  //     3 个 target 下 5 个 seed 全满足，语义依然清晰地表达了"RED 每次都赢"。
   let dim = 30
   let budget = dim * 2000
   let bounds = @lib.make_bounds(-5.0, 5.0)
@@ -2647,13 +2665,14 @@ test "RED beats CD on Sphere d=30 by 9 orders of magnitude (subspace advantage)"
       rng.fork(),
     )
 
-    // 阈值 1e-10 远小于 CD 的 1e-24，但 RED 经常到 1e-30+
+    // RED 自身收敛质量：远优于 CD 的 1e-23 水平
     if red.best_value < 1.0e-10 { red_ok = red_ok + 1 }
-    // RED 比 CD 好（不是每次 9 个数量级，但大概率好）
-    if red.best_value * 1.0e10 < cd.best_value { red_beats_cd = red_beats_cd + 1 }
+    // RED 比 CD 好至少 3 个数量级（target-robust 条件，见上面的说明）
+    if red.best_value < cd.best_value * 1.0e-3 { red_beats_cd = red_beats_cd + 1 }
   }
   assert_true(red_ok >= 4)
-  assert_true(red_beats_cd >= 3)
+  // 所有 target/seed 全赢（探针 5/5）
+  assert_true(red_beats_cd >= 5)
 }
 
 
@@ -3014,4 +3033,347 @@ test "WDA hard constraints: eval count, budget, bounds" {
   )
   assert_true(k0.evaluations > 0)
   assert_true(k0.best_value.is_finite())
+}
+
+
+// ===== SHCD (Success-History Coordinate Descent) =====
+
+// L1: 注册、registry parity 与同 seed 确定性。
+///|
+test "SHCD: registry defaults match direct call and runs are deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Success-History Coordinate Descent" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.success_history_coordinate_descent(
+    @lib.make_shcd_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.success_history_coordinate_descent(
+    @lib.make_shcd_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+// L5: 最终参数在 Sphere 上稳定优于 CD 约 4-5 个数量级。
+///|
+test "SHCD strongly beats CD on Sphere d=10-30" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let dims = [10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    let budget = dim * 200
+    let mut shcd_beats_cd = 0
+    for s in 0..<5 {
+      let rng = @lib.make_rng((s * 43 + 11).to_double())
+      let shcd = @lib.success_history_coordinate_descent(
+        @lib.make_shcd_default_config(budget, dim, bounds),
+        @lib.sphere_function,
+        rng.fork(),
+      )
+      let cd = @lib.coordinate_descent(
+        @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
+        @lib.sphere_function,
+        rng.fork(),
+      )
+      if shcd.best_value * 1000.0 < cd.best_value {
+        shcd_beats_cd = shcd_beats_cd + 1
+      }
+    }
+    assert_true(shcd_beats_cd >= 4)
+  }
+}
+
+// L5: 低预算优于通用强基线；大搜索域 Griewank 上稳定优于 DDS。
+///|
+test "SHCD wins low-budget Sphere and large-domain Griewank vs DDS" {
+  let low_bounds = @lib.make_bounds(-5.0, 5.0)
+  let mut low_wins_dds = 0
+  let mut low_wins_cd = 0
+  for s in 0..<5 {
+    let rng = @lib.make_rng((s * 53 + 13).to_double())
+    let shcd = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_default_config(600, 30, low_bounds),
+      @lib.sphere_function,
+      rng.fork(),
+    )
+    let dds = @lib.dds(
+      @lib.make_dds_config(600, 30, low_bounds, 1.0),
+      @lib.sphere_function,
+      rng.fork(),
+    )
+    let cd = @lib.coordinate_descent(
+      @lib.make_coordinate_descent_config(600, 30, low_bounds, 1.0, 0.5),
+      @lib.sphere_function,
+      rng.fork(),
+    )
+    if shcd.best_value < dds.best_value {
+      low_wins_dds = low_wins_dds + 1
+    }
+    if shcd.best_value < cd.best_value {
+      low_wins_cd = low_wins_cd + 1
+    }
+  }
+  assert_true(low_wins_dds >= 4)
+  assert_true(low_wins_cd >= 4)
+
+  let wide_bounds = @lib.make_bounds(-600.0, 600.0)
+  let dims = [10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    let budget = dim * 200
+    let mut wins_dds = 0
+    for s in 0..<5 {
+      let rng = @lib.make_rng((s * 53 + 13).to_double())
+      let shcd = @lib.success_history_coordinate_descent(
+        @lib.make_shcd_default_config(budget, dim, wide_bounds),
+        @lib.griewank_function,
+        rng.fork(),
+      )
+      let dds = @lib.dds(
+        @lib.make_dds_config(budget, dim, wide_bounds, 60.0),
+        @lib.griewank_function,
+        rng.fork(),
+      )
+      if shcd.best_value < dds.best_value {
+        wins_dds = wins_dds + 1
+      }
+    }
+    assert_true(wins_dds >= 4)
+  }
+}
+
+// L6: 成功历史选择不能解决强多峰欺骗；这是适用边界而非 bug。
+///|
+test "SHCD is outperformed by DDS/CD on Ackley and Rastrigin" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let rastrigin_dims = [10, 30]
+  for di in 0..<rastrigin_dims.length() {
+    let dim = rastrigin_dims[di]
+    let budget = dim * 200
+    let mut dds_beats_shcd = 0
+    let mut cd_beats_shcd = 0
+    for s in 0..<5 {
+      let rng = @lib.make_rng((s * 43 + 11).to_double())
+      let shcd = @lib.success_history_coordinate_descent(
+        @lib.make_shcd_default_config(budget, dim, bounds),
+        @lib.rastrigin_function,
+        rng.fork(),
+      )
+      let dds = @lib.dds(
+        @lib.make_dds_config(budget, dim, bounds, 1.0),
+        @lib.rastrigin_function,
+        rng.fork(),
+      )
+      let cd = @lib.coordinate_descent(
+        @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
+        @lib.rastrigin_function,
+        rng.fork(),
+      )
+      if dds.best_value < shcd.best_value {
+        dds_beats_shcd = dds_beats_shcd + 1
+      }
+      if cd.best_value < shcd.best_value {
+        cd_beats_shcd = cd_beats_shcd + 1
+      }
+    }
+    assert_true(dds_beats_shcd >= 4)
+    assert_true(cd_beats_shcd >= 4)
+  }
+
+  let dim = 30
+  let budget = dim * 200
+  let mut cd_beats_shcd = 0
+  for s in 0..<5 {
+    let rng = @lib.make_rng((s * 43 + 11).to_double())
+    let shcd = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      rng.fork(),
+    )
+    let cd = @lib.coordinate_descent(
+      @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
+      @lib.ackley_function,
+      rng.fork(),
+    )
+    if cd.best_value < shcd.best_value {
+      cd_beats_shcd = cd_beats_shcd + 1
+    }
+  }
+  assert_true(cd_beats_shcd >= 4)
+}
+
+// L3: 多预算 × 多维度核对真实调用数、计数、有限性与 bounds。
+///|
+test "SHCD hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for bi in 0..<budgets.length() {
+    let budget = budgets[bi]
+    for di in 0..<dims.length() {
+      let dim = dims[di]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let result = @lib.success_history_coordinate_descent(
+        @lib.make_shcd_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(result.evaluations, calls.val)
+      assert_true(result.evaluations > 0)
+      assert_true(result.evaluations <= budget)
+      assert_true(result.best_value.is_finite())
+      assert_eq(result.best_solution.length(), dim)
+      for d in 0..<dim {
+        assert_true(result.best_solution[d].is_finite())
+        assert_true(result.best_solution[d] >= -5.0)
+        assert_true(result.best_solution[d] <= 5.0)
+      }
+    }
+  }
+
+  for budget in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_default_config(budget, 5, bounds),
+      f,
+      @lib.make_rng(1.0),
+    )
+    assert_true(calls.val == 0)
+    assert_true(result.evaluations == 0)
+    assert_true(result.best_value == 1.0e308)
+    assert_eq(result.best_solution.length(), 0)
+  }
+
+  for dim in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_default_config(100, dim, bounds),
+      f,
+      @lib.make_rng(1.0),
+    )
+    assert_true(calls.val == 0)
+    assert_true(result.evaluations == 0)
+    assert_true(result.best_value == 1.0e308)
+    assert_eq(result.best_solution.length(), 0)
+  }
+}
+
+// L4: 正/反向试探、重启、非法参数兜底和高维压力均须有界终止。
+///|
+test "SHCD branch coverage: reverse probes, restarts, invalid params, d=100" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+
+  // 常量目标不会改进，budget=2/3 必须完成初始评估及两个方向的守卫。
+  for budget in [2, 3] {
+    let calls = Ref(0)
+    let f = fn(_x : Array[Double]) {
+      calls.val = calls.val + 1
+      1.0
+    }
+    let result = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_default_config(budget, 1, bounds),
+      f,
+      @lib.make_rng(7.0),
+    )
+    assert_eq(calls.val, budget)
+    assert_eq(result.evaluations, budget)
+    assert_true(result.best_value == 1.0)
+  }
+
+  // 足够长的无改进序列会反复触发随机重启，历史最优仍保持有限。
+  let restart_calls = Ref(0)
+  let constant = fn(_x : Array[Double]) {
+    restart_calls.val = restart_calls.val + 1
+    1.0
+  }
+  let restarted = @lib.success_history_coordinate_descent(
+    @lib.make_shcd_default_config(240, 3, bounds),
+    constant,
+    @lib.make_rng(9.0),
+  )
+  assert_eq(restarted.evaluations, restart_calls.val)
+  assert_true(restarted.evaluations <= 240)
+  assert_true(restarted.evaluations > 100)
+  assert_true(restarted.best_value == 1.0)
+  assert_eq(restarted.best_solution.length(), 3)
+
+  let invalid_params = [
+    (0.0, 0.5, 0.45),
+    (-1.0, 0.5, 0.45),
+    (0.4, 0.0, 0.9),
+    (0.4, 1.0, 0.9),
+    (0.4, 0.25, -1.0),
+    (0.4, 0.25, 1.0e300),
+  ]
+  for i in 0..<invalid_params.length() {
+    let (step, shrink, explore) = invalid_params[i]
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = @lib.success_history_coordinate_descent(
+      @lib.make_shcd_config(160, 5, bounds, step, shrink, explore),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_eq(result.evaluations, calls.val)
+    assert_true(result.evaluations <= 160)
+    assert_true(result.best_value.is_finite())
+    assert_eq(result.best_solution.length(), 5)
+  }
+
+  let stress_calls = Ref(0)
+  let stress_f = fn(x : Array[Double]) {
+    stress_calls.val = stress_calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let stress = @lib.success_history_coordinate_descent(
+    @lib.make_shcd_default_config(1000, 100, bounds),
+    stress_f,
+    @lib.make_rng(99.0),
+  )
+  assert_eq(stress.evaluations, stress_calls.val)
+  assert_true(stress.evaluations <= 1000)
+  assert_true(stress.best_value.is_finite())
+  assert_eq(stress.best_solution.length(), 100)
 }

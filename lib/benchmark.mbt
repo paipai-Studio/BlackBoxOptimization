@@ -2694,6 +2694,16 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       weighted_direction_aggregation(make_wda_config(e, d, b, k, 0.01, 1.0, 0.5), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Success-History Coordinate Descent",
+    run: (e, d, b, r, f) => {
+      success_history_coordinate_descent(
+        make_shcd_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
   entries
 }
 

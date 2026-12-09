@@ -1,79 +1,167 @@
 # 新算法添加流程 (Build Guide)
 
 > 每次向 BlackBoxOptimization 框架添加一个新算法时，按照本流程执行。
-> 目标：**零编译器警告 + 100% 测试通过 + 预算守卫严格 + 解始终在 bounds 内**。
+> 目标：**零编译器警告 + 100% 测试通过 + 预算守卫严格 + 解始终在合法 bounds 内 + 性能结论有数据支撑**。
+>
+> 本流程中的“性能”包含两件事，不能混为一谈：
+> 1. **优化性能**：相同目标函数、维度、搜索域和评估预算下的解质量、成功率、稳定性及达到目标所需评估次数。
+> 2. **计算性能**：每次迭代的时间、额外内存、随维度/预算增长的开销。运行时间不能替代解质量，解质量也不能掩盖失控的计算开销。
 
-## 流程概览（7 步，严格按序）
+## 流程概览（Phase 0–5，严格按序）
 
+```text
+Phase 0: 设计与基线 — 查重、提出假设、列出 evaluate 调用点、确认改动前测试为绿
+Phase 1: 实现 — Config + 输入守卫 + 预算计数 + 确定性 + 数值/复杂度检查
+Phase 2: 注册 — 唯一名称、单一默认参数来源、registry parity、moon check
+Phase 3: 性能探针（不可跳过）— 正确的实验口径 + 预算曲线 + 统计 + 参数扫描 + 运行开销
+Phase 4: 测试 — 注册/边界/预算/确定性/质量/比较/反例，测试断言必须来自探针或明确目标
+Phase 5: 终验 — 格式化、多 target、全量测试、release、示例、清理与交付记录
 ```
-Phase 0: 设计 — 回答 3 个问题（查重/预期/evaluate 调用点数）
-Phase 1: 实现 — Config + 守卫 + MoonBit 坑 + 预算守卫清单
-Phase 2: 注册 — benchmark.mbt + moon check 零警告
-Phase 3: 探针验证（⚠️ 正式步骤，不可跳过）— 5 函数 × 4 维度 × 参照算法均值对比
-Phase 4: 测试 — 5 层测试（注册/EdgeAlgo/收敛/硬约束/反例）+ 探针数据驱动断言
-Phase 5: 终验 — moon check && moon test && moon test --release
-```
 
-**Phase 3 探针为什么是正式步骤？**
-- 前 15 个新算法走"实现→写测试→pass"，看起来顺利
-- **直到 RED**：没跑探针就不会发现它赢 CD 9 个数量级的 SOTA 性能，也不会写对应的强断言测试
-- 探针是连接 Phase 0 的 Q2 假设和 Phase 4 测试断言的**唯一桥梁**。没有探针，测试就是瞎写。
-- 参数扫描探针（Phase 3.5）可以发现"参数无解的结构性失败"（如 AGS 在 Rosenbrock 上）
+### 阶段出口条件
+
+| 阶段 | 未满足以下条件，不得进入下一阶段 |
+|------|--------------------------------|
+| Phase 0 | 已说明新机制、预期优势/劣势、全部 evaluate 调用点；基线测试结果已记录 |
+| Phase 1 | 每个 evaluate 前都有独立预算守卫；非法输入返回统一 sentinel；同 seed 可复现 |
+| Phase 2 | 注册表名称唯一；registry 默认参数与专项测试一致；编译零警告 |
+| Phase 3 | 必跑矩阵无遗漏；逐 seed 原始结果、均值/中位数/胜率/成功率和实际评估数已记录；反例已暴露 |
+| Phase 4 | 所有调用点和关键退出路径均被覆盖；质量与比较断言有探针依据；全量测试通过 |
+| Phase 5 | CI 对应命令通过；临时探针已删除；交付说明包含性能数据、适用边界和测试结果 |
+
+**Phase 3 不是“跑一下看看”**：它是连接 Q2 假设和 Phase 4 断言的唯一桥梁。探针既可能证明新算法的优势，也可能证明它没有独立价值。不得只保留有利的函数、维度、预算或 seed。
 
 ---
 
-## 0. 设计阶段：先回答 3 个问题
+## 0. 设计与基线阶段
 
-在开始写代码之前，明确以下几点：
+### 0.1 先确认基线，避免把旧问题算到新算法头上
 
-### Q1: 这个算法引入了什么**全新的搜索范式**？
-❌ 不要做已有算法的轻微变体（如"把 GA 的交叉概率从 0.7 改成 0.8"）
-✅ 要做现有框架里**没有的机制**。比如：
-- 有限差分数值梯度（TRR、FDMD）→ 框架之前没有任何用数值梯度的
-- 镜像采样（OBS）→ 之前所有算法都是随机扰动，没人利用 bounds 对称性
-- 随机块坐标下降（SBCD）→ 框架有 CD（固定序）和 DDS（概率子集），但没有"块"这个概念
-- **随机嵌入降维（RED）** → 所有 407 个现有算法都在 R^d 搜索，RED 是第一个真正降维到 R^k 的
+在修改代码前执行：
 
-**快速查重**：在 `lib/benchmark.mbt` 里 `grep -i 'name: "关键词"'` 确认没有。
-
-### Q2: 它适用于哪类函数？（提前预期优缺点）
-⚠️ **这是假设，不是结论。探针阶段会打脸或证实。**
-
-| 耦合结构 | 好的搜索范式 | 坏的搜索范式 |
-|---------|-------------|-------------|
-| 邻维度耦合（Rosenbrock x[i+1]≈x[i]²） | 块结构（SBCD）、逐维精修（CD） | 随机投影（RED）、梯度法（TRR） |
-| 全局乘积耦合（Griewank Πcos()） | 概率任意子集（DDS）、降维投影（RED） | 固定块（SBCD）、镜像（OBS） |
-| 狭长谷底 + plateau（Rosenbrock） | 多起点、概率子集 | 梯度法（TRR/FDMD/AGS） |
-| 多峰欺骗（Ackley） | 降维投影（RED）、重跳型 | 纯精修型（CD） |
-| 平滑凸（Sphere） | 几乎所有算法 | 块结构（SBCD 在 k 太小时可能反卡） |
-
-**RED 反直觉案例**（探针发现）：
-- 我预测 "Sphere/Ackley 存疑" → 实测 RED 在 Sphere d=30 **赢 CD 9 个数量级**（6.8e-33 vs 8.7e-24）
-- 我预测 "降维丢失耦合信息是劣势" → 实测降维在平滑凸和欺骗多峰上反而是**优势**
-- 我预测 "Rosenbrock 有难度" → 实测部分赢 DDS（但确实不如 CD）
-
-**教训**：写 Q2 的目的不是"猜对"，是**让你对探针结果有预期**，方便识别哪些结果是反直觉的、值得写反例测试固化。
-
-### Q3: 算法核心循环里有**多少处** evaluate() 调用点？
-每一个调用点都必须有**独立的预算守卫**。别指望循环顶部的 `while evaluations < max_evals` 能覆盖。
+```bash
+export PATH="$HOME/.moon/bin:$PATH"
+cd /data/code/BlackBoxOptimization
+moon version
+moon check --deny-warn
+moon test
 ```
-❌ 典型 bug：
-   while evaluations < max_evals {
-     // 循环内没有守卫，下面这行可能让 evaluations 越界
-     if step < 1e-10 { x = random_solution(...); fx = evaluate(f, x); evaluations++ }
-   }
-✅ 正确：
-   while evaluations < max_evals {
-     if step < 1e-10 && evaluations + 1 < max_evals { ... }
-   }
+
+记录：
+
+- 当前 commit 与 MoonBit 版本；
+- 改动前测试总数和结果；
+- 是否已有与本次改动无关的失败。
+
+如果基线不是绿色，先区分既有失败与本次改动。不得通过删除、跳过或弱化无关测试来“修复”。
+
+如果预计修改 `core.mbt`、公共 RNG、`evaluate`、bounds、`approx_gradient`、注册表或其他共享热路径，还要在改动前记录 RS、CD、DDS、RED 及受影响算法的代表性性能数据（固定 seed、函数、维度、预算和 release 模式）。公共改动可能让所有算法一起变快、变慢或改变随机流，不能只跑新算法。
+
+### 0.2 Q1：引入了什么全新的搜索范式？
+
+不要只做已有算法的轻微变体，例如仅修改交叉概率、把固定步长换成另一个常数，或给已有算法换一个显示名称。
+
+可以接受的新机制包括：
+
+- 框架中首次使用的搜索方向、采样分布、降维方式、代理模型、信用分配或预算分配机制；
+- 已有机制的**新组合**，但必须解释组合解决了哪个旧机制不能解决的问题；
+- 有明确研究/教学价值的经典算法缺失实现。
+
+**查重至少做两轮**：
+
+```bash
+# 1) 按显示名称查重
+# 在 lib/benchmark.mbt 搜索可能的算法名、缩写和别名
+# 2) 按机制查重，而不只是按名字查重
+# 搜索 gradient、embedding、block、direction、restart、archive、surrogate 等关键词
 ```
+
+同时阅读 `lib/` 中机制相近的实现，并在设计记录中写出：
+
+- 最接近的 2–3 个现有算法；
+- 相同点；
+- 本质差异；
+- 新算法预期在什么结构上补上它们的短板。
+
+如果只是参数变体，应优先增强现有算法，而不是增加注册表条目。
+
+### 0.3 Q2：预期适用于哪类函数？
+
+提前写出可被探针推翻的假设：
+
+| 问题 | 设计时必须回答 |
+|------|----------------|
+| 耦合结构 | 更适合可分、邻维耦合、全局乘积耦合，还是多峰欺骗？ |
+| 预算区间 | 在极低预算、中等预算还是高预算下可能有优势？ |
+| 维度趋势 | 随维度升高，优势保持、消失还是反转？ |
+| 预期参照 | 至少选择一个随机基线、一个通用强基线和一个机制相近的算法 |
+| 主要风险 | 是否可能在 Rosenbrock 狭长谷底、多峰函数或大搜索域中失效？ |
+| 计算代价 | 是否有矩阵分解、排序、全体配对、O(d²) 更新或大规模存档？ |
+
+常见结构与参照：
+
+| 函数结构 | 重点测试函数 | 应重点参照 |
+|----------|--------------|------------|
+| 平滑凸、可分 | Sphere | CD、RED、FDMD/TRR、RS |
+| 邻维耦合、狭长谷底 | Rosenbrock | CD、SBCD、DDS、RS |
+| 全局乘积耦合 | Griewank | DDS、RED、SBCD、RS |
+| 欺骗性多峰 | Ackley | RED、DDS、CD、RS |
+| 可分多峰 | Rastrigin | RED、DDS、多起点类、RS |
+
+这些只是假设。探针结果与假设相反时，应记录反直觉发现，而不是修改实验口径来迎合原假设。
+
+### 0.4 Q3：列出全部 evaluate 调用点
+
+在写实现前编号，例如：
+
+```text
+E1: 初始解评估
+E2: 种群初始化中的每个个体
+E3: 普通候选解评估
+E4: 有限差分/梯度批量评估，每轮最多 dim 次
+E5: 线搜索回退评估
+E6: 重启/重跳后的重新评估
+```
+
+对每个调用点写明：
+
+- 一次最多消耗多少次评估；
+- 从哪个循环或分支到达；
+- 进入前如何确认剩余预算足够；
+- 预算耗尽后返回哪个最优解。
+
+**不要假设循环顶部的一次 `while evaluations < max_evals` 能保护循环内的所有分支。**
+
+### 0.5 Q4：明确不变量和失败路径
+
+至少列出：
+
+- 有效输入下返回解长度必须为 `dim`；
+- 所有坐标必须是有限值，并位于给定 bounds 内；
+- `evaluations` 必须等于目标函数实际调用次数；
+- `evaluations <= max_evaluations`；
+- 相同 seed、相同输入必须逐位可复现；
+- 重启、线搜索失败、步长归零、种群退化、除零和溢出时如何退出；
+- 非法算法参数（如 `k=0`、种群小于 4、收缩率为 0/1）如何兜底。
+
+### 0.6 Q5：预先定义“有性能价值”的判据
+
+不要求新算法在所有函数上击败现有 SOTA，但至少要属于以下一种：
+
+1. 在明确的函数结构、维度和预算区间内，稳定优于 RS 和一个合适的强基线；
+2. 达到相同目标精度所需评估次数显著更少；
+3. 在其他算法失效的场景中，成功率或鲁棒性明显更好；
+4. 机制独特且具有研究/教学价值，但性能不占优。此类只能作为**负结果/多样性算法**登记，必须如实写明劣势，不得宣称性能优势。
+
+如果探针表明它既没有稳定优势，也没有独特机制或教学价值，应删除实现，而不是靠放宽测试强行合并。
 
 ---
 
-## 1. 实现阶段（`lib/classic_algorithms.mbt`）
+## 1. 实现阶段
 
-### 1.1 必须包含的 3 个导出项
-每个算法需要导出：Config 结构体 + make_config 构造函数 + 主算法函数
+新算法默认放在 `lib/classic_algorithms.mbt`；若该算法属于已有明显分类，也可放入对应的 `recent_algorithms_*.mbt` 或 `swarm_algorithms_*.mbt`，但不得分散同一算法的 Config、构造函数和主流程。
+
+### 1.1 必须导出的接口
 
 ```moonbit
 ///|
@@ -81,7 +169,7 @@ pub struct XxxConfig {
   max_evaluations : Int32
   dimension : Int32
   bounds : Bounds
-  // ... 算法特有参数
+  // 算法特有参数
 }
 
 ///|
@@ -89,323 +177,678 @@ pub fn make_xxx_config(
   max_evaluations : Int32,
   dimension : Int32,
   bounds : Bounds,
-  // ...
+  // 算法特有参数
 ) -> XxxConfig {
   XxxConfig::{ max_evaluations, dimension, bounds, /* ... */ }
 }
 
 ///|
-pub fn xxx_search(config : XxxConfig, f : (Array[Double]) -> Double, rng : RNG) -> OptimizationResult { ... }
-```
-
-### 1.2 强制前置守卫（**最容易忘！**）
-```moonbit
-if max_evals <= 0 || dim <= 0 {
-  return OptimizationResult::{ best_solution: [], best_value: 1.0e308, evaluations: 0 }
+pub fn xxx_search(
+  config : XxxConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  // ...
 }
 ```
-1.0e308 是项目统一的 sentinel 值（在 `test/extra_test.mbt` 的 edge_algos 里所有算法都检查这个）。
 
-### 1.3 MoonBit 语言坑（重要！）
-| 陷阱 | 错误写法 | 正确写法 |
-|------|---------|---------|
-| **Array 是引用语义** | `let x_plus = x_best`（alias！） | 深拷贝 `let x_plus : Array[Double] = []; for d in 0..<dim { x_plus.push(x_best[d]) }` |
-| **Assert_true 无 message** | `assert_true(cond, "msg")` | `assert_true(cond)` |
-| **Double 字面量** | `1e10`（parse error） | `1.0e10` |
-| **未使用变量必须处理** | 会触发 Error 级 warning | 不用的用 `_name` 或干脆删掉 |
-| **闭包 + Ref 计数** | — | `let calls = Ref(0); let f = fn(x) { calls.val = calls.val + 1; target(x) }` |
-| **for 循环变量未使用** | `for d in 0..<dim { array.push(0.0) }` | `for _d in 0..<dim { ... }` |
+建议额外提供注册表默认参数构造函数，例如 `make_xxx_default_config(max_evals, dim, bounds)`，让注册表和测试共享同一份默认值，避免两处复制 `k`、步长或种群公式后发生漂移。
 
-### 1.4 每处 evaluate() 调用点的预算守卫清单
+### 1.2 强制入口守卫
 
-```
-入口 evaluate:  evaluate(f, x_initial)          → 循环前检查 max_evals <= 0
-循环内 1:       evaluate(f, candidate)          → 调用前检查 evaluations + 1 <= max_evals
-循环内 2（梯度类）: O(d) 次有限差分             → 调用前检查 evaluations + dim + 1 <= max_evals
-循环内 3（重跳/重启）: evaluate(f, restarted_x)  → 调用前检查 evaluations + 1 <= max_evals
+```moonbit
+if max_evals <= 0 || dim <= 0 {
+  return OptimizationResult::{
+    best_solution: [],
+    best_value: 1.0e308,
+    evaluations: 0,
+  }
+}
 ```
 
-### 1.5 RNG 传递规范
-算法签名统一用 `rng : RNG`，由 benchmark.mbt 的注册入口传入。算法内部调用 `RNG::next(rng)` 生成随机数，**不要自己创建 RNG**。
+要求：
 
-### 1.6 公共工具函数（复用）
-以下函数已在 `classic_algorithms.mbt` 中，直接调用即可：
-- `random_solution(dim, bounds, rng) → Array[Double]`
-- `evaluate(f, x) → Double`
-- `box_muller(u1, u2) → Double`（高斯扰动）
-- `approx_gradient(f, x, fx, dim, eps, bounds) → Array[Double]`（有限差分梯度，TRR/FDMD 共用）
+- 必须在分配长度为 `dim` 的数组或调用 `random_solution` 之前执行；
+- 零/负预算和零/负维度均不得调用目标函数；
+- 哨兵值统一为 `1.0e308`；
+- 此路径的 `best_solution` 为空、`evaluations == 0`。
+
+### 1.3 每个 evaluate 调用点独立守卫
+
+每次调用前都要确认“本次调用后不会超预算”。批量评估前必须确认整批是否能完成；如果设计上允许只执行批次的一部分，则必须真正实现部分批次，不能仍按整批计数。
+
+```text
+单次候选：  evaluations + 1 <= max_evals
+梯度批次：  evaluations + dim <= max_evals
+种群初始化：每初始化一个体前检查，或在分配前确认 population_size <= max_evals
+重启路径：  重启解的 evaluate 前再次检查
+线搜索：    每次回退候选 evaluate 前再次检查
+```
+
+维护计数时遵守：
+
+- 只有实际调用 `f` 后才能增加 `evaluations`；
+- `random_solution`、数组拷贝、投影、排序不消耗评估；
+- 不得为了“预计会评估”而提前计数；
+- 所有提前 `break`/`return` 路径都要返回当前真实计数和当前最优解；
+- 若一次内部调用封装了 `evaluate`，仍要追踪其内部实际调用次数。
+
+### 1.4 最优解与 bounds
+
+- 只有在新值严格更优时更新 `best_value` 和 `best_solution`；
+- 更新最优解时若数组会被后续修改，必须深拷贝，不能保存别名；
+- 所有候选解在传给 `f` 前都要经过 `bounds.clamp`，或由构造方式保证在 bounds 内；
+- 对 `min <= max` 的正常/退化区间，返回解必须逐维位于 `[min, max]`；
+- 对 `min > max` 的反向区间，不要求满足不可能的区间关系，但不得崩溃、死循环或产生非有限坐标；
+- 中间方向、步长、协方差和权重更新要防止 `NaN`/`Inf` 传播；发现退化时使用明确的重启、重置或退出路径。
+
+### 1.5 确定性与 RNG
+
+- 只使用调用方传入的 `rng`，不得在算法内部重新 `make_rng`；
+- 不得使用系统时间、随机全局状态、哈希遍历顺序或未初始化内存影响搜索；
+- 同 seed、同输入、同 target 下结果应可复现；
+- 不保存跨调用的可变全局状态或算法缓存；
+- 注册表基准中由框架对每个算法使用 `rng.fork()`，算法不得依赖其他算法是否消耗过随机数。
+
+### 1.6 计算复杂度与内存预算
+
+实现后必须回答：
+
+- 每次候选评估之外，是否还有 `O(d²)`、`O(d³)`、全种群两两距离或全历史排序？
+- 这些计算是每轮执行，还是可以初始化一次、按需更新？
+- 存档、方向集合、协方差矩阵和历史记录是否有固定上限？
+- 重启是否持续累积数组、种群或历史而不释放？
+- 高维 `d=100`、预算 `1000` 时，是否会出现远高于同预算 RS 的额外开销？
+
+禁止把所有工作都拖到“收敛后”处理，也禁止为了少量评估构建巨大的矩阵。若算法机制确实需要较高复杂度，必须在探针中记录维度 scaling，并在文档/交付说明中写明适用规模。
+
+### 1.7 MoonBit 注意事项
+
+| 陷阱 | 正确做法 |
+|------|----------|
+| Array 是引用语义 | 保存最优解前逐元素复制；`let x_new = x_best` 只是别名 |
+| `assert_true` 不接受消息参数 | 使用 `assert_true(cond)`，把说明放在测试名和注释中 |
+| 浮点字面量 | 使用 `1.0e10`，不要写 `1e10` |
+| 未使用变量 | 删除，或按项目约定使用 `_name`；警告不得累积 |
+| 有返回值的函数结果未使用 | 按编译器要求写 `let _ = fn(...)` |
+| `Double` 方法不存在 | 以当前 MoonBit 标准库为准；必要时用 `x != x` 检测 NaN，用 `x.abs() > 1.0e300` 检测溢出风险 |
+| 数学函数名与其他语言习惯不同 | 当前版本自然对数使用 `@math.ln`，不是 `@math.log`；三角函数、指数等以编译器和标准库为准 |
+| 循环变量未使用 | 写成 `for _i in ...` |
+| 测试中解构未使用字段 | 使用 `_fname` 等下划线名称 |
+| 临时调试输出和调试文件 | 验证完成后全部删除，不进入最终提交 |
 
 ---
 
-## 2. 注册阶段（`lib/benchmark.mbt`）
+## 2. 注册与静态检查
 
-在 `default_algorithms()` 函数的 entries.push 列表末尾添加：
+### 2.1 添加唯一注册表条目
+
+在 `lib/benchmark.mbt` 的 `default_algorithms()` 中追加：
 
 ```moonbit
 entries.push(AlgoEntry::{
   name: "Algorithm Display Name",
   run: (e, d, b, r, f) => {
-    xxx_search(make_xxx_config(e, d, b, /* 默认参数 */), f, r)
+    xxx_search(make_xxx_default_config(e, d, b), f, r)
   },
 })
 ```
 
-注册参数选择原则：
-- `initial_step` / `step_scale` → 相对 bounds 跨度的合理比例（如 `span * 0.25` 或固定 `1.0`，搜索域大的函数在测试时单独调）
-- `block_size` → 自适应 `if d >= 4 { 2 } else { 1 }`
-- `epsilon_grad` → `1.0e-5`（不要太小，WASM 精度有限）
+要求：
 
-### 编译检查
+- 名称同时搜索全称、缩写和大小写变体，确保唯一；
+- 注册表是默认超参数的唯一来源；
+- 维度相关参数必须显式处理 `d=1/3/4/8` 等边界，例如 `k > dim` 时裁剪；
+- 初始步长若依赖搜索域，应明确使用 `b.max - b.min` 的比例，不能把某个固定域上的步长误用于所有域；
+- 不允许在注册表中调用测试专用分支、读取环境变量或根据函数名称切换算法行为。
+
+### 2.2 注册表与直接调用一致性
+
+专项测试必须通过名称找到注册表条目，并用相同输入运行：
+
+1. `(entry.run)(...)`；
+2. 显式构造的 `xxx_search(make_xxx_config(...))`。
+
+比较两者的 `best_value`、`best_solution` 和 `evaluations`。如果默认参数公式在测试中复制，注册表参数变化后该测试应失败，从而提醒同步更新。
+
+### 2.3 编译检查
+
 ```bash
-export PATH="/home/alice/.moon/bin:$PATH"
-cd /data/code/BlackBoxOptimization
-moon check
-# 必须零警告！Warning 在这个项目里按 Error 处理
+moon fmt --check          # 若基线格式干净，此项必须通过
+moon check --deny-warn
 ```
+
+先在 Phase 0 确认 `moon fmt --check` 是否本来就失败。若失败来自未修改的历史代码，**不要为了让检查变绿而顺带全仓重排**；可运行 `moon fmt` 生成标准格式副本，只把本次新增/修改块的格式应用到工作区，并在交付中说明“全仓 fmt 为既有失败”。若基线格式干净，则本次 `moon fmt --check` 必须通过。
+
+无论哪种情况，都要检查 diff，只保留本次相关的语义和格式变化。项目 CI 将编译警告视为错误，因此不能以“本地只是 warning”为由继续。
 
 ---
 
-## 3. 探针验证阶段（**正式步骤，不可跳过**）
+## 3. Phase 3：性能探针验证（不可跳过）
 
-> **为什么探针是正式步骤而不是可选？**
-> 前 15 个新算法都是"写实现 → 写测试 → pass"，看起来很顺利。直到 RED：
-> - 如果没跑探针，我会以为它"和 DDS/SBCD 差不多"，错过它**赢 CD 9 个数量级**的 SOTA 性能
-> - 如果没跑探针，我会在测试里写过于保守的断言（比如用 `red.best_value < 1e-5` 而不是 `red.best_value * 1e10 < cd.best_value`）
-> - 如果没跑探针，我不会发现 RED 在 Rosenbrock d=30 上**部分赢 DDS**（验证了"降维=丢失耦合"的假设不完全成立）
->
-> **探针是连接 Q2 假设和 Step 4 测试的桥梁**。没有探针，测试就是瞎写。
+### 3.1 先做正确性 smoke test，再跑性能实验
 
-### 3.1 探针文件模板
+临时探针文件放在 `test/probe_xxx.mbt`，先覆盖：
 
-写临时文件到 `test/probe_xxx.mbt`，**只跑均值对比，不写任何断言**：
+- `d = 1, 3, 10`；
+- `budget = 1, 2, 3, 5, 10, 25, 50`；
+- 正常 bounds、退化 bounds；
+- 能触发初始化、主循环、线搜索失败、重启和退出的参数。
 
-```moonbit
-///|
-test "PROBE_xxx: baseline stats" {
-  let b = @lib.make_bounds(-5.0, 5.0)
-  // 必跑函数集（覆盖所有耦合结构）
-  let fns = [
-    (@lib.sphere_function, "Sph"),      // 平滑凸 → sanity check
-    (@lib.rosenbrock_function, "Ros"),  // 邻维耦合 + 狭长谷底 → 梯度法反例检测器
-    (@lib.griewank_function, "Gri"),    // 全局乘积耦合 → 块结构 vs 概率子集
-    (@lib.ackley_function, "Ack"),      // 欺骗性多峰 → 精修型反例检测器
-    (@lib.rastrigin_function, "Ras"),  // 可分多峰 → 重跳型 sanity check
-  ]
-  // 必跑维度：d=5（默认）、d=10（中等）、d=20/d=30（极端）
-  let dims = [5, 10, 20, 30]
+如果存在超预算、计数不一致、NaN、越界、崩溃或死循环，先回 Phase 1 修复。**正确性未稳定前得到的性能数字没有意义。**
 
-  for fi in 0..<fns.length() {
-    let (f, fname) = fns[fi]
-    for di in 0..<dims.length() {
-      let d = dims[di]
-      let budget = d * 2000   // 预算随维度线性增长
-      let mut new_sum = 0.0    // 新算法
-      let mut cd_sum = 0.0     // 参照：CD（逐维精修 SOTA）
-      let mut dds_sum = 0.0    // 参照：DDS（概率子集 SOTA）
-      let mut rs_sum = 0.0     // 参照：Random Search（基线）
-      for s in 0..<5 {
-        let rng = @lib.make_rng((s * 17 + 1).to_double())
-        new_sum = new_sum + @lib.xxx_search(@lib.make_xxx_config(budget, d, b, ...), f, rng.fork()).best_value
-        cd_sum = cd_sum + @lib.coordinate_descent(@lib.make_coordinate_descent_config(budget, d, b, 1.0, 0.5), f, rng.fork()).best_value
-        dds_sum = dds_sum + @lib.dds(@lib.make_dds_config(budget, d, b, 1.0), f, rng.fork()).best_value
-        rs_sum = rs_sum + @lib.random_search(@lib.make_random_search_config(budget, d, b), f, rng.fork()).best_value
-      }
-      println("  \{fname} d=\{d}: NEW=\{new_sum/5.0} CD=\{cd_sum/5.0} DDS=\{dds_sum/5.0} RS=\{rs_sum/5.0}")
-    }
-  }
-  assert_true(true)  // 让测试框架不报错
-}
+### 3.2 必跑优化性能矩阵
+
+先运行低预算冒烟组合 `(B=1,2,3,5,10,25)`，确认每个预算下都能正常返回，再进入正式质量实验。性能结论必须使用相同的预算定义；`B` 均指**目标函数评估次数上限**，不是迭代轮数。
+
+最小完整矩阵如下：
+
+| 维度 | `d = 5, 10, 20, 30` |
+|------|---------------------|
+| 函数 | Sphere、Rosenbrock、Griewank、Ackley、Rastrigin |
+| 主预算 | `B = 200d`，用于完整横向比较 |
+| 预算曲线 | 在 Sphere、Rosenbrock、Griewank 上增加 `B = 20d` 和 `B = 2000d` |
+| 高预算结论 | 若声称高预算优势，必须在对应函数上补 `B = 2000d` 数据；不能从低预算外推 |
+| 探索 seed | 至少 5 个，用于发现趋势和崩溃 |
+| 性能结论 seed | 至少 10 个，并保存每个 seed 的逐次结果 |
+| 最终回归测试 seed | 使用未参与调参的固定 holdout seeds，至少 5 个；允许 1 个 outlier 时应明确写出 |
+
+每个 cell 同时运行：
+
+- 新算法；
+- RS：最低基线；
+- DDS：概率子集/通用搜索参照；
+- CD：逐维精修参照；
+- 至少一个与新机制最接近的算法，例如 RED、SBCD、RDLS、TRR/FDMD 或多起点类算法。
+
+如果某个参照明显不适合该函数，仍保留结果；不得只挑选能衬托新算法的对手。
+
+### 3.3 搜索域必须显式记录
+
+不同搜索域的结果不能直接横向比较。至少区分：
+
+- **统一耦合比较域**：五个核心函数均使用 `[-5, 5]`，用于和历史 RED/WDA 数据对照；
+- **函数标准域抽测**：Griewank `[-600, 600]`、Ackley `[-32.768, 32.768]`、Rastrigin `[-5.12, 5.12]`、Schwefel `[-500, 500]`；
+- 如果算法步长依赖域宽，必须分别记录对应默认参数，不能把 `[-5,5]` 上的步长直接宣称为大域最优。
+
+大搜索域至少在 `d=10,30`、`B=200d` 和 `B=2000d` 下抽测。
+
+### 3.4 公平比较规则
+
+所有横向比较必须满足：
+
+1. 同一目标函数实现、维度、bounds、已知最优值和评估预算上限；
+2. 同一 trial 内使用相同初始 RNG 状态，每个算法调用 `rng.fork()`；
+3. 各算法使用各自推荐参数，但必须记录完整参数；不能为了让新算法获胜而给参照算法使用明显病态参数；
+4. 记录实际 `evaluations`。预算上限相同但提前停止时，实际调用数可以不同，必须在结果中披露；
+5. 不允许一个算法使用函数解析梯度、另一个只使用函数值，除非比较的就是“利用额外信息”的不同问题设定；
+6. 不允许把测试 seed 反复用于调参后，又把同一组 seed 的结果称为泛化性能；
+7. 所有必跑 cell，包括失败 cell，都要保留在探针记录中。额外挑选的 cell 标记为“补充实验”。
+
+固定目标精度下的评估效率，可用预算网格 `[20d, 50d, 100d, 200d, 500d, 1000d, 2000d]` 重新运行并寻找首次达到目标的最小预算。不要通过修改公共 `evaluate` 或让目标函数抛异常来提前终止，除非该机制已在框架中统一实现并适用于所有参照算法。
+
+### 3.5 指标：不能只看均值
+
+对每个“函数 × 维度 × 预算 × 算法”cell，至少记录：
+
+| 指标 | 用途 |
+|------|------|
+| 逐 seed `best_value` / 误差 | 所有统计的原始依据，必须保存 |
+| 均值 | 与历史数据对照；易受极端失败值支配 |
+| 中位数 | 反映典型表现，避免少数大失败拉高均值 |
+| 最小值/最大值或 IQR | 描述波动和最差情况 |
+| 成功率 | 达到预先定义目标误差的 seed 比例 |
+| 配对胜率 | 同一 seed 下新算法优于参照的比例，允许平局时单独记录 |
+| 实际评估数 | 验证预算公平和计数一致性 |
+| 运行时间/额外开销 | 仅用于计算性能分析，不与解质量混为一个分数 |
+
+已知最优值为 `f*` 时，报告误差 `e = best_value - f*`；未知最优值时只能报告 `best_value`，不能把不同函数的原始目标值直接平均。
+
+汇总规则：
+
+- 不要跨函数、跨维度直接平均原始 `best_value`；应按函数/维度分别给表，或使用预先定义的归一化误差、排名；
+- 对非负、跨数量级的结果，可补充对数尺度统计；含零值时先声明平滑常数，例如 `eps = 1.0e-12`；
+- “提升 100 倍”必须同时给出分母为零或接近零时的处理方式；两边都为零时应记为平局/成功，而不是计算无穷大倍数；
+- 只有 5–10 个 seed 时，不宣称统计显著；若要使用“显著”结论，至少 30 个独立 seed，并报告配对差值的置信区间或合适的配对检验；
+- 胜率、成功率和效应量比单个均值更适合写入长期测试。
+
+可使用如下输出行格式，再把逐 seed 原始值整理成表格：
+
+```text
+Sph d=10 B=2000 seeds=10
+NEW  mean=... median=... success(1e-8)=... win_vs_DDS=... evals=...
+DDS  mean=... median=... success(1e-8)=... evals=...
+CD   ...
+RS   ...
 ```
 
-### 3.2 大搜索域补充测（必要时）
+### 3.6 目标阈值必须预先定义
 
-Griewank 的标准搜索域是 [-600, 600]（不是 [-5, 5]），单独加一轮：
-```moonbit
-let b600 = @lib.make_bounds(-600.0, 600.0)
-println("  --- Griewank domain [-600,600] ---")
-// ... 同上循环，只换 bounds 和 initial_step（建议调至 span 的 1/12）
+“收敛”必须说明目标，不能看完结果后随意选择一个刚好通过的阈值。
+
+- 若声称达到全局最优附近，应按具体函数设置已知最优误差容限。例如高预算实验可参考：Sphere `1e-8`、Ackley `1e-6`、Griewank `1e-3`、Rastrigin `1e-6`；这些只是示例，不是所有预算下的统一及格线。
+- Griewank 的 `0.1` 只能说明到达了较优局部区域，不能等同于找到全局最优；
+- 若不声称全局收敛，就使用相对 RS/强基线的胜率、中位数改进或固定预算排名；
+- 阈值应根据探针数据预留合理波动空间，并在最终 holdout seeds 上复验。不要把阈值设在某一次 lucky run 的精确数量级上。
+
+### 3.7 如何判定探针结果
+
+逐函数、逐维度、逐预算回答：
+
+1. **优势在哪里？** 找出稳定胜出的函数结构、维度和预算区间；
+2. **失败在哪里？** 找出系统性落后、成功率低或高波动的 cell；
+3. **随维度/预算如何变化？** 优势是保持、增强、消失还是反转；
+4. **是机制问题还是实现问题？** 若所有 cell 都异常，先检查方向更新、投影、计数、步长和 bounds；若只在特定结构失败，可能是算法边界；
+5. **参数是否还有救？** 对敏感参数执行 3.8 的扫描。
+
+建议的性能价值门槛：
+
+- 至少在两个相关设置（例如两个维度或两个相邻预算）中方向一致地优于选定基线，或在一个设置中用至少 30 个 seed 证明稳定效应；
+- 探针中中位数/成功率体现出的优势，在最终未参与调参的至少 5 个 seed 上仍能复现；
+- 不允许用单个最好 seed 或单个极端均值作为唯一优势证据。
+
+若没有任何稳定优势，但机制独特，可保留为负结果/多样性算法；若与已有算法高度重复且全面落后，应删除。
+
+### 3.8 参数扫描与失败诊断
+
+以下情况必须扫描：
+
+- 新算法有步长、收缩率、方向数、块大小、重启次数、投影维度、存档大小等敏感参数；
+- 探针结果随参数剧烈变化；
+- 在预期擅长的函数上失败；
+- 注册表默认值来自经验猜测而非数据。
+
+扫描要求：
+
+- 一次只改变一个主要参数，其他参数固定并记录；
+- 包含 `0`、`1`、负数或超过维度等病态值的正确性测试，但性能扫描使用合理范围；
+- 至少在一个优势函数和一个失败函数上同时扫描；
+- 每个候选不要只用一个 seed；
+- 如果参数在合理范围内均失败，才能写“参数无解/结构性失败”，不能只扫描一个值就下结论。
+
+### 3.9 计算性能与 scaling 探针
+
+对有额外计算开销的算法，补做：
+
+- 固定 `B=1000`，`d=10,30,100`，比较新算法与 RS 的墙钟时间；
+- 固定 `d=30`，`B=1000,10000`，观察时间是否近似随评估数线性增长；
+- 记录是否存在随重启次数增长的内存/历史数组；
+- 报告 MoonBit target、编译模式、机器环境、重复次数和中位数；
+- 正式计时使用 release/native，先预热，再至少重复 3 次。不要在 CI 单元测试中设置跨机器的绝对毫秒阈值。
+
+若新算法在 `d=30`、相同预算下的额外耗时超过 RS 的 10 倍，应分析瓶颈并记录原因；若面向高维或大规模场景，则应先优化再合并。这里的 10 倍是排查触发线，不是跨所有算法的统一性能承诺。
+
+### 3.10 探针清理与证据留存
+
+探针完成后删除 `test/probe_xxx.mbt`。不得把无断言、长时间运行的探针留在常规测试套件中。
+
+但以下信息不能随临时文件一起丢失：
+
+- 必跑矩阵的参数、bounds、预算和 seed 口径；
+- 每个关键 cell 的均值、中位数、成功率/胜率和实际评估数；
+- 优势与失败结论；
+- 最终选择的默认参数及理由；
+- 用于 Phase 4 断言的阈值和对应原始数据。
+
+将摘要写入算法上方注释、PR 描述或交付说明。测试注释只保留与断言直接相关的关键数据，不复制整张实验表。
+
+### 3.11 历史案例：探针如何改变结论
+
+以下数据只用于说明“探针应该回答什么”，**不是新算法的统一及格线**。它们对应各自的维度、预算、bounds 和 seed 口径，不能直接跨实验比较。
+
+RED 的历史探针（`d=30`、`B=2000d`、`[-5,5]`，Griewank 另测 `[-600,600]`）：
+
+```text
+Sphere:     RED=6.8e-33  CD=8.7e-24  DDS=3.3e-4  RS=88.0
+Ackley:     RED=1.1e-14  CD=2.1e-12  DDS=0.013   RS=7.41
+Griewank:   RED=0.0      CD=0.0      DDS=0.058   RS=1.01
+Rastrigin:  RED=0.0      CD=1.9e-13  DDS=0.065   RS=309
+Rosenbrock: RED=28.9     CD=6.25     DDS=37.5    RS=66,998
 ```
 
-### 3.3 探针结果怎么用？
+它直接促成了三类不同测试：Sphere/Ackley 的强质量断言、Griewank/Rastrigin 的优势固化、Rosenbrock “赢 DDS 但不如 CD”的边界测试。若只看 Sphere，会误以为它全面优于 CD；若只看 Rosenbrock，又会错过它在其他结构上的优势。
 
-跑完后回答 **3 个问题**，决定 Step 4 怎么写测试：
+AGS 的参数扫描案例：`adapt_factor ∈ [1.2, 1.5, 2.0, 3.0, 4.0]` 在 Rosenbrock `d=10` 上的均值均大于 50，才支持“该参数范围内无法解决狭长谷底问题”的结论。只扫描 `1.5` 一个值不能证明结构性失败。
 
-| 问题 | 如果答案是... | Step 4 测试怎么写 |
-|------|-------------|-------------------|
-| **新算法在哪几个函数上最好？** | 找到 SOTA 函数 | Layer 3 写"赢 CD 9 个数量级"这类强断言 |
-| **新算法在哪几个函数上系统性差？** | 找到反例函数 | Layer 5 写反例测试固化知识（不是 bug！） |
-| **新算法的性能随维度变化吗？** | 发现尺度规律 | 在高维/低维分别写测试 |
-
-**RED 探针回答的 3 个问题：**
-
-| 问题 | RED 答案 | Step 4 对应测试 |
-|------|---------|----------------|
-| 哪几个函数上最好？ | Sphere/Ackley/Griewank/Rastrigin 全部赢 CD 或完美 | Layer 3 四个收敛质量测试 |
-| 哪几个函数上差？ | Rosenbrock d=30（降维丢失耦合） | Layer 3 反例测试：`still beats DDS but not CD` |
-| 性能随维度变化吗？ | **不降反升**（d=30 Sphere 仍到 1e-33） | Layer 3 专门测 d=30 极端维度 |
-
-### 3.4 RED 探针实测（完整原始数据）
-
-```
-Sphere:     d=5 k=3:  RED=2.1e-43  CD=1.6e-24  DDS=1.2e-5    RS=0.83
-            d=30 k=5: RED=6.8e-33  CD=8.7e-24  DDS=3.3e-4    RS=88.0   ← 赢 CD 9 个数量级
-Ackley:     d=30 k=5: RED=1.1e-14  CD=2.1e-12  DDS=0.013     RS=7.41   ← 赢 CD 2 个数量级
-Griewank:   d=30 k=5: RED=0.0      CD=0.0      DDS=0.058     RS=1.01   ← 完美
-Griewank[-600,600]: d=30: RED=0.0  CD=—       DDS=0.047     —         ← 完美
-Rastrigin:  d=30 k=5: RED=0.0      CD=1.9e-13  DDS=0.065     RS=309    ← 完美
-Rosenbrock: d=30 k=5: RED=28.9     CD=6.25     DDS=37.5      RS=66,998 ← 赢 DDS，但不如 CD
-```
-
-### 3.5 参数扫描探针（可选，当算法有敏感参数时）
-
-如果探针发现某个参数（如 `adapt_factor`、`shrink_rate`、`block_size`）影响很大，可以写一个参数扫描探针：
-```moonbit
-///|
-test "PROBE_xxx_param: adapt_factor scan" {
-  let b = @lib.make_bounds(-5.0, 5.0)
-  let f = @lib.rosenbrock_function
-  let factors = [1.2, 1.5, 2.0, 3.0, 4.0]
-  for fi in 0..<factors.length() {
-    let af = factors[fi]
-    let mut sum = 0.0
-    for s in 0..<10 {
-      sum = sum + @lib.xxx_search(@lib.make_xxx_config(20000, 10, b, af, ...), f, @lib.make_rng((s*17+1).to_double())).best_value
-    }
-    println("  adapt=\{af}: mean=\{sum/10.0}")
-  }
-  assert_true(true)
-}
-```
-**AGS 参数扫描案例**：adapt_factor ∈ [1.2, 1.5, 2.0, 3.0, 4.0] 全部 mean > 50（Rosenbrock d=10）→ 证明 AGS 在狭长谷底**参数无解**，是结构性失败。扫描结果用来写 Layer 5 反例测试。
-
-### 3.6 探针后清理
-
-```bash
-rm test/probe_xxx.mbt
-```
-
-**不要保留探针文件**：它们会增加测试时间、污染测试输出、在 commit 历史里留下噪声。探针的唯一目的是获取基线数据，获取完就删。
+WDA 的历史案例则说明必须拆分结论：Griewank 低中维稳定优于 DDS，Sphere/Rosenbrock 上明显优于 RS，但 Ackley/Rastrigin 上仅小幅优于 RS，Sphere 精修远弱于 CD/RED。因此最终测试分别使用强比较、弱胜率比较和反向反例，而不是一句“全面优于基线”。
 
 ---
 
-## 4. 测试阶段（`test/extra_test.mbt`）
+## 4. Phase 4：测试阶段
 
-### 4.1 必须有的测试层
+### 4.1 测试分层与强制覆盖
 
-```
-Layer 1: 注册确认（1 个 test）
-  → 名字确实出现在 default_algorithms() 里
+| 层 | 必须验证的内容 | 建议位置 |
+|----|----------------|----------|
+| L1 注册 | 名称存在且唯一；registry 与直接调用参数一致；同 seed 确定性 | `test/extra_test.mbt` |
+| L2 公共边界 | 加入 `edge_algos()`，让现有零/负预算、零/负维度、退化/反向 bounds、`budget=1` 测试自动覆盖 | `edge_algos()` 末尾 |
+| L3 硬约束矩阵 | 多预算 × 多维度下实际调用数、报告计数、预算、解长度、有限性和 bounds | 新算法专项测试 |
+| L4 分支覆盖 | 每个 evaluate 调用点、预算临界值、重启/线搜索失败/参数兜底均有测试 | 新算法专项测试 |
+| L5 优化质量 | 在探针证明擅长的场景中达到合理误差或稳定优于基线，使用多 seed | 1–2 个精选测试 |
+| L6 比较与反例 | 固化相对优势、维度/预算趋势和系统性失败；不得只测“能跑完” | 0–2 个精选测试 |
+| L7 计算开销 | 高维/大存档场景不崩溃、不超时、不无限增长；精确墙钟比较留在手动 release 探针 | 压力测试 + 交付记录 |
 
-Layer 2: edge_algos() 扩展（自动覆盖边界异常）
-  → 在已有的 EdgeAlgo 数组末尾加一个 run 闭包
-  → 覆盖 budget=0 / budget=-1 / dim=0 / dim=-1 / bounds 退化
+L5/L6 只保留能长期区分算法行为的小场景，不要把完整 5 函数 × 4 维度 × 3 预算矩阵全部搬进每次 CI。完整矩阵由 Phase 3 手动执行，永久测试保留最有判别力的cell。
 
-Layer 3: 核心收敛质量（1-2 个 test）
-  → 在 Sphere / 最拿手的函数上跑 5 seed，ok_count >= 4
+### 4.2 L1：注册、一致性和确定性
 
-Layer 4: 硬约束验证（1 个 test）
-  → evaluations == actual_calls
-  → evaluations <= budget
-  → best_value.is_finite()
-  → best_solution 在 bounds 内
-  → 用 Ref 闭包计数，见 lib_test.mbt 的范例
+注册测试至少包含：
 
-Layer 5: 反例/互补认知（0-2 个 test）
-  → 利用探针发现的"这个算法在哪些函数上不行"来写反例
-  → 反例不是 bug，是算法边界的知识！
-  → 例：TRR/FDMD 在 Rosenbrock 上比 RS 还差、SBCD 在 Griewank 上失败
-```
-
-### 4.2 断言的鲁棒性设计
 ```moonbit
-❌ 脆弱（1 seed 波动就挂）：
-   assert_true(result.best_value < 0.001)
-✅ 鲁棒（多 seed 容错）：
-   let mut ok = 0
-   for s in 0..<5 { if per_seed_threshold(result[s]) { ok = ok + 1 } }
-   assert_true(ok >= 4)  // 允许 1 个 outlier
-✅ 更鲁棒（跨算法逐 seed 比较）：
-   for s in 0..<5 {
-     let rng = @lib.make_rng(...)
-     let a = algo_a(rng.fork())
-     let b = algo_b(rng.fork())
-     assert_true(a.best_value * 100.0 < b.best_value || a.best_value < threshold)
-   }
-```
-
-### 4.3 梯度类算法的预算守卫特殊处理
-有限差分每轮消耗 O(d) evaluations。循环顶部守卫不能只写 `evaluations < max_evals`，必须：
-```moonbit
-while evaluations < max_evals {
-  if evaluations + dim + 1 > max_evals { break }  // 确保能负担梯度 + 候选
-  let g = approx_gradient(...)
-  evaluations = evaluations + dim
-  // ... Cauchy 步 / 动量更新
-  if evaluations >= max_evals { break }
-  let f_new = evaluate(f, x_new)
-  evaluations = evaluations + 1
+let entries = @lib.default_algorithms()
+let mut found = false
+for i in 0..<entries.length() {
+  if entries[i].name == "Algorithm Display Name" {
+    found = true
+  }
 }
+assert_true(found)
 ```
 
-### 4.4 EdgeAlgo 闭包模板
-在 `test/extra_test.mbt` 的 `edge_algos()` 函数中添加：
+另需通过名称找到 entry，并验证：
+
+- registry 运行结果与显式默认配置直接调用完全一致；
+- 同一 seed 两次运行的 `best_value` 逐位相等；
+- `best_solution` 每个坐标逐位相等；
+- `evaluations` 相等；
+- 使用 `rng.fork()`，避免共享随机流导致结果依赖调用顺序。
+
+### 4.3 L2：接入 edge_algos
+
+在 `edge_algos()` 数组末尾加入：
+
 ```moonbit
 EdgeAlgo::{
   run: fn(budget, dim, bounds, rng, f) {
-    xxx_search(make_xxx_config(budget, dim, bounds, /*默认参数*/), f, rng)
+    xxx_search(make_xxx_default_config(budget, dim, bounds), f, rng)
   },
 },
 ```
-这个函数会被"registry stays within evaluation budget"测试遍历，**自动覆盖所有 edge case**！
+
+这会自动进入现有的：
+
+- 零/负预算：0 次调用、`evaluations=0`、sentinel、空解；
+- 零/负维度：不崩溃、0 次调用；
+- 退化/反向 bounds：有限、不超预算、计数一致；
+- `budget=1`：合法维度下恰好评估 1 次并返回有限解。
+
+加入后必须确认这些公共测试确实执行了新 closure，而不是只编译未覆盖。
+
+### 4.4 L3：硬约束矩阵
+
+不要只测 `budget=5000, dim=10`。新算法至少遍历：
+
+```text
+budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+dims    = [1, 3, 10, 30]
+```
+
+对每个组合使用 `Ref(0)` 包装目标函数：
+
+```moonbit
+let calls = Ref(0)
+let f = fn(x : Array[Double]) {
+  calls.val = calls.val + 1
+  @lib.sphere_function(x)
+}
+let result = xxx_search(config, f, @lib.make_rng(42.0))
+assert_eq(result.evaluations, calls.val)
+assert_true(result.evaluations <= budget)
+assert_true(result.best_value.is_finite())
+assert_eq(result.best_solution.length(), dim)
+for i in 0..<dim {
+  assert_true(result.best_solution[i].is_finite())
+  assert_true(result.best_solution[i] >= bounds.min)
+  assert_true(result.best_solution[i] <= bounds.max)
+}
+```
+
+另外单独断言：
+
+- `budget=0/-1` 与 `dim=0/-1` 时，`calls.val == 0`、`evaluations == 0`、`best_value == 1.0e308`、解为空；
+- 正常 bounds 下不得有任何坐标越界，即使候选被拒绝，返回的最优解也必须合法；
+- 若算法可能返回初始 sentinel，检查所有合法正预算路径都已完成至少一次初始评估。
+
+### 4.5 L4：覆盖 evaluate 调用点和预算临界值
+
+把 Phase 0 的 E1–E6 转成测试清单：
+
+| 路径 | 如何触发 | 必须断言 |
+|------|----------|----------|
+| 初始评估 | `budget=1` | 恰好 1 次，不进入迭代 |
+| 普通候选 | 正常 Sphere，足够预算 | 计数一致，不超预算 |
+| 梯度/批量评估 | 令剩余预算分别为 `dim-1`、`dim`、`dim+1` | 不启动无法完成的批次，或按设计完成部分批次 |
+| 线搜索回退 | 使用容易产生过大步长的函数/参数 | 每次回退都受预算保护 |
+| 重启/重跳 | 令步长小于阈值或连续失败，配合小预算 | 重启前再次检查预算，不重复计数 |
+| 种群初始化 | `population_size` 接近或大于预算 | 初始化不得直接超预算 |
+| 参数兜底 | `k=0`、`k>dim`、`population<4`、`shrink=0/1` 等 | 不崩溃、不挂起、结果有限 |
+
+对每个关键批量大小 `m`，至少测试 `budget=m-1, m, m+1`。如果某分支在常规 Sphere 上不可达，应构造能强制进入该分支的参数或目标函数；不能假设“循环可能会走到”。
+
+### 4.6 L5：优化质量断言必须来自数据
+
+按以下顺序选择断言：
+
+1. **绝对目标**：仅当探针显示多数 seed 能稳定达到时使用，并给阈值留出波动空间；
+2. **逐 seed 配对比较**：适用于“稳定优于某基线”；
+3. **成功率/获胜次数**：适用于多峰或有失败 outlier 的场景；
+4. **均值比较**：只在分布没有被极端值主导时作为辅助，不得作为唯一证据。
+
+推荐多 seed 容错形式：
+
+```moonbit
+let mut ok = 0
+for s in 0..<5 {
+  let rng = @lib.make_rng((s * 31 + 7).to_double()) // holdout seeds
+  let a = new_algorithm(..., rng.fork())
+  let b = baseline_algorithm(..., rng.fork())
+  if a.best_value * 100.0 < b.best_value {
+    ok = ok + 1
+  }
+}
+assert_true(ok >= 4)
+```
+
+具体规则：
+
+- 5 个 seed 时可要求 `>=4`，但不能把“9 个数量级”的注释写成测试必须每次精确复现的现象；
+- 若使用“赢 100 倍”的强断言，探针应显示明显余量；否则降低倍数或改为“更优/达到目标”；
+- 对接近零的值避免不稳定的除法，可同时使用绝对误差阈值；
+- 不允许通过减少 seed、更换 seed、删除失败函数或放宽到无意义的 `best_value < 1.0e308` 来消除 flaky；
+- 如果测试只在 release 快、debug 慢或不同 target 上出现数值差异，应降低对浮点末位的敏感性，并检查是否有平台相关行为；
+- 阈值、seed、维度、预算和比较对象必须能在 Phase 3 记录中找到依据。
+
+### 4.7 L6：反例是算法边界，不是失败掩饰
+
+探针发现系统性劣势时，选择 1–2 个最有辨识度的场景固化：
+
+- “在 Rosenbrock 上不如 CD，但仍优于 RS”；
+- “在 Griewank 低维优于 DDS，高维优势消失”；
+- “在 Ackley/Rastrigin 上仅略好于 RS”；
+- “在 Sphere 上被 CD/RED 大幅超过”。
+
+反例测试应：
+
+- 明确这是适用边界，不是待修复 bug；
+- 只断言探针支持的方向和强度；
+- 不把“偶尔赢一次”写成稳定优势；
+- 若所谓失败可能是实现错误，先完成 3.7 的诊断，再决定是否保留为反例。
+
+### 4.8 L7：计算开销与测试运行时间
+
+- 用一个较高维、较大存档或多次重启的压力用例验证有界内存和正常终止；
+- 不在单元测试里断言“必须小于 50 ms”等跨机器、跨 target 的绝对时间；
+- 比较改动前后 `moon test` 总耗时；若新增专项测试显著拖慢套件，优先减少重复 seed/维度，而不是删除正确性覆盖；
+- 大规模性能实验、30 seed 统计和墙钟 benchmark 保持为手动探针，不进入默认全量测试。
 
 ---
 
-## 5. 终验阶段
+## 5. Phase 5：终验与交付
+
+### 5.1 格式化与静态检查
 
 ```bash
-# 编译零警告
-moon check
-# 全部测试通过
+export PATH="$HOME/.moon/bin:$PATH"
+cd /data/code/BlackBoxOptimization
+
+moon fmt
+moon fmt --check
+moon check --deny-warn
+```
+
+检查 diff，确认：
+
+- 没有临时 `dbg_*`、`probe_*`、打印调试或无关格式化；
+- 没有修改无关算法的随机流、默认参数或测试阈值；
+- 没有生成不应提交的构建产物。
+
+### 5.2 测试与 release
+
+本地至少执行：
+
+```bash
 moon test
-# （可选）release 模式
 moon test --release
 ```
 
-通过后才算完成。
+CI 还覆盖 `wasm-gc`、`wasm`、`js`、`native` 四个 target。具备相应本地依赖时执行：
+
+```bash
+for target in wasm-gc wasm js native; do
+  moon check --target "$target" --deny-warn || exit 1
+  moon test --target "$target" || exit 1
+done
+
+moon test --target native --release
+moon build --target native
+moon run example --target native --release
+```
+
+若无法本地运行全部 target，必须在交付说明中明确“已本地验证的 target”和“等待 CI 验证的 target”，不能声称全部通过。
+
+### 5.3 全量回归，而不只是新算法专项
+
+必须运行完整 `moon test`，因为：
+
+- `default_algorithms()` 的名称唯一性测试会检查所有注册项；
+- 注册表预算、确定性和 bounds 测试会遍历所有算法；
+- `run_benchmark_at_evals` 的结果数量依赖注册表长度；
+- 共享 RNG、公共工具或测试辅助函数的修改可能影响旧算法。
+
+若修改了公共函数，还要额外运行相关旧算法的专项测试，不能只看新算法是否通过。
+
+### 5.4 最终完成清单
+
+交付前逐项确认：
+
+- [ ] 已记录改动前基线和本次 MoonBit 版本；
+- [ ] Q1 查重、Q2 假设、Q3 调用点均有记录；
+- [ ] `max_evals <= 0 || dim <= 0` 返回 sentinel、0 次调用、空解；
+- [ ] 每个 evaluate 调用点都有独立预算守卫；
+- [ ] 所有测试中 `evaluations == calls.val` 且不超过预算；
+- [ ] 合法 bounds 下解始终有限且在域内；
+- [ ] 同 seed 结果可复现，无不依赖传入 RNG 的随机源；
+- [ ] 注册表名称唯一，默认参数与测试一致；
+- [ ] Phase 3 必跑函数、维度、预算和参照算法无遗漏；
+- [ ] 已记录逐 seed 结果及中位数/均值/胜率/成功率，而非只报最好一次；
+- [ ] 已覆盖大搜索域、预算曲线和至少一个失败/反例函数；
+- [ ] 敏感参数已扫描，默认值有数据依据；
+- [ ] 已分析时间/内存开销及维度 scaling；
+- [ ] L1–L4 正确性测试覆盖所有 evaluate 调用点和预算临界值；
+- [ ] L5/L6 性能断言来自探针，并在未调参 seeds 上复验；
+- [ ] 临时探针和调试代码已删除；
+- [ ] `moon fmt --check`、`moon check --deny-warn`、`moon test`、release 测试通过；
+- [ ] 交付说明写明优势场景、劣势场景、参数、预算口径和实际测试结果。
+
+只有全部强制项完成，才算“新增算法并保证性能与测试覆盖”。
 
 ---
 
-## 6. 已实现 15 个算法的速查表
+## 6. 算法速查表与结果记录
 
-| 批次 | 算法 | 核心机制 | 优势函数 | 劣势函数 |
-|------|------|---------|---------|---------|
-| 1 | RLS | 高斯扰动 + 固定衰减 0.995 | 一般 | 狭长谷底 |
-| 1 | Metropolis | 固定温度 MCMC | 多峰 | 收敛慢 |
-| 1 | Random Walk | 均匀 U(-s,s) + 固定步长 | 一般 | 步长难调 |
-| 1 | CD | 固定序逐维贪心精修 | Sphere/Ackley | 邻维耦合弱 |
-| 1 | PS | Compass stencil（坐标方向探测） | 一般 | 依赖初始步长 |
-| 2 | DDS | 概率性子集选择，p→0 递减 | **所有耦合类型** | — |
-| 2 | FI-HC | 第一个改进即接受的 Hill Climbing | Rosenbrock | 多峰欺骗 |
-| 2 | Multi-Start | K 个随机起点 × Local Search | 多峰 | 每起点预算少 |
-| 2 | AGS | 改进×adapt、未改进/adapt 的自适配步长 | — | **Rosenbrock 崩溃** |
-| 2 | RDLS | 随机方向 + Armijo backtracking line search | 平滑凸 | 狭长谷底 |
-| 3 | TRR | 局部二次模型 + 信赖域 Cauchy 步 | **Griewank/平滑凸** | **Rosenbrock 崩溃** |
-| 3 | OBS | 边界镜像 x'=lb+ub-x + 随机扰动 | — | **所有函数比 RS 差** |
-| 3 | **SBCD** | 随机块坐标下降 + 每轮重洗牌 | **Rosenbrock Ackley** | **Griewank 双峰** |
-| 3 | FDMD | 有限差分梯度 + 重球动量 | 平滑凸（Sphere） | **Rosenbrock 崩溃** |
-| 3 | ABS | 动态 λ Barrier 软约束 | — | **所有函数比 RS 差** |
+`build.md` 中的速查表用于沉淀机制和适用边界，不是完整注册表。完整算法数量和名称以 `lib/benchmark.mbt` 与 `default_algorithms()` 为准，避免手写总数过期。
+
+新增算法合并后，在下表追加一行；若已有明确性能数据，应同时填写优势与劣势，而不是只写“收敛快、精度高”。
+
+| 批次 | 算法 | 核心机制 | 已验证优势 | 已验证劣势/边界 |
+|------|------|----------|------------|------------------|
+| 1 | RLS | 高斯扰动 + 固定衰减 0.995 | 一般局部精修 | 狭长谷底 |
+| 1 | Metropolis | 固定温度 MCMC | 多峰探索 | 收敛慢 |
+| 1 | Random Walk | 均匀 U(-s,s) + 固定步长 | 实现简单、可作基线 | 步长难调 |
+| 1 | CD | 固定序逐维贪心精修 | Sphere/Ackley、逐维精修 | 强邻维耦合 |
+| 1 | PS | Compass stencil 坐标方向探测 | 一般局部搜索 | 依赖初始步长 |
+| 2 | DDS | 概率性子集选择，概率随预算递减 | 多种耦合结构 | 极高维/特定多峰可能退化 |
+| 2 | FI-HC | 第一个改进即接受 | Rosenbrock | 多峰欺骗 |
+| 2 | Multi-Start | K 个随机起点 × 局部搜索 | 多峰、鲁棒性 | 每起点预算少 |
+| 2 | AGS | 改进放大、未改进缩小的自适应步长 | 一般搜索 | Rosenbrock 可能崩溃 |
+| 2 | RDLS | 随机方向 + Armijo backtracking | 平滑凸 | 狭长谷底 |
+| 3 | TRR | 局部二次模型 + 信赖域步 | Griewank/平滑凸 | Rosenbrock 可能崩溃 |
+| 3 | OBS | 边界镜像 `x'=lb+ub-x` + 随机扰动 | 机制研究价值 | 探针中整体劣于 RS |
+| 3 | SBCD | 随机块坐标下降 + 每轮重洗牌 | Rosenbrock/Ackley | Griewank 全局耦合可能失效 |
+| 3 | FDMD | 有限差分梯度 + 重球动量 | 平滑凸 | Rosenbrock 可能崩溃 |
+| 3 | ABS | 动态 λ Barrier 软约束 | 机制研究价值 | 探针中整体劣于 RS |
+| 后续 | RED | 随机嵌入到低维空间后下降 | Sphere/Ackley/Griewank/Rastrigin 的高维预算实验 | Rosenbrock 邻维耦合可能受损 |
+| 后续 | WDA | 多方向试探 + 改进率加权聚合 + 线搜索 | Griewank 低中维、平滑函数优于 RS | Sphere 精修远弱于 CD/RED；多峰优势小 |
+| 后续 | SHCD | 逐坐标成功历史/UCB 信用分配 + 独立步长与方向记忆 | Sphere 比 CD 好约 4–5 个数量级；低预算 Sphere 和大域 Griewank 稳定优于 DDS | Ackley/Rastrigin 等强多峰函数明显弱于 CD/DDS；Rosenbrock 不稳定 |
+
+如果删除了一个已登记算法，应同时删除注册表、EdgeAlgo、专项测试和速查表条目，避免留下不可调用的测试辅助代码。
 
 ---
 
 ## 7. 常见错误速查
 
-| 错误 | 触发场景 | 修复 |
-|------|---------|------|
-| evaluations 越界 +1 | evaluate 在 if 分支里，分支本身没有预算守卫 | 每个 evaluate 调用点前都加独立的 `if evaluations + N < max_evals` |
-| 解不收敛（均值 1000×） | 梯度法在狭长谷底（Rosenbrock）或 Barrier 失控 | 不是 bug，是算法不适用这类函数 → 写反例测试固化知识 |
-| 解不收敛（多 seed 波动大） | SBCD 在 Griewank 上的双峰 | 不是 bug，是固定块边界 vs 全局耦合的本质矛盾 |
-| evaluate 返回 sentinel 1.0e308 | max_evals <= 0 或 dim <= 0 但仍做了 evaluate | 检查入口守卫是不是覆盖了所有提前退出路径 |
-| moon test 报 registry budget 失败 | EdgeAlgo 里的 run 闭包没有预算守卫 | 回到实现阶段修算法本身的守卫 |
-| 步长衰减 0.5 后直接停 | 没有重启机制的纯递减 | 加 `if step < min_step { step = initial_step; x = random_solution(...) }` |
-| moon check warning "unused_value" | 临时调试变量 / 解包没用的字段 | 删掉或用 `_name` 前缀 |
-| Array 是 alias 不是 copy | `let x_new = x_best` 在 MoonBit 里 | 深拷贝：`let x_new : Array[Double] = []; for d in 0..<dim { x_new.push(x_best[d]) }` |
+| 错误 | 典型症状 | 处理方式 |
+|------|----------|----------|
+| evaluate 越界 +1 | 重启、线搜索或梯度分支中实际调用超过预算 | 每个调用点前独立检查剩余预算；测试 `m-1/m/m+1` 临界预算 |
+| `evaluations` 与实际调用不一致 | 重启时多计一次，或封装函数内部调用未计数 | 只在实际 `f` 调用后计数；用 `Ref` 对所有矩阵组合核对 |
+| 入口未拦截非法维度 | `Array::make` 崩溃或仍评估一次 | 在任何数组分配和随机解生成前执行入口守卫 |
+| 返回解引用被后续修改 | `best_solution` 最终不是当时的最优位置 | 保存时深拷贝，并逐维检查返回解 |
+| 只测一个大预算 | 低预算初始化或 `budget=1` 越界 | 覆盖 1/2/3/5/10/25/50 及多个维度 |
+| 均值掩盖失败 | 均值很好，但多数 seed 不收敛或偶发极端值 | 报告中位数、成功率、逐 seed 配对胜率和最差情况 |
+| 不公平比较 | 不同 bounds、预算、初始随机流或函数实现 | 使用同一实验配置和 `rng.fork()`，记录实际评估数 |
+| 在同一组 seed 上调参并宣称泛化 | 换 seed 后测试立即失败 | 调参 seed 与最终 holdout seeds 分离，增加独立重复 |
+| 测试断言按最好一次结果编写 | 多 seed 波动导致 flaky | 使用多 seed 容错、配对胜率和有余量的阈值 |
+| 为通过测试不断放宽阈值 | 最后只剩“返回有限值” | 回到探针判断是实现错误、参数无解还是真实反例；无价值算法应删除 |
+| 把跨函数原始值平均 | 大尺度函数支配排名 | 分 cell 报告，或使用归一化误差/排名 |
+| 把零值代入提升倍数 | 出现 Inf、除零或虚假的“无限倍” | 零值单独记为成功/平局，或预先声明 `eps` |
+| 在 CI 中断言绝对运行时间 | 不同机器和 target 上不稳定 | 只做有界性压力测试；墙钟比较放 release 手动探针 |
+| 高维矩阵/排序无上限 | 预算不大但内存和耗时失控 | 限制存档/历史大小，优化每轮复杂度并做 scaling 实验 |
+| 步长衰减后直接停止 | 小预算后再也不探索 | 设计有界重启，并在重启 evaluate 前检查预算 |
+| 反向 bounds 仍断言坐标区间 | 数学区间为空，测试必然矛盾 | 反向 bounds 只检查有限性、预算和终止性；正常/退化区间才检查上下界 |
+| 临时探针留在测试目录 | 全量测试变慢、输出噪声、断言质量不明 | 获取数据并写入交付记录后删除 |
+| `unused_value` 等警告 | `moon check` 失败 | 删除调试变量或使用 `_name`，不要全局关闭警告 |
+| 格式化无关文件 | diff 混入大量噪声 | 运行格式化后检查 diff，只保留本次相关变化 |
+
+---
+
+## 8. 最小交付记录模板
+
+完成一个算法后，交付说明至少包含：
+
+```text
+算法：名称 / 注册表名称 / 核心机制
+查重：最接近的现有算法及本质差异
+默认参数：值、维度相关公式、选择依据
+evaluate 调用点：E1...En，各自预算守卫与测试位置
+
+正确性：
+- moon check --deny-warn：
+- moon test：通过数 / 总数
+- moon test --release：
+- 其他 target：
+
+性能口径：
+- 函数 / 维度 / bounds / 预算 / seeds：
+- 参照算法：
+- 关键均值/中位数/成功率/胜率：
+- 达到目标精度的评估预算（如适用）：
+- 时间与内存 scaling：
+
+结论：
+- 稳定优势场景：
+- 系统性劣势/反例：
+- 不应使用的场景：
+- 临时探针是否已删除：
+```
+
+这份记录的目的不是增加文书工作，而是让后续维护者能够复现实验、理解测试阈值，并判断新算法是否真的扩展了框架能力。
