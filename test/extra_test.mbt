@@ -1435,6 +1435,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.annealed_shrinking_search(
+          @lib.make_asl_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -4969,4 +4978,198 @@ test "Pincus negative result: no convergence beyond RS on Sphere d=10" {
     }
   }
   assert_true(no_convergence >= 4)
+}
+
+// ===== AS (Annealed Shrinking) — 负结果/多样性算法（组合：LJ × Metropolis） =====
+//
+// Phase 3 探针口径与结论（test/probe_as.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；T0 扫描 {0.1,1,10}（cooling=0.999）+
+//   cooling 扫描 {0.99,0.999,1.0}（T0=1.0），d=10 B=2000，5 seeds。
+//   seed=(s+1)*1000。
+// - 结果：主假设"温度逃逸改善多峰"被推翻——Ackley 上 AS 比 LJ 更差
+//   （d=5: 3.87 vs 1.01、d=10: 6.74 vs 2.08、AckStd d=10: 19.6 vs 4.9，
+//   全部 0/10）；Sphere 精度灾难（d=10 B=2000: 1.62 vs LJ 5.9e-21，
+//   且 B=2000 与 B=20000 均值逐位相同）；Ras d=10 6/10、Ros 4/10（噪声级）。
+//   T0 扫描：T0=0.1 是唯一可用工作点（Ack 1.83 vs LJ 2.08 略优、
+//   med 1.55 vs 2.32），但 Sph 仍 0.165（漂移冻结）；cooling 扫描无影响。
+// - 机理（"收缩×漂移互斥"）：支撑集围绕 current 收缩，一次坏接受
+//   （T0=0.1 时 delta~0.05 仍有 exp(-0.5)≈0.6 概率）即永久抬高收缩
+//   基线——漂移后梯度围绕抬高后的位置重建，best 冻结在最后一次贪心
+//   接受的水平；温度越高漂移越频繁（T0=1 时 Ackley 接受率 ~37%），
+//   逃逸与精修在同一收缩骨架下不可兼得。
+// - 判定（build.md 0.6 条款 4）：双调度（宽度×温度）组合在框架中
+//   机制独特（首个"收缩×温度"耦合），"收缩×漂移互斥"机理有教学价值
+//   （解释了为何 LJ 的纯贪心收缩是该骨架下的正确选择）。保留为
+//   负结果/多样性算法，不宣称任何性能优势。默认 T0=0.1（探针数据
+//   支撑的唯一工作点）。
+
+///|
+test "AS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Annealed Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.annealed_shrinking_search(
+    @lib.make_asl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.annealed_shrinking_search(
+    @lib.make_asl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "AS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.annealed_shrinking_search(
+        @lib.make_asl_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "AS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_asl_config(60, 4, bounds, 0.0, 1.5, 1.2, 0)
+  assert_true(cfg.initial_temperature == 0.1)
+  assert_true(cfg.cooling_rate == 0.999)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.annealed_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "AS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.annealed_shrinking_search(
+    @lib.make_asl_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "AS negative result: drift freezes refinement on Sphere d=10" {
+  // 探针依据：Sph d=10 B=2000（默认 T0=0.1）best_value 0.165——
+  // 早期一次坏接受（delta~0.05 在 T0=0.1 下有 exp(-0.5)≈0.6 概率）
+  // 永久抬高收缩基线，漂移后梯度围绕抬高后的位置重建、best 冻结。
+  // 对比 LJ 同预算 5.9e-21（纯贪心无漂移）。固化：多数 seed 停留在
+  // 0.01 量级以上（探针 5 seeds 全部 >0.16，余量 6 倍以上）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut frozen = 0
+  for s in 0..<5 {
+    let seed = (s + 1).to_double() * 1000.0
+    let as_run = @lib.annealed_shrinking_search(
+      @lib.make_asl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if as_run.best_value > 0.01 {
+      frozen = frozen + 1
+    }
+  }
+  assert_true(frozen >= 4)
+}
+
+///|
+test "AS negative result: high temperature destroys Ackley performance" {
+  // 探针依据：T0=1.0 时 Ackley d=10 接受率 ~exp(-1)≈37%，中心持续
+  // 随机漂移（探针 5 seeds AS 全部劣于 LJ：6.57 vs 2.08）。
+  // 固化高温漂移的有害性：LJ 配对胜 ≥8/10（T0=1.0 显式配置）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut lj_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let as_run = @lib.annealed_shrinking_search(
+      @lib.make_asl_config(budget, dim, bounds, 1.0, 0.999, 0.95, 4),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if lj.best_value < as_run.best_value {
+      lj_wins = lj_wins + 1
+    }
+  }
+  assert_true(lj_wins >= 8)
 }

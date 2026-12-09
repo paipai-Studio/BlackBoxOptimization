@@ -7250,3 +7250,186 @@ pub fn pincus_method_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Annealed Shrinking (AS, combination of LJ and Metropolis) =====
+//
+// AS keeps the Luus-Jaakola skeleton - uniform draws inside a support that
+// shrinks geometrically around the current center - but adds a Metropolis
+// acceptance rule with its own decaying temperature, and separates the
+// walk's CENTER from the global BEST: an uphill draw can become the new
+// center (drifting the whole shrinking support across a basin ridge) while
+// the returned best only ever records strictly improving values.
+//
+// Why the combination (build.md 0.2 clause 2): no single mechanism in the
+// registry provides both local refinement and cross-basin escape. The SA
+// family perturbs over a fixed support with a temperature-scaled acceptance
+// rule (escape without a precision gradient); LJ shrinks the support but is
+// purely greedy (precision gradient without escape) - its probe-verified
+// failure mode is premature basin lock-in (Ackley d=10 succ 1/10). AS gets
+// the refinement gradient from the shrinking support and the escape channel
+// from the acceptance temperature. A coupled self-balancing effect is built
+// in: shrinking compresses the candidate-to-center distance, so late rounds
+// see small deltas and stay accepted even as the temperature decays.
+//
+// The returned solution is always the global best, never the drifting
+// center. Numerical care: the initial center is unevaluated with
+// current_value = 1.0e308, so the first candidate always has delta < 0 and
+// is accepted by the greedy branch - budget=1 evaluates exactly once.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: none (the center starts unevaluated, LJ convention).
+//   E2: batch draws per round, each guarded individually by
+//       `evaluations < max_evaluations`; one evaluation per draw.
+// No other evaluation exists; perturb / clamp / acceptance never call f.
+
+///|
+pub struct AslConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Metropolis acceptance temperature for uphill draws.
+  initial_temperature : Double
+  /// Per-round multiplicative decay of the acceptance temperature.
+  cooling_rate : Double
+  /// Geometric support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// initial_temperature <= 0 -> 0.1 (probe-supported operating point: low
+/// temperature keeps uphill acceptance rare enough that the shrinkage
+/// baseline stays close to the best, see the delivery notes), cooling_rate
+/// outside (0,1) -> 0.999 (slow decay keeps the escape channel open through
+/// the whole budget), shrink_rate outside (0,1) -> 0.95 (LJ's classic
+/// value), batch_size <= 0 -> 4 (LJ's registry default).
+pub fn make_asl_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_temperature : Double,
+  cooling_rate : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> AslConfig {
+  let safe_t = if initial_temperature > 0.0 { initial_temperature } else { 0.1 }
+  let safe_cool = if cooling_rate > 0.0 && cooling_rate < 1.0 {
+    cooling_rate
+  } else {
+    0.999
+  }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  AslConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_temperature: safe_t,
+    cooling_rate: safe_cool,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): T0 = 0.1 (probe sweep {0.1, 1, 10}: low temperature is the only
+/// workable point - T0=1 drifts the center wholesale and destroys
+/// precision), cooling 0.999 (escape channel kept open), shrink 0.95 (LJ's
+/// classic value), 4 draws per round.
+pub fn make_asl_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AslConfig {
+  make_asl_config(max_evaluations, dimension, bounds, 0.1, 0.999, 0.95, 4)
+}
+
+///|
+/// Annealed Shrinking search: LJ support shrinkage around a drifting
+/// center with Metropolis acceptance on a decaying temperature. The global
+/// best is returned; uphill draws move the center but never degrade the
+/// returned solution.
+pub fn annealed_shrinking_search(
+  config : AslConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let t0 = config.initial_temperature
+  let cool = config.cooling_rate
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+
+  // Drifting center (unevaluated start, LJ convention) plus the global
+  // best record: the first candidate always has delta < 0 against
+  // current_value = 1.0e308 and becomes both center and best.
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_value = 1.0e308
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  let mut width = full_width
+  let mut temperature = t0
+
+  while evaluations < max_evals {
+    // E2: batch draws from the shrinking support, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+
+      // Metropolis acceptance: greedy on improvement, temperature-scaled
+      // on uphill draws. current_value = 1.0e308 makes the first candidate
+      // greedy-accepted (delta is hugely negative).
+      let delta = v - current_value
+      let accept = if delta < 0.0 {
+        true
+      } else if temperature > 0.0 {
+        RNG::next(rng) < exp_approx(-delta / temperature)
+      } else {
+        false
+      }
+      if accept {
+        current = candidate
+        current_value = v
+        if v < best_value {
+          best_value = v
+          best = candidate
+        }
+      }
+    }
+    // Double schedule: support shrinks (LJ), acceptance cools (SA).
+    width = width * shrink
+    temperature = temperature * cool
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

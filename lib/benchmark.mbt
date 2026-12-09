@@ -2769,6 +2769,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       pincus_method_search(make_pincus_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Annealed Shrinking",
+    run: (e, d, b, r, f) => {
+      annealed_shrinking_search(make_asl_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
