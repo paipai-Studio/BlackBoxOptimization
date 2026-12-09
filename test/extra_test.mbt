@@ -1536,8 +1536,8 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.adaptive_dds_shrinking_search(
-          @lib.make_adl_default_config(budget, dim, bounds),
+        @lib.credit_guided_subset_shrinking_search(
+          @lib.make_cgs_default_config(budget, dim, bounds),
           f,
           rng,
         )
@@ -1545,8 +1545,17 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.fuzzy_hunter_search(
-          @lib.make_fhz_default_config(budget, dim, bounds),
+        @lib.fig_wasp_symbiotic_search(
+          @lib.make_fws_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.adaptive_dds_shrinking_search(
+          @lib.make_adl_default_config(budget, dim, bounds),
           f,
           rng,
         )
@@ -7709,6 +7718,200 @@ test "FHZ negative result: fixed Levy step caps Sphere precision" {
       @lib.make_rng(seed),
     )
     if ddl.best_value < fhz.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
+}
+
+// ===== FWSC (Fig Tree-Wasp Symbiotic) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_fws.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）。双种群 figs+wasps（25 = 13+12）。
+//   seed=(s+1)*1000。
+// - 结果：**重大劣化 cell 遍布**——Ros d=30 **57 倍灾难劣化**（5777 vs
+//   DDL 100.3）、Sph d=10 B=20000 **劣化 10^164 倍**（1.40 vs 1.6e-165）、
+//   Ros d=10 **44 倍**（305.5 vs 6.90）、Ack d=5 **5200 倍**（2.38 vs
+//   4.6e-4）、RasStd d=30 **38 倍**（230.8 vs 6.11）、Ras d=5 4.6 倍
+//  （14.2 vs 3.08）；唯一微优 cell AckStd d=10/d=30（9.85/16.19 vs
+//   DDL 11.98/19.48，但仍差 ATP 2.10/18.09）；对 RS 大幅劣化。
+// - 机理（共生结构的信息瓶颈）：① **双群体预算分散**（figs+wasps 各半
+//   → 每群体有效预算减半——MRS 轮预算分散教训的双种群版）；② **黄蜂
+//   无精修机制**（wasp mating 交叉无探索、wind drifting 无评估反馈 →
+//   黄蜂精度低）→ 授粉传递的"基因质量"受限于黄蜂精度 → **榕树精度
+//   天花板=黄蜂精度**；③ **Ros d=30 灾难**：黄蜂起点差 + 榕树向差黄蜂
+//   收缩 → 双重劣化。**共生结构的信息瓶颈**与 MRS 轮"预算分散"机理
+//   呼应——双种群结构若无精修内核则信息传递是零和的。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个双种群共生结构：榕树
+//   持解+黄蜂传信息——双向受益耦合注册表未有）+ 机理教学价值（**共生
+//   结构的信息瓶颈**——黄蜂无精修则授粉无高质量基因可传）→ 负结果/
+//   多样性算法登记，不宣称任何性能优势。
+
+///|
+test "FWS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Fig Tree-Wasp Symbiotic" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.fig_wasp_symbiotic_search(
+    @lib.make_fws_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.fig_wasp_symbiotic_search(
+    @lib.make_fws_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "FWS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.fig_wasp_symbiotic_search(
+        @lib.make_fws_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "FWS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_fws_config(60, 4, bounds, 0)
+  assert_true(cfg.population_size == 25)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.fig_wasp_symbiotic_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "FWS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.fig_wasp_symbiotic_search(
+    @lib.make_fws_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "FWS negative result: DDL dominates Ackley d=5 B=1000" {
+  // 探针依据：Ack d=5 B=1000 上 DDL 对 FWSC 配对 10/10 全胜
+  // （DDL 4.6e-4 vs FWSC 2.38——劣化 5200 倍）。双群体预算分散 +
+  // 黄蜂无精修机制 → 授粉传递的基因质量受限于黄蜂精度。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let fws = @lib.fig_wasp_symbiotic_search(
+      @lib.make_fws_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < fws.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
+}
+
+///|
+test "FWS negative result: Rosenbrock d=30 catastrophe vs DDL" {
+  // 探针依据：Ros d=30 B=6000 上 DDL 100.3 vs FWSC 5777——57 倍灾难
+  // 劣化（配对 10/10 全胜）。双群体预算分散 + 黄蜂精度天花板 +
+  // 高维 Ros 的严酷性三重叠加——最劣 cell 之一。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 6000
+  let dim = 30
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let fws = @lib.fig_wasp_symbiotic_search(
+      @lib.make_fws_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < fws.best_value {
       ddl_wins = ddl_wins + 1
     }
   }

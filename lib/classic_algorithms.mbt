@@ -9941,3 +9941,209 @@ pub fn fuzzy_hunter_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Fig Tree-Wasp Symbiotic (FWSC: two-population symbiotic
+// coevolution with wasp mating, pollination and wind drifting) =====
+//
+// FWSC is adapted from the arxiv-abstracted "Fig Tree-Wasp Symbiotic
+// Coevolutionary (FWSC) algorithm... models the symbiotic coevolutionary
+// relationship between fig trees and wasps. More specifically, the mating
+// of wasps, pollinating the figs, searching for new trees for pollination
+// and wind effect drifting of wasps are modeled in the algorithm."
+//
+// Adaptation for this registry (based on the abstract's mechanism, not a
+// line-by-line reproduction): TWO populations with a symbiotic
+// relationship - the fig population holds the candidate solutions (trees
+// are the solutions) while the wasp population acts as mobile search
+// agents that carry genetic material between trees. Three operations per
+// round: (1) WASP MATING - two wasps are crossed with Gaussian noise and
+// the worse one is replaced (intra-wasp recombination); (2) POLLINATION -
+// each fig moves toward a randomly chosen wasp (wasps carry new genetic
+// material to the trees), greedy acceptance; (3) WIND DRIFTING - a third
+// of the wasps are randomly displaced WITHOUT evaluation, refreshing the
+// exploration state for the next pollination round.
+//
+// Mechanism novelty for this registry: the two-population symbiotic
+// structure (trees hold solutions, wasps carry information between them)
+// differs from all existing swarm algorithms where one homogeneous
+// population both holds and improves solutions.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2: every wasp-mating crossover and every pollination move draws one
+//       candidate, each guarded by `evaluations < max_evaluations` before
+//       the draw. Wind drifting does NOT evaluate (state refresh only).
+// The initial populations are evaluated draw-by-draw with the same guard,
+// so budget=1 evaluates exactly once.
+
+///|
+pub struct FwsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Total population size, split into ceil(n/2) figs and floor(n/2) wasps
+  /// (registry default 25).
+  population_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25 (registry default).
+pub fn make_fws_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+) -> FwsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  FwsConfig::{ max_evaluations, dimension, bounds, population_size: safe_pop, }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): total population 25 (registry default), split into figs and
+/// wasps.
+pub fn make_fws_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> FwsConfig {
+  make_fws_config(max_evaluations, dimension, bounds, 25)
+}
+
+///|
+/// Fig Tree-Wasp Symbiotic search: two symbiotic populations (figs hold
+/// solutions, wasps act as mobile genetic carriers). Every round performs
+/// one wasp-mating crossover, then a pollination pass where each fig moves
+/// toward a randomly chosen wasp, then a wind-drift pass that randomly
+/// displaces a third of the wasps without evaluation. Purely greedy
+/// acceptance; the global best spans both populations.
+pub fn fig_wasp_symbiotic_search(
+  config : FwsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+  let n_figs = (n_pop + 1) / 2
+  let n_wasps = n_pop - n_figs
+
+  // Initial figs and wasps: draw-by-draw with the shared guard.
+  let fig_x : Array[Array[Double]] = []
+  let fig_v : Array[Double] = []
+  let wasp_x : Array[Array[Double]] = []
+  let wasp_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _i in 0..<n_figs {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    fig_x.push(x0)
+    fig_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+  for _i in 0..<n_wasps {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    wasp_x.push(x0)
+    wasp_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  while evaluations < max_evals {
+    // ---- Wasp mating: cross two wasps, replace the worse one ----
+    if evaluations < max_evals && n_wasps >= 2 {
+      let w1 = (RNG::next(rng) * n_wasps.to_double()).to_int()
+      let wi1 = if w1 >= n_wasps { n_wasps - 1 } else { w1 }
+      let w2 = (RNG::next(rng) * n_wasps.to_double()).to_int()
+      let wi2 = if w2 >= n_wasps { n_wasps - 1 } else { w2 }
+      let r_cross = RNG::next(rng)
+      let cand : Array[Double] = []
+      for d in 0..<dim {
+        let blend = r_cross * wasp_x[wi1][d] + (1.0 - r_cross) * wasp_x[wi2][d]
+        cand.push(bounds.clamp(blend))
+      }
+      // E2: guarded against the overall budget.
+      let v = evaluate(f, cand)
+      evaluations = evaluations + 1
+      let worse = if wasp_v[wi1] > wasp_v[wi2] { wi1 } else { wi2 }
+      if v < wasp_v[worse] {
+        wasp_x[worse] = cand
+        wasp_v[worse] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = cand
+      }
+    }
+
+    // ---- Pollination: each fig moves toward a random wasp ----
+    for j in 0..<n_figs {
+      if evaluations >= max_evals {
+        break
+      }
+      let w = (RNG::next(rng) * n_wasps.to_double()).to_int()
+      let wi = if w >= n_wasps { n_wasps - 1 } else { w }
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let r = RNG::next(rng)
+        let pollinate = r * (wasp_x[wi][d] - fig_x[j][d])
+        candidate.push(bounds.clamp(fig_x[j][d] + pollinate))
+      }
+      // E2: guarded against the overall budget.
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < fig_v[j] {
+        fig_x[j] = candidate
+        fig_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+
+    // ---- Wind drifting: displace a third of the wasps WITHOUT
+    // evaluation (state refresh for the next pollination round). ----
+    let n_drift = n_wasps / 3
+    for _s in 0..<n_drift {
+      let w = (RNG::next(rng) * n_wasps.to_double()).to_int()
+      let wi = if w >= n_wasps { n_wasps - 1 } else { w }
+      for d in 0..<dim {
+        let r = RNG::next(rng)
+        let drift = (r * 2.0 - 1.0) * full_width * 0.1
+        wasp_x[wi][d] = bounds.clamp(wasp_x[wi][d] + drift)
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
