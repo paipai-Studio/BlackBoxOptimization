@@ -2828,6 +2828,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Trochoid Search",
+    run: (e, d, b, r, f) => {
+      trochoid_search(make_tsd_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Adaptive DDS Shrinking",
     run: (e, d, b, r, f) => {
       adaptive_dds_shrinking_search(make_adl_default_config(e, d, b), f, r)

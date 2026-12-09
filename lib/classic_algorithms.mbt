@@ -9500,3 +9500,252 @@ pub fn ecological_cycle_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Trochoid Search (Trochoid: simultaneous translational and
+// rotational motions of trochoid curves) =====
+//
+// Trochoid Search is adapted from the arxiv-abstracted "Trochoid Search
+// Optimization Algorithm (TSO), a novel metaheuristic leveraging the
+// mathematical properties of trochoid curves. The TSO algorithm employs a
+// unique combination of simultaneous translational and rotational motions
+// inherent in trochoids, fostering a refined equilibrium between
+// explorative and exploitative search capabilities. Notably, TSO consists
+// of two pivotal phases global and local search."
+//
+// Adaptation for this registry (based on the abstract's mechanism, not a
+// line-by-line reproduction): the population performs trochoid-style
+// moves - a TRANSLATION toward the incumbent best plus a ROTATION term
+// amp * sin(theta_j + d * 0.7) whose per-dimension phase offset traces a
+// trochoid curve across the coordinates. The rotation phase advances
+// every round (theta_j += phase_step) and the amplitude decays, so the
+// trajectory sweeps from global exploration (Phase 1) down to the
+// incumbent's neighborhood, after which the Phase 2 LJ shrinkage refines
+// with the exponential precision gradient (width starts at the final
+// trochoid amplitude for a smooth hand-off).
+//
+// Why this candidate (Phase 0 literature survey, arxiv abstract): math-
+// curve-driven motion (translation + rotation composite) is a structure
+// the registry does not have - existing swarm algorithms move by attraction,
+// differencing or random walks, never by a parametric curve. The TSO
+// abbreviation is taken by Tunicate Swarm Algorithm, hence the display
+// name "Trochoid Search" with the trochoid_search entry point.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): trochoid draws per individual, each guarded by
+//       `evaluations < phase1_budget`.
+//   E3 (Phase 2): shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The initial population is evaluated draw-by-draw with the same guard,
+// so budget=1 evaluates exactly once.
+
+///|
+pub struct TsdConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (registry default 25).
+  population_size : Int32
+  /// Fraction of the budget assigned to the trochoid (global) phase.
+  phase1_ratio : Double
+  /// Per-round decay of the trochoid rotation amplitude.
+  amp_decay : Double
+  /// Per-round advance of the rotation phase theta.
+  phase_step : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25 (registry default), phase1_ratio outside
+/// (0,1) -> 0.5, amp_decay outside (0,1) -> 0.98, phase_step <= 0 -> 0.5,
+/// shrink_rate outside (0,1) -> 0.95 (LJ's classic value), batch_size <= 0
+/// -> 4 (LJ's registry default).
+pub fn make_tsd_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  phase1_ratio : Double,
+  amp_decay : Double,
+  phase_step : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> TsdConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.5
+  }
+  let safe_decay = if amp_decay > 0.0 && amp_decay < 1.0 {
+    amp_decay
+  } else {
+    0.98
+  }
+  let safe_step = if phase_step > 0.0 { phase_step } else { 0.5 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  TsdConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    phase1_ratio: safe_ratio,
+    amp_decay: safe_decay,
+    phase_step: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): population 25 (registry default), half the budget for the
+/// trochoid phase, amplitude decay 0.98, phase step 0.5, shrink 0.95 (LJ's
+/// classic value), 4 draws per refinement round.
+pub fn make_tsd_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> TsdConfig {
+  make_tsd_config(
+    max_evaluations, dimension, bounds, 25, 0.5, 0.98, 0.5, 0.95, 4,
+  )
+}
+
+///|
+/// Trochoid Search: a population-level trochoid exploration phase (each
+/// individual moves by a translation toward the incumbent best plus a
+/// rotation term amp * sin(theta_j + d * 0.7) whose per-dimension phase
+/// offset traces a trochoid curve; theta advances and the amplitude decays
+/// every round) followed by a purely greedy LJ shrinkage phase that starts
+/// from the final trochoid amplitude. The global best spans both phases.
+pub fn trochoid_search(
+  config : TsdConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let ratio = config.phase1_ratio
+  let decay = config.amp_decay
+  let step = config.phase_step
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // Initial population and per-individual rotation phases (uniform in
+  // [0, 2pi)), evaluated draw-by-draw with the shared guard.
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let theta : Array[Double] = Array::make(n_pop, 0.0)
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    theta[j] = RNG::next(rng) * 6.283185307179586
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Phase 1: trochoid exploration ----
+  // Translation toward the incumbent best plus a rotation term whose
+  // per-dimension phase offset (d * 0.7) traces a trochoid curve; the
+  // amplitude decays every sweep so the trajectory narrows toward the
+  // incumbent's neighborhood.
+  let mut amp = full_width * 0.3
+  let phase1_budget = if ratio * max_evals.to_double() < 1.0 {
+    1
+  } else {
+    (ratio * max_evals.to_double()).to_int()
+  }
+  let p1_cap = if phase1_budget > max_evals - 1 {
+    max_evals - 1
+  } else {
+    phase1_budget
+  }
+  while evaluations < p1_cap {
+    for j in 0..<n_pop {
+      if evaluations >= p1_cap {
+        break
+      }
+      theta[j] = theta[j] + step
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let r1 = RNG::next(rng)
+        let trans = r1 * (best[d] - pop_x[j][d])
+        let rot = amp * @math.sin(theta[j] + d.to_double() * 0.7)
+        candidate.push(bounds.clamp(pop_x[j][d] + trans + rot))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    amp = amp * decay
+  }
+
+  // ---- Phase 2: purely greedy LJ shrinkage ----
+  // The width starts at the final trochoid amplitude for a smooth
+  // hand-off from rotation-driven exploration to shrinkage refinement.
+  let mut width = if amp < full_width { amp } else { full_width }
+  while evaluations < max_evals {
+    // E3: shrinkage draws, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(best[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
