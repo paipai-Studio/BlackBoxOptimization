@@ -6678,3 +6678,204 @@ test "MRSS boundary: no d=30 gain over DDL on Rosenbrock" {
   }
   assert_true(ddl_wins >= 6)
 }
+
+// ===== CGS (Credit-Guided Subset Shrinking) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_cgs.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 快扫 {0.25,0.5} + coef 扫描
+//   {0.5,1,2}（Ack/Sph/Ros，d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：唯一正 cell 是 Ack d=5（med 5.6e-5 vs DDL 4.5e-4，-88%、succ
+//   3/10 vs 0/10、7/10 配对胜）；**重大劣化 cell 显著**——Ack d=10 0/10
+//  （0.081 vs DDL 5.4e-8，succ 0/10 vs 10/10）、Sph d=10 B=20000（2.5e-5
+//   vs DDL 1.6e-165，差 160 个数量级）、Ros d=10 2 倍劣化（13.6 vs 6.90）、
+//   Ros/Ras d=30 劣化（42.1 vs 34.4/100.3 vs 100.3）；Gri d=10 逐位相同。
+//   coef 扫描三值逐位相同——UCB 探索项被 avg_gain 淹没（"强信号主导"
+//   第五例，同 ZOOM 同构）。
+// - 机理（精度地板的第二来源——信用垄断的维度忽略）：CGS 有 width 收缩
+//   仍精度灾难（Sph 差 160 个数量级）——UCB 信用垄断使高 credit 维被
+//   反复开发、低 credit 维被忽略，未选中维的偏差永不修正——与 DSS 的
+//   σ_min 钳制**正交**：维度选择的偏差性（信用垄断）与步长 schedule
+//  （σ 地板/width 收缩）任一都会造成精度地板，width 收缩保留不能
+//   补救维度忽略。Ack d=5 的 med 改善是小维度下信用均衡快的特例。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个 UCB 信用引导子集收缩）
+//   + 机理教学价值（信用垄断维度忽略 × σ 地板双来源精度地板模型）→
+//   负结果/多样性算法登记，不宣称任何性能优势。
+
+///|
+test "CGS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Credit-Guided Subset Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.credit_guided_subset_shrinking_search(
+    @lib.make_cgs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.credit_guided_subset_shrinking_search(
+    @lib.make_cgs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "CGS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.credit_guided_subset_shrinking_search(
+        @lib.make_cgs_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "CGS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_cgs_config(60, 4, bounds, 1.5, 0.0, 0.0, 1.2)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.ucb_coef == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.credit_guided_subset_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "CGS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.credit_guided_subset_shrinking_search(
+    @lib.make_cgs_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "CGS negative result: credit monopoly collapses Ackley precision d=10" {
+  // 探针依据：Ack d=10 B=2000 上 DDL 对 CGS 配对 10/10 全胜
+  // （DDL succ 10/10 mean 5.4e-8 vs CGS succ 0/10 mean 0.081）。
+  // UCB 信用垄断使高 credit 维被反复开发、低 credit 维被忽略——
+  // Ackley 各维独立结构下忽略任何维都造成不可恢复偏差。
+  // 维度数依赖：d=5（5 维 k 递减慢）信用均衡 → med 反优 -88%；
+  // d=10（10 维早期 UCB 集中）失衡 → 灾难。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let cgs = @lib.credit_guided_subset_shrinking_search(
+      @lib.make_cgs_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < cgs.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 8)
+}
+
+///|
+test "CGS negative result: credit monopoly defeats width shrinkage on Sphere" {
+  // 探针依据：Sph d=10 B=20000 上 DDL 1.6e-165 vs CGS 2.5e-5——
+  // 差 160 个数量级（两者都有 width 收缩！）。**精度地板的第二来源
+  // 固化**：信用垄断使未选中维的偏差永不修正——width 收缩只作用于
+  // 被选中的维，维度选择的偏差性与步长 schedule 正交，width 收缩
+  // 不能补救维度忽略（与 DSS 的 σ_min 钳制正交互补）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 20000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let cgs = @lib.credit_guided_subset_shrinking_search(
+      @lib.make_cgs_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < cgs.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
+}

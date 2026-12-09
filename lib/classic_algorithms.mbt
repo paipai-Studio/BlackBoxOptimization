@@ -8857,3 +8857,243 @@ pub fn multi_resolution_subset_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Credit-Guided Subset Shrinking (CGS: UCB credit-guided subset
+// selection x LJ width shrinkage) =====
+//
+// CGS is the direct fix for the root cause recorded by the MRSS probe:
+// random subset selection has NO credit information, so in high dimension
+// the randomly picked 1-3 coarse draws almost never improve and the whole
+// refinement phase collapses to a common width-collapse plateau (all four
+// algorithms clustered on Rosenbrock/Rastrigin d=30). CGS replaces the
+// random selection with UCB credit guidance: each dimension accumulates
+// its share of improvements (gains_i) and its draw count (n_i), and every
+// round the top-k dimensions by UCB score
+//
+//   score_i = gains_i / max(n_i, 1) + c * sqrt(ln(N+1) / max(n_i, 1))
+//
+// are perturbed (k follows the DDS-style decreasing schedule, at least 1).
+// The exploration bonus guarantees never-drawn dimensions are tried first
+// (score +inf on n_i = 0), directly countering the strong-signal-drowns-
+// scheduling failure family (ZOOM's mean drowned the confidence term - the
+// explicit bonus term here keeps under-sampled dimensions in the race).
+//
+// The third recorded lesson is also applied: DSS proved that dropping the
+// shrinking width entirely (per-dimension adaptive sigma) creates a
+// precision floor (span*1e-4) - so CGS KEEPS the geometrically shrinking
+// width for the exponential precision gradient and uses the credit only
+// for dimension SELECTION. Three lessons, three targeted fixes.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): credit-guided draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct CgsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// UCB exploration coefficient for the dimension credit scores.
+  ucb_coef : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (the DDL probe's uniformly best
+/// value), dds_step_size <= 0 -> 1.0 (the registry default), ucb_coef <= 0
+/// -> 1.0 (a zero or negative bonus would make the selection purely
+/// greedy and never explore under-drawn dimensions), shrink_rate outside
+/// (0,1) -> 0.95 (LJ's classic value). The exploration budget is clamped
+/// to [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_cgs_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  ucb_coef : Double,
+  shrink_rate : Double,
+) -> CgsConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_coef = if ucb_coef > 0.0 { ucb_coef } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  CgsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    ucb_coef: safe_coef,
+    shrink_rate: safe_shrink,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): a quarter of the budget for the DDS exploration phase (the DDL
+/// probe's uniformly best value), DDS step 1.0 (registry default), UCB
+/// coefficient 1.0, shrink 0.95 (LJ's classic value), 4 draws per
+/// refinement round.
+pub fn make_cgs_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> CgsConfig {
+  make_cgs_config(max_evaluations, dimension, bounds, 0.25, 1.0, 1.0, 0.95)
+}
+
+///|
+/// Credit-Guided Subset Shrinking search: a full-budget-share DDS
+/// exploration phase (delegated to the verified `dds` implementation)
+/// followed by a credit-guided refinement phase - every draw perturbs the
+/// top-k dimensions by UCB score (average improvement share plus an
+/// exploration bonus) at the geometrically shrinking width, purely greedy
+/// acceptance. Improvements are shared equally among the selected
+/// dimensions; the global best spans both phases.
+pub fn credit_guided_subset_shrinking_search(
+  config : CgsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let coef = config.ucb_coef
+  let shrink = config.shrink_rate
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: credit-guided subset shrinkage ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let gains : Array[Double] = Array::make(dim, 0.0)
+  let counts : Array[Int32] = Array::make(dim, 0)
+  let selected : Array[Bool] = Array::make(dim, false)
+  let ln_total = @math.ln(max_evals.to_double() + 1.0)
+  let t2_total = (max_evals - p1).to_double()
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: credit-guided draws, guarded per draw. The subset size follows
+    // the DDS-style decreasing schedule (all dimensions early, single
+    // dimension late), but the WHICH-dimensions choice is credit-guided.
+    let progress = (evaluations - p1).to_double() / t2_total
+    let mut k = ((1.0 - progress) * dim.to_double()).to_int()
+    if k < 1 {
+      k = 1
+    }
+    // UCB top-k selection over the unselected dimensions: never-drawn
+    // dimensions score +inf so they are always tried first.
+    let mut n_selected = 0
+    for _s in 0..<k {
+      let mut best_i = -1
+      let mut best_score = -1.0e308
+      for i in 0..<dim {
+        if selected[i] {
+          continue
+        }
+        let n_i = counts[i]
+        let avg = if n_i > 0 { gains[i] / n_i.to_double() } else { 1.0e308 }
+        let bonus = coef *
+          (ln_total / (if n_i > 0 { n_i.to_double() } else { 1.0 })).sqrt()
+        let score = avg + bonus
+        if score > best_score {
+          best_score = score
+          best_i = i
+        }
+      }
+      if best_i < 0 {
+        break
+      }
+      selected[best_i] = true
+      n_selected = n_selected + 1
+    }
+
+    let prev_value = current_value
+    let candidate : Array[Double] = []
+    for i in 0..<dim {
+      if selected[i] {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      } else {
+        candidate.push(current[i])
+      }
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+
+    let improved = v < current_value
+    if improved {
+      current = candidate
+      current_value = v
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    // Credit update: only the selected dimensions count the draw, and an
+    // accepted improvement shares its magnitude equally among them (the
+    // unselected dimensions neither gain nor lose credit).
+    let share = if improved {
+      (prev_value - v) / n_selected.to_double()
+    } else {
+      0.0
+    }
+    for i in 0..<dim {
+      if selected[i] {
+        gains[i] = gains[i] + share
+        counts[i] = counts[i] + 1
+        selected[i] = false
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

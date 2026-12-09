@@ -2812,6 +2812,16 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Credit-Guided Subset Shrinking",
+    run: (e, d, b, r, f) => {
+      credit_guided_subset_shrinking_search(
+        make_cgs_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Multi-Resolution Subset Shrinking",
     run: (e, d, b, r, f) => {
       multi_resolution_subset_shrinking_search(
