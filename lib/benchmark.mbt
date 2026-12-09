@@ -2757,6 +2757,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       nested_partitions_search(make_npm_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Zooming",
+    run: (e, d, b, r, f) => {
+      zooming_search(make_zoom_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

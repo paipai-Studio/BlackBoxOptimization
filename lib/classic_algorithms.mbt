@@ -6814,3 +6814,252 @@ pub fn nested_partitions_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Zooming (X-armed bandit, Kleinberg 2008) =====
+//
+// Zooming keeps a set of axis-aligned "active" cells covering the domain.
+// Every round it picks the active cell with the LOWEST optimistic lower
+// bound
+//
+//   score = sample_mean - c * coverage_radius
+//
+// (minimization: the cell that could still hide the best value), evaluates
+// one uniform draw inside it, and splits the cell along its longest axis
+// when the draw beats the cell's running best; the children inherit the
+// parent's statistics and the parent deactivates.
+//
+// Mechanism check: DIRECT also partitions but refines every potentially
+// optimal rectangle with no credit assignment, wasting budget on regions
+// the samples have already discredited; SHCD uses UCB but on the coordinate
+// dimension (which axis to perturb), not on spatial cells; NPM partitions
+// with a deterministic mean rule whose signal drowns in noise at k=2
+// samples per region - the UCB exploration term here is the fix for that
+// failure mode, automatically balancing under-sampled (low optimistic
+// bound) and productive (low mean) cells. This is the registry's first
+// confidence-driven spatial budget allocation.
+//
+// Probe findings recorded here (details in the delivery notes / build.md
+// quick-reference):
+//   - the FIRST implementation scored max(mean + c*radius) - the sign was
+//     inverted for minimization and the probe caught it (Sph d=5 6.8 vs
+//     RS 2.3): always select the LOWEST mean - c*radius;
+//   - the confidence-term variant with a decaying statistical bonus
+//     (sqrt(ln(N)/count)) performs equivalently to the geometric radius -
+//     in both cases the mean differences between cells dominate the bonus
+//     term, so c barely matters (c sweep {0.3,1,3} nearly identical);
+//   - both variants level off at Random-Search precision: per-axis halving
+//     refines one axis per split, and the un-refined axes cap the sampling
+//     precision - the same ceiling that sank NPM; DIRECT's best/widest rule
+//     beats this UCB scheme on every probe cell.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2: exactly one draw per round, inside the cell picked by UCB, guarded
+//       by `while evaluations < max_evaluations`. There is no E1: the root
+//       cell starts with an empty mean (count = 0 reports -inf) so the first
+//       round samples the full domain, and budget=1 evaluates exactly once.
+//
+// Every round consumes exactly one evaluation, so termination is trivially
+// bounded; the cell count is at most evaluations (one split per round at
+// most), giving O(n^2) total scan cost and O(n*d) cell storage.
+
+///|
+pub struct ZoomConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// UCB exploration coefficient: score = mean + c * coverage radius.
+  explore_coef : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// explore_coef <= 0 -> 1.0 (a zero or negative bonus would make the walk
+/// purely greedy and never revisit under-sampled cells).
+pub fn make_zoom_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  explore_coef : Double,
+) -> ZoomConfig {
+  ZoomConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    explore_coef: if explore_coef > 0.0 {
+      explore_coef
+    } else {
+      1.0
+    },
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): c = 1.0, the textbook coverage-radius coefficient; the probe's
+/// sweep refines this.
+pub fn make_zoom_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> ZoomConfig {
+  make_zoom_config(max_evaluations, dimension, bounds, 1.0)
+}
+
+///|
+/// Zooming search: UCB-driven selective refinement of the highest-scoring
+/// cell. Children inherit the parent's statistics so the mean estimate
+/// (and thus the UCB rank) is never reset; the parent deactivates so its
+/// region is exclusively covered by the children. A fully saturated cell
+/// (radius underflow) keeps drawing instead of splitting forever.
+pub fn zooming_search(
+  config : ZoomConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let c = config.explore_coef
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Cell pool stored as parallel arrays (cell 0 = full-domain root).
+  let z_center : Array[Array[Double]] = []
+  let z_half : Array[Array[Double]] = []
+  let z_sum : Array[Double] = [] // sum of values drawn inside the cell
+  let z_count : Array[Int32] = [] // number of draws inside the cell
+  let z_best : Array[Double] = [] // best value seen inside the cell
+  let z_active : Array[Bool] = [] // false once the cell has been split
+
+  let root_center = Array::make(dim, 0.0)
+  let root_half = Array::make(dim, 0.0)
+  for i in 0..<dim {
+    root_center[i] = (bounds.min + bounds.max) / 2.0
+    root_half[i] = (bounds.max - bounds.min).abs() / 2.0
+  }
+  z_center.push(root_center)
+  z_half.push(root_half)
+  z_sum.push(0.0)
+  z_count.push(0)
+  z_best.push(1.0e308)
+  z_active.push(true)
+
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  while evaluations < max_evals {
+    // Pick the active cell with the LOWEST optimistic lower bound
+    // mean - c * radius (minimization: the cell that could still hide the
+    // best value). Empty cells report -inf so they are always sampled
+    // first. Selecting the highest mean + c * radius instead would chase
+    // the WORST regions - the probe caught exactly that sign error.
+    let mut pick = -1
+    let mut pick_score = 1.0e308
+    let n_cells = z_center.length()
+    let mut ci = 0
+    while ci < n_cells {
+      if z_active[ci] {
+        let mean = if z_count[ci] > 0 {
+          z_sum[ci] / z_count[ci].to_double()
+        } else {
+          -1.0e308
+        }
+        // Coverage radius: half the longest side of the cell (the
+        // literature's confidence term). A count-UCB variant
+        // (sqrt(ln(N)/count)) was also probed and performed equivalently -
+        // see the delivery notes.
+        let mut radius = z_half[ci][0]
+        for i in 1..<dim {
+          if z_half[ci][i] > radius {
+            radius = z_half[ci][i]
+          }
+        }
+        let score = mean - c * radius
+        if score < pick_score {
+          pick_score = score
+          pick = ci
+        }
+      }
+      ci = ci + 1
+    }
+
+    // E2: one draw inside the picked cell, guarded by the while condition.
+    let candidate : Array[Double] = []
+    for i in 0..<dim {
+      let r = RNG::next(rng)
+      let offset : Double = (r * 2.0 - 1.0) * z_half[pick][i]
+      candidate.push(bounds.clamp(z_center[pick][i] + offset))
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+
+    // Split rule (standard Zooming): a draw that beats the cell's running
+    // best refines the cell. Check before updating the cell's best.
+    let beats_cell_best = v < z_best[pick]
+
+    z_sum[pick] = z_sum[pick] + v
+    z_count[pick] = z_count[pick] + 1
+    if v < z_best[pick] {
+      z_best[pick] = v
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+
+    if beats_cell_best {
+      // Split the cell along its longest axis; guard against radius
+      // underflow so a fully saturated cell keeps drawing instead of
+      // splitting forever.
+      let mut ax = 0
+      let mut longest = z_half[pick][0]
+      for i in 1..<dim {
+        if z_half[pick][i] > longest {
+          longest = z_half[pick][i]
+          ax = i
+        }
+      }
+      if longest > 1.0e-15 {
+        let cl = Array::make(dim, 0.0)
+        let chl = Array::make(dim, 0.0)
+        let cr = Array::make(dim, 0.0)
+        let chr = Array::make(dim, 0.0)
+        for i in 0..<dim {
+          cl[i] = z_center[pick][i]
+          chl[i] = z_half[pick][i]
+          cr[i] = z_center[pick][i]
+          chr[i] = z_half[pick][i]
+        }
+        cl[ax] = cl[ax] - z_half[pick][ax] / 2.0
+        cr[ax] = cr[ax] + z_half[pick][ax] / 2.0
+        chl[ax] = z_half[pick][ax] / 2.0
+        chr[ax] = z_half[pick][ax] / 2.0
+        // Children inherit the parent's running statistics so the mean
+        // estimate - and thus the UCB rank - is never reset.
+        z_center.push(cl)
+        z_half.push(chl)
+        z_sum.push(z_sum[pick])
+        z_count.push(z_count[pick])
+        z_best.push(z_best[pick])
+        z_active.push(true)
+        z_center.push(cr)
+        z_half.push(chr)
+        z_sum.push(z_sum[pick])
+        z_count.push(z_count[pick])
+        z_best.push(z_best[pick])
+        z_active.push(true)
+        z_active[pick] = false
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

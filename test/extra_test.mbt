@@ -1417,6 +1417,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.zooming_search(
+          @lib.make_zoom_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -4566,6 +4575,197 @@ test "NPM negative result: no convergence beyond RS on Sphere d=10" {
       @lib.make_rng(seed),
     )
     if npm.best_value > 1.0 {
+      no_convergence = no_convergence + 1
+    }
+  }
+  assert_true(no_convergence >= 4)
+}
+
+// ===== Zooming (X-armed bandit) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_zoom.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；c 扫描 {0.3,1,3}（d=10 B=2000，5 seeds）；
+//   置信项变体对照：文献几何半径（保留版）与 count-UCB sqrt(ln(N)/count)
+//   （等价表现）各跑关键 cell。seed=(s+1)*1000。
+// - 实现历史：首版方向反了（max(mean+c*r) 追逐最差区域，探针抓出
+//   Sph d=5 6.8 vs RS 2.3），修复为 min(mean - c*r)；修复后仍无稳定优势。
+// - 结果：对 RS 配对胜率 3-7/10（噪声水平，无 cell 达到稳定门槛 8/10）；
+//   对 DIRECT 全败（DIRECT 10/10 全胜，Sph d=5 DIRECT succ 9/10 vs
+//   Zooming 0/10）；高预算 B=20000d 仍 ≈RS（Sph d=10 11.1 vs RS 9.1）；
+//   c 扫描 {0.3,1,3} 结果几乎逐位相同——mean 差异淹没置信项，
+//   排序退化为贪心；count-UCB 变体同结论。
+// - 机理：与 NPM 同源——逐轴二分细化每层只细化一个轴，采样精度受
+//   未细化轴限制，机制精度上限即 RS 级；信用分配方式（几何半径/
+//   统计置信）不改变该上限。DIRECT 的最优/最宽规则在连续域上
+//   远优于 UCB 信用分配。
+// - 判定（build.md 0.6 条款 4）：置信驱动的空间预算分配在框架中机制
+//   独特（首个空间 UCB），教学价值明确——UCB 信用在此结构下失效的
+//   机理 + 与 DIRECT 的直接对照。保留为负结果/多样性算法，
+//   不宣称任何性能优势。
+
+///|
+test "Zooming: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Zooming" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.zooming_search(
+    @lib.make_zoom_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.zooming_search(
+    @lib.make_zoom_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "Zooming: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.zooming_search(
+        @lib.make_zoom_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "Zooming: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_zoom_config(60, 4, bounds, 0.0)
+  assert_true(cfg.explore_coef == 1.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.zooming_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "Zooming: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.zooming_search(
+    @lib.make_zoom_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "Zooming negative result: DIRECT dominates on Sphere d=10 B=2000" {
+  // 探针依据：Sph d=10 B=2000 上 DIRECT 对 Zooming 配对 10/10 全胜
+  // （DIRECT succ(1e-8) 8/10 vs Zooming 0/10）。DIRECT 的最优/最宽矩形
+  // 规则把预算集中到真正有前景的矩形，而 UCB 的几何半径置信项被
+  // cell 间 mean 差异淹没，排序退化为贪心深挖——c 扫描 {0.3,1,3}
+  // 几乎逐位相同即是证据。适用边界（负结果登记依据），不是待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut dir_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let zoom = @lib.zooming_search(
+      @lib.make_zoom_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let dir = @lib.dividing_rectangles(
+      @lib.make_direct_config(budget, dim, bounds, 25),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if dir.best_value < zoom.best_value {
+      dir_wins = dir_wins + 1
+    }
+  }
+  assert_true(dir_wins >= 8)
+}
+
+///|
+test "Zooming negative result: no convergence beyond RS on Sphere d=10" {
+  // 探针依据：Sph d=10 B=2000 上 Zooming 两种置信项变体均 ≈15-17
+  // （RS 18.1），与 CD 的 3.4e-20 / DIRECT 的 succ 8/10 相差数量级。
+  // 逐轴二分细化使区域体积每层仅减半，采样精度受未细化轴限制——
+  // 与 NPM 同源的机制上限。固化：多数 seed 的精度停留在 RS 量级（>1.0）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut no_convergence = 0
+  for s in 0..<5 {
+    let seed = (s + 1).to_double() * 1000.0
+    let zoom = @lib.zooming_search(
+      @lib.make_zoom_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if zoom.best_value > 1.0 {
       no_convergence = no_convergence + 1
     }
   }
