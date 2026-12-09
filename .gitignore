@@ -9,3 +9,4 @@ _build/
 # OS / editor
 .DS_Store
 .vscode/
+.security/scan-config.json

@@ -2704,6 +2704,24 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       )
     },
   })
+  entries.push(AlgoEntry::{
+    name: "COS",
+    run: (e, d, b, r, f) => {
+      chaos_optimization_search(make_cos_config(e, d, b, 25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "SKF",
+    run: (e, d, b, r, f) => {
+      simulated_kalman_filter_optimization(make_skf_config(e, d, b, 25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "PFO",
+    run: (e, d, b, r, f) => {
+      particle_filter_optimization(make_pfo_config(e, d, b, 25), f, r)
+    },
+  })
   entries
 }
 

@@ -3377,3 +3377,115 @@ test "SHCD branch coverage: reverse probes, restarts, invalid params, d=100" {
   assert_true(stress.best_value.is_finite())
   assert_eq(stress.best_solution.length(), 100)
 }
+
+
+// ===== DG2 / COS / SKF / PFO basic tests (from origin/test) =====
+
+test "DG2 finds good solution on sphere" {
+  let config = @lib.make_dg2_config(500, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng = @lib.make_rng(42.0)
+  let result = @lib.differential_grouping_decomposition(
+    config, @lib.sphere_function, rng,
+  )
+  assert_true(result.evaluations > 0)
+  assert_true(result.best_value >= 0.0)
+}
+
+///|
+test "DG2 improves with more evaluations" {
+  let config1 = @lib.make_dg2_config(100, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng1 = @lib.make_rng(42.0)
+  let result1 = @lib.differential_grouping_decomposition(
+    config1, @lib.sphere_function, rng1,
+  )
+
+  let config2 = @lib.make_dg2_config(5000, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng2 = @lib.make_rng(42.0)
+  let result2 = @lib.differential_grouping_decomposition(
+    config2, @lib.sphere_function, rng2,
+  )
+
+  assert_true(result2.best_value <= result1.best_value)
+}
+
+///|
+test "COS finds good solution on sphere" {
+  let config = @lib.make_cos_config(500, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng = @lib.make_rng(42.0)
+  let result = @lib.chaos_optimization_search(config, @lib.sphere_function, rng)
+  assert_true(result.evaluations > 0)
+  assert_true(result.best_value >= 0.0)
+}
+
+///|
+test "COS improves with more evaluations" {
+  let config1 = @lib.make_cos_config(100, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng1 = @lib.make_rng(42.0)
+  let result1 = @lib.chaos_optimization_search(
+    config1, @lib.sphere_function, rng1,
+  )
+
+  let config2 = @lib.make_cos_config(5000, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng2 = @lib.make_rng(42.0)
+  let result2 = @lib.chaos_optimization_search(
+    config2, @lib.sphere_function, rng2,
+  )
+
+  assert_true(result2.best_value <= result1.best_value)
+}
+
+///|
+test "SKF finds good solution on sphere" {
+  let config = @lib.make_skf_config(500, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng = @lib.make_rng(42.0)
+  let result = @lib.simulated_kalman_filter_optimization(
+    config, @lib.sphere_function, rng,
+  )
+  assert_true(result.evaluations > 0)
+  assert_true(result.best_value >= 0.0)
+}
+
+///|
+test "SKF improves with more evaluations" {
+  let config1 = @lib.make_skf_config(100, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng1 = @lib.make_rng(42.0)
+  let result1 = @lib.simulated_kalman_filter_optimization(
+    config1, @lib.sphere_function, rng1,
+  )
+
+  let config2 = @lib.make_skf_config(5000, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng2 = @lib.make_rng(42.0)
+  let result2 = @lib.simulated_kalman_filter_optimization(
+    config2, @lib.sphere_function, rng2,
+  )
+
+  assert_true(result2.best_value <= result1.best_value)
+}
+
+///|
+test "PFO finds good solution on sphere" {
+  let config = @lib.make_pfo_config(500, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng = @lib.make_rng(42.0)
+  let result = @lib.particle_filter_optimization(
+    config, @lib.sphere_function, rng,
+  )
+  assert_true(result.evaluations > 0)
+  assert_true(result.best_value >= 0.0)
+}
+
+///|
+test "PFO improves with more evaluations" {
+  let config1 = @lib.make_pfo_config(100, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng1 = @lib.make_rng(42.0)
+  let result1 = @lib.particle_filter_optimization(
+    config1, @lib.sphere_function, rng1,
+  )
+
+  let config2 = @lib.make_pfo_config(5000, 3, @lib.make_bounds(-5.0, 5.0), 25)
+  let rng2 = @lib.make_rng(42.0)
+  let result2 = @lib.particle_filter_optimization(
+    config2, @lib.sphere_function, rng2,
+  )
+
+  assert_true(result2.best_value <= result1.best_value)
+}

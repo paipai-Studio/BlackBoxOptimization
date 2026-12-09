@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 367 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 370 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **367 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **370 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -456,13 +456,14 @@
 | Gutmann-Ramm 全局优化 | GR | 三次径向基函数插值（高斯消元 + 坐标归一化），按指标函数 `g(x) = (s(x) − f_best) / dist(x)` 选点（预测改进与未采样区距离的平衡），停滞触发均匀注入 + 逐维局部精修 (2006) |
 | 概率集体优化 | PC | **逐维独立概率分布的序贯单样本更新**——每维维护独立高斯 (μ_d, σ_d)，每评估立即更新分布（区别于 UMDA/EMNA 的整代批量重采样）：改进时 μ 向最优锚定混合样本（lr=0.5）且 σ 收缩 ×0.94，无改进时 σ 扩容 ×1.005 使探索压力随停滞累积（无 e^{-t/2500} 衰减——自适应散布即全部步长调度），σ 下限防塌缩、上限防随机游走，停滞 20 评估后回到最优邻域重锚分布 (2003) |
 | 双变量边缘分布算法 | BMDA | **稀疏成对相关结构 + 双变量正态联合采样**——逐维高斯边缘 (μ_d, σ_d) 由最近 12 个接受样本批量重估，各维对的 Pearson 相关经指数滑动平均跨代累积（ρ ← 0.7ρ + 0.3ρ_new），\|ρ\|>0.45 的显著对按**贪心配对**（每维至多一个伙伴）从双变量正态联合采样（z_b = ρ·z_a + √(1−ρ²)·z_b'），其余维独立——介于 UMDA/PBIL（纯逐维边缘）与 EMNA（全协方差）之间的**稀疏对模型**，且以分布参数采样处理依赖而非 GOMEA 的基因块移植重组；σ 重估平滑防塌缩、停滞 15 代触发 50/50 混合重锚（最优邻域或全空间） (1997) |
+| 粒子滤波优化 | PFO | **粒子权重域的选择压力**（库内唯一，区别于 EDA 族的分布参数域与排名域）——每代三段：移动（权重轮盘赌选 leader，劣者几乎不被追随，cand = x + pull·(x_g−x) + 0.35·差分 + σ=0.12·span·e^{-t/1500} 高斯抖动）/ 重加权（似然 l∝exp(−(f−f_best)/T)，T=0.08·(1+\|f_best\|)·e^{-t/1500}，w ← (w+l)/2 平滑归一）/ 重采样（**有效样本数 ESS=1/Σw² 退化诊断**：ESS<N/2 或停滞 40 代抖动 ×3 时触发随机起点指针的**系统重采样**——复制强者淘汰弱者、权重归 1/N、复制体 50% 概率加 0.04·span 扰动） (2000s) |
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
 | CEM | `sample_size`, `elite_fraction`, `smoothing` | 100, 0.1, 0.7 |
 | SFS | `population_size`, `discovery_iterations`, `learning_iterations` | 25, 3, 2 |
 | PBIL | `sample_size`, `elite_size`, `learning_rate` | 100, 10, 0.3 |
-| UMDA / cGA / NS / TPE / EGO / GR / PC / BMDA | 仅需 `population_size` | 25 |
+| UMDA / cGA / NS / TPE / EGO / GR / PC / BMDA / PFO | 仅需 `population_size` | 25 |
 
 ### ⚛️ 物理启发算法
 基于物理定律和自然现象的搜索机制。
@@ -482,6 +483,7 @@
 | 黑洞算法 | BH | 事件视界吞没重生 + 黑洞渐隐精修 (2013) |
 | 碰撞体优化 | CBO | 动量守恒碰撞探索 + 渐隐精修 (2014) |
 | 亨利气体溶解优化 | HGSO | 气体分组亨利常数 + 溶解度步长 (2019) |
+| 模拟卡尔曼滤波优化 | SKF | **状态估计器驱动的自适应增益**（库内唯一估计理论机制）——每个体维护标量误差协方差，步幅从不手工调度而由**协方差比在线导出**：预测（静态模型 + 过程噪声 Q 膨胀协方差）/ 测量（锦标赛参考 80% 全局最优 + 20% 随机同伴 + 差分踢的带噪观测本身即一次真实评估）/ 更新（增益 k=P/(P+R) 向测量收缩，Riccati 稳态 k*≈√(Q/R)/(1+√(Q/R)) 随 Q 快于 R 衰减从 0.61 自动收缩到 0.18）；被拒测量保留膨胀协方差使增益持续增大、停滞 50 代协方差重置宽先验（增益→1 全信跳跃） (2015) |
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
@@ -490,7 +492,7 @@
 | EO | 仅需 `population_size` | 25 |
 | WDO | 仅需 `population_size` | 25 |
 | WCA | `population_size`, `num_rivers` | 25, 4 |
-| EM / WWO / TEO / RIME / BBBC / BH / CBO / HGSO | 仅需 `population_size` | 25 |
+| EM / WWO / TEO / RIME / BBBC / BH / CBO / HGSO / SKF | 仅需 `population_size` | 25 |
 
 ### 🎓 教学模型算法
 模拟教学与学习过程的优化方法。
@@ -518,13 +520,14 @@
 | 螺旋优化算法 | SPO | 收缩因子 + 随机平面旋转的 n 维螺旋 (2011) |
 | 室内设计搜索 | InS | 对 best 镜面反射 + 渐隐重组 (2015) |
 | 牛顿-拉夫逊优化 | NRBO | NRA 三项差分 + TRD 训练规则交替 (2024) |
+| 混沌优化算法 | COS | **确定性混沌遍历替代随机采样**（库内唯一非随机搜索引擎）——pop_size 条并行 Logistic 混沌轨道 `c=4c(1-c)`（每维独立状态、黄金比例正弦折叠初值远离不动点、退化确定性重置；RNG 仅播种公共相位，同一 seed 全轨迹精确复现）：粗搜索用混沌载波 `y=2c−1` 全空间映射遍历（遍历性保证低碰撞准均匀覆盖，区别于全部 xorshift 随机采样）/ 细搜索围绕历史最优按 e^{-t/1200} 收缩半径的混沌邻域采样（遍历覆盖收缩邻域替代高斯抖动）/ 停滞 40 代半径 ×4 重遍历 (1997) |
 
 | 算法 | 关键参数 | 推荐值 |
 |------|----------|--------|
 | Jaya | 仅需 `population_size` | 25 |
 | AOA | 仅需 `population_size` | 25 |
 | RUN | 仅需 `population_size` | 25 |
-| GBO / INFO / SABO / Golden-SA / NRBO / InS / SPO | 仅需 `population_size` | 25 |
+| GBO / INFO / SABO / Golden-SA / NRBO / InS / SPO / COS | 仅需 `population_size` | 25 |
 
 ### 👥 人类行为算法
 模拟人类社会活动和思维过程的优化方法。
@@ -605,7 +608,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（755 个测试用例）
+# 运行所有测试（762 个测试用例）
 moon test
 
 # 代码检查
@@ -1377,10 +1380,10 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 | **🐝 群体智能** | PSO、萤火虫、蚁群、蜂群、灰狼、鲸群、蝙蝠、和声、麻雀搜索、哈里斯鹰、GOA、SOA、CSO、GTO、SMA、AO、ChOA、DO、ZOA、CPSO、LPSO、QPSO、UPSO、ACOR、COOT、DOA、STOA、GKSO、FLA、HO、NMRA、FFO、EPO、CPO、MTBO、CryStAl、NOA、ESOA、MOA、AOS、MA、SSO、SLnO、FOA、SFO、NNA、PBO、FSS、CFO、CGO、CDO、ILS、SCE、GRASP、BO、FSA、SMO、HLO、FDA、CRO、AAA、VSA、VPL、WEO、SNS、TCO、RO、GbSA、BA、CO、CSS、MBA、PCA、IMO、EMA、WCO、AEFA、OIO、LAPO、FGBO、EA、LAHC、HuS、RRT、NRO、HTS、PGO、IWD、RFD、LSA、SS、OBA、APO、HBO、SAO、BRO、EFO、GBMO、DSA、GSK、ALNS、SGO、ASO、BCMO、MKE、RFO、SAR、ChSA、RDA、SqSA、Puma、StMO、SFOA、ABO、Gannet、Narwhal、Serval、ChSO、PR、CrSO、JS、WSA、SeHO、WBO、OWL、RRO、SaFO、GPC、SSD、FDO、CFA、OPA、APuf、WPA、Racc、Monkey、BSwA、TGA、PPA、HBMO、Crayfish、QSA、Starfish、TBO、Lyrebird、SEOA、GFO、DEO、ManSA、EWA、GrSA、FrOA、ChRO、SPBO、CLPSO、ExtO、SOMA、SDS、DHO、GWSO、PGSA 等 | 基于群体行为，全局搜索能力强 |
 | **📐 确定性直接搜索** | Nelder-Mead、Hooke-Jeeves、Powell、Rosenbrock、CRS、DIRECT、BFGS、COBYLA、MADS、NEWUOA、MCS、PRAXIS、BOBYQA、GSS、Subplex、LBB、MTS、IFilt、CG、MDS、BB、Anderson、RSM、Bandit | 无需梯度（或数值梯度近似），适合不可导函数 |
 | **🧮 进化策略** | CMA-ES、ES、xNES、1+1ES、sepCMA | 协方差/步长自适应，适合病态问题 |
-| **📊 估计分布** | CEM、SFS、PBIL、UMDA、cGA、NS、TPE、EGO、GR、PC、BMDA | 基于概率分布/代理模型估计，适合连续优化 |
-| **⚛️ 物理启发** | GSA、MVO、EO、WDO、WCA、EM、WWO、TEO、RIME、BBBC、BH、CBO、HGSO | 基于物理规律，自适应搜索 |
+| **📊 估计分布** | CEM、SFS、PBIL、UMDA、cGA、NS、TPE、EGO、GR、PC、BMDA、PFO | 基于概率分布/代理模型估计，适合连续优化 |
+| **⚛️ 物理启发** | GSA、MVO、EO、WDO、WCA、EM、WWO、TEO、RIME、BBBC、BH、CBO、HGSO、SKF | 基于物理规律，自适应搜索 |
 | **🎓 教学模型** | TLBO | 无需算法特定参数，收敛速度快 |
-| **🔢 数学启发** | Jaya、AOA、RUN、GBO、INFO、SABO、Golden-SA、NRBO、InS、SPO | 基于数学原理的搜索机制 |
+| **🔢 数学启发** | Jaya、AOA、RUN、GBO、INFO、SABO、Golden-SA、NRBO、InS、SPO、COS | 基于数学原理的搜索机制 |
 | **👥 人类行为** | BSO、SLC、PO、FBI、TWO、LCA | 模拟人类社会行为过程 |
 
 ## 许可证
