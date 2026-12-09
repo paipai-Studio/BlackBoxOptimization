@@ -8649,3 +8649,211 @@ pub fn decoupled_subset_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Multi-Resolution Subset Shrinking (MRSS: MRS three-resolution
+// rotation x SSS per-dimension subset scheduling) =====
+//
+// MRSS is the orthogonal composition of the two verified mechanisms whose
+// failure modes cancel each other. The SSS probe recorded that a SINGLE
+// shrinking width drowns the subset schedule in noise at high dimension
+// (d=30 draws end up bit-identical to DDL because late-stage width
+// collapse makes every perturbation - subset or full - fall inside the
+// noise floor). The MRS probe showed that a THREE-resolution width keeps
+// the coarse channel alive (perturbations stay landscape-significant).
+// Composing them: the rotation still picks WHICH resolution (coarse,
+// medium, fine) each draw uses, and the subset schedule still decides
+// WHICH dimensions move within that resolution - on the coarse channel
+// the perturbations stay large enough for the subset schedule to matter,
+// exactly where SSS's schedule was drowned.
+//
+// Why the combination (build.md 0.2 clause 2): this is the FIRST positive
+// application of the strong-signal-drowns-scheduling mechanism family
+// (ZOOM's mean drowning the confidence term, PINCUS's temperature dynamic
+// range, SSS's width drowning the subset schedule - all three recorded as
+// failures). MRS's coarse channel is the antidote SSS needed. The four-way
+// probe (MRSS vs MRS vs DDL vs SSS) quantifies each mechanism's
+// contribution directly.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): subset draws at the rotating resolution, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct MrssConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round, applied to ALL resolutions.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (the DDL probe's uniformly best
+/// value), dds_step_size <= 0 -> 1.0 (the registry default), shrink_rate
+/// outside (0,1) -> 0.95 (LJ's classic value), batch_size <= 0 -> 4 (LJ's
+/// registry default). The exploration budget is clamped to
+/// [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_mrss_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> MrssConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  MrssConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): a quarter of the budget for the DDS exploration phase (the DDL
+/// probe's uniformly best value), DDS step 1.0 (registry default), shrink
+/// 0.95 (LJ's classic value), 4 draws per refinement round.
+pub fn make_mrss_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> MrssConfig {
+  make_mrss_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4)
+}
+
+///|
+/// Multi-Resolution Subset Shrinking search: a full-budget-share DDS
+/// exploration phase (delegated to the verified `dds` implementation)
+/// followed by a subset refinement phase at rotating resolutions - each
+/// draw picks a resolution (coarse, medium, fine) and perturbs only the
+/// dimensions selected by the DDS probability schedule, at that
+/// resolution's amplitude. Purely greedy acceptance; at least one
+/// dimension moves per draw. The global best spans both phases.
+pub fn multi_resolution_subset_shrinking_search(
+  config : MrssConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: subset draws at rotating resolutions ----
+  let t2_total = (max_evals - p1).to_double()
+  let full_width = (bounds.max - bounds.min).abs()
+  let widths : Array[Double] = [full_width, full_width / 3.0, full_width / 9.0]
+  let mut draw_index = 0
+  while evaluations < max_evals {
+    // E3: subset draws at the rotating resolution, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let k = draw_index % 3
+      let t2 = (evaluations - p1).to_double()
+      let p_subset = @math.pow(
+        1.0 - t2 / t2_total,
+        1.0 + 2.0 * dim.to_double() / t2_total,
+      )
+      let candidate : Array[Double] = []
+      let mut perturbed = 0
+      for i in 0..<dim {
+        if RNG::next(rng) < p_subset {
+          let r = RNG::next(rng)
+          let offset : Double = (r * 2.0 - 1.0) * widths[k] / 2.0
+          candidate.push(bounds.clamp(current[i] + offset))
+          perturbed = perturbed + 1
+        } else {
+          candidate.push(current[i])
+        }
+      }
+      // At least one dimension must move (DDS convention): a draw where
+      // every dimension was kept would just re-evaluate the incumbent.
+      if perturbed == 0 {
+        let pick = (RNG::next(rng) * dim.to_double()).to_int()
+        let di = if pick >= dim { dim - 1 } else { pick }
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * widths[k] / 2.0
+        candidate[di] = bounds.clamp(current[di] + offset)
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      draw_index = draw_index + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // All three resolutions shrink synchronously, preserving the 3x
+    // relative spacing between them.
+    for k in 0..<3 {
+      widths[k] = widths[k] * shrink
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

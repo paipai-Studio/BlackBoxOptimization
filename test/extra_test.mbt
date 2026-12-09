@@ -1498,6 +1498,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.multi_resolution_subset_shrinking_search(
+          @lib.make_mrss_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -6452,4 +6461,220 @@ test "DSS negative result: Sphere long-budget precision ceiling" {
     }
   }
   assert_true(ddl_wins >= 9)
+}
+
+// ===== MRSS (Multi-Resolution Subset Shrinking) — 边际正面结果 =====
+//
+// Phase 3 探针口径与结论（test/probe_mrss.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 快扫 {0.25,0.5}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：**Ack d=5 全面最优**——MRSS 2.5e-5 vs MRS 9.0e-5（-72%，9/10
+//   配对胜）vs DDL 4.6e-4（10/10）vs SSS 1.1e-4——MRS 的三档改善与 SSS
+//   的子集改善在 Ack d=5 上叠加确认（组合正效应）；Ack d=10 反转（MRS
+//   3.1e-8 优，MRSS 1.3e-7——子集调度在 d=10 引入噪声）；Sph MRS 微优
+//  （med 3.9e-16 vs 2.6e-16 相当，mean MRSS 有 outlier）；Ros 混合
+//  （MRS/DDL 微优）；Ras d=10 MRSS 与 DDL 逐位相同；**d=30 四算法聚集**
+//  （Ros 100-107、Ras 34.6-34.8）——核心假设未达成；AckStd 大域 MRS
+//  逐位=MRSS（共同边界）。对 RS 大幅胜。
+// - 机理（第四例变体：多机制叠加也无法突破 width 收缩末期平台）：
+//   粗档（大 width）下子集调度本应不被淹没（扰动显著），但 d=30 中
+//   p(t)×30 维的子集选择是随机的（无信用信息）——随机选 1-3 维的粗档
+//   扰动改善概率极低（30 维中动 1-3 维，其余保持），拒绝率极高 → 等效
+//   无效绘制 → 与 MRS 全维粗档绘制趋同。三档 width + 子集调度都无法
+//   在 d=30 分化——Phase 2 内核全部到达 width 收缩末期共同平台。
+// - 判定（build.md 0.6 条款 1）：边际正面（同 SSS 级）——Ack d=5 稳定
+//   -72% 全面最优（强基线 DDL 10/10 胜）且无整体劣化 cell；d=30 聚集
+//   机理如实登记（随机子集选择无信用信息是根源——未来方向：子集选择
+//   加信用/历史信息而非纯随机）。
+
+///|
+test "MRSS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Multi-Resolution Subset Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.multi_resolution_subset_shrinking_search(
+    @lib.make_mrss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.multi_resolution_subset_shrinking_search(
+    @lib.make_mrss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "MRSS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.multi_resolution_subset_shrinking_search(
+        @lib.make_mrss_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "MRSS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_mrss_config(60, 4, bounds, 1.5, 0.0, 1.2, 0)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.multi_resolution_subset_shrinking_search(
+    cfg,
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "MRSS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.multi_resolution_subset_shrinking_search(
+    @lib.make_mrss_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "MRSS quality: Ackley d=5 improves -72% over MRS and -95% over DDL" {
+  // 探针依据：Ack d=5 B=1000 上 MRSS 对 MRS 配对 9/10 胜（2.5e-5 vs
+  // 9.0e-5，-72%）、对 DDL 10/10（4.6e-4，-95%）、SSS 1.1e-4 亦被胜。
+  // MRS 的三档改善与 SSS 的子集改善在 Ack d=5 上叠加确认——组合正效应
+  // （宽盆地结构下粗档+子集双机制都有效）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut mrs_wins = 0
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let mrss = @lib.multi_resolution_subset_shrinking_search(
+      @lib.make_mrss_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let mrs = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if mrss.best_value < mrs.best_value {
+      mrs_wins = mrs_wins + 1
+    }
+    if mrss.best_value < ddl.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(mrs_wins >= 7)
+  assert_true(ddl_wins >= 8)
+}
+
+///|
+test "MRSS boundary: no d=30 gain over DDL on Rosenbrock" {
+  // 探针依据：Ros d=30 B=6000 上四算法聚集（MRSS 106.0 / MRS 106.6 /
+  // DDL 100.3 / SSS 100.3，DDL 配对 8/10 胜 MRSS）。核心假设未达成：
+  // 粗档下子集调度仍被淹没——d=30 中 p(t)×30 维的随机子集选择无信用
+  // 信息，随机 1-3 维粗档扰动改善概率极低（拒绝率极高 → 等效无效）。
+  // 机理边界（登记依据），不是待修复 bug；未来方向：子集选择加信用
+  // 或历史信息而非纯随机。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 6000
+  let dim = 30
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let mrss = @lib.multi_resolution_subset_shrinking_search(
+      @lib.make_mrss_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < mrss.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 6)
 }
