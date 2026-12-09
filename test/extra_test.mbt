@@ -1489,6 +1489,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.decoupled_subset_search(
+          @lib.make_dss_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -6245,4 +6254,202 @@ test "MRS boundary: ATP keeps wide-domain Ackley crown" {
     }
   }
   assert_true(atp_wins >= 8)
+}
+
+// ===== DSS (Decoupled Subset Search) — 负结果/多样性算法（组合：子集调度 × 逐维σ） =====
+//
+// Phase 3 探针口径与结论（test/probe_dss.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 快扫 {0.25,0.5}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：混合且重大劣化 cell 显著——d=30 微胜 DDL（Ras 10/10 但 -0.8%、
+//   Ros 8/10 但 -1.4%，远未达 DDS 水平：34.1/98.9 vs DDS 7.7/71.0，仍差
+//   4.4/1.4 倍）；高预算亮点 Ros d=10 B=20000 10/10（2.31 vs 6.93，-67%）；
+//   **重大劣化**：Ack d=10 0/10（4.4e-3 vs DDL 5.4e-8，succ 0/10 vs 10/10）、
+//   Sph B=20000（2.3e-10 vs LJ 2.0e-221，差 210 个数量级）、Ros d=5 2/10
+//  （mean 15.3 有 outlier，med 3.17 vs DDL 1.26 也差 2.5 倍）。
+// - 机理（σ 自适应步长的精度天花板）：逐维 σ（×1.2/×0.5 几何更新、下限
+//   span×1e-4）的收敛速率远慢于 width 收缩（×0.95/轮），且 σ_min 钳制形成
+//   精度地板——Ack d=10 σ 触底后 succ 0/10；Sph B=20000 精度 2.3e-10
+//   ≈ σ_min² 量级。这解释了 DDS 类算法精度止步 1e-4 span 的原因。
+//   d=30 的微胜（<1.5%）说明解耦仅部分生效——子集调度的效应仍被
+//   σ 自适应的收敛迟滞压制。
+// - 判定（build.md 0.6 条款 4）：机制独特（首个"子集调度×逐维σ解耦"）+
+//   机理教学价值（σ 自适应精度天花板 = 收敛速率限制 + 下限钳制，
+//   解释 DDS 类精度上限）→ 负结果/多样性算法登记，不宣称任何性能优势；
+//   高预算 Ros 是唯一正 cell 但伴随 Ack/Ros d=5/Sph 重大劣化。
+
+///|
+test "DSS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Decoupled Subset Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.decoupled_subset_search(
+    @lib.make_dss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.decoupled_subset_search(
+    @lib.make_dss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "DSS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.decoupled_subset_search(
+        @lib.make_dss_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "DSS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_dss_config(60, 4, bounds, 1.5, 0.0)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.decoupled_subset_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "DSS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.decoupled_subset_search(
+    @lib.make_dss_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "DSS negative result: sigma floor caps Ackley precision d=10" {
+  // 探针依据：Ack d=10 B=2000 上 DDL 对 DSS 配对 10/10 全胜
+  // （DDL succ 10/10 mean 5.4e-8 vs DSS succ 0/10 mean 4.4e-3）。
+  // σ 自适应（×0.5/次）触底 span×1e-4 后无法进一步精修——精度地板；
+  // DDL 的 width 收缩（×0.95/轮，无下限）没有这个地板。固化机理。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let dss = @lib.decoupled_subset_search(
+      @lib.make_dss_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < dss.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 8)
+}
+
+///|
+test "DSS negative result: Sphere long-budget precision ceiling" {
+  // 探针依据：Sph d=10 B=20000 上 DDL 1.6e-165 vs DSS 2.3e-10——
+  // 差 155 个数量级（两者 succ 均 10/10，绝对值是天壤之别）。σ 自适应
+  // 无指数梯度：σ ×0.5/次失败 vs width ×0.95/轮——收敛速率差 3 个数量级
+  // （width 1000 轮收 1e-22，σ 需 5000 次连续失败才收 1e-3→1e-4 下限）。
+  // 固化机理边界：需要指数精度时用 width 收缩族（LJ/DDL），σ 自适应族
+  // 是精度换鲁棒的权衡。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 20000
+  let dim = 10
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let dss = @lib.decoupled_subset_search(
+      @lib.make_dss_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < dss.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 9)
 }

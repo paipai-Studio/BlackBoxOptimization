@@ -2805,6 +2805,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       multi_resolution_shrinking_search(make_mrs_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Decoupled Subset Search",
+    run: (e, d, b, r, f) => {
+      decoupled_subset_search(make_dss_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

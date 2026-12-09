@@ -8436,3 +8436,216 @@ pub fn multi_resolution_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Decoupled Subset Search (DSS: subset scheduling x per-dimension
+// adaptive step sizes, decoupled from width shrinkage) =====
+//
+// DSS is the direct answer to the SSS probe's recorded failure mode: SSS
+// combined the DDS subset schedule p(t) with a geometrically shrinking
+// width, and the d=30 design target was NOT met because late-stage width
+// shrinkage drowns the schedule difference in noise (the third instance of
+// strong-signal-drowns-scheduling, after ZOOM and PINCUS). DSS DECOUPLES
+// the two: the subset schedule still decides WHICH dimensions move, but
+// the amplitude is a PER-DIMENSION adaptive step size sigma_i that never
+// shrinks on a schedule - each perturbed dimension expands its sigma x1.2
+// on an improving draw (capped at span*0.5) and contracts x0.5 on a failed
+// draw (floored at span*1e-4), so the step scale tracks the landscape's
+// local curvature instead of a fixed geometric schedule.
+//
+// Why the combination (build.md 0.2 clause 2): DDS (the strongest global
+// searcher) couples subset scheduling with a SINGLE global adaptive step,
+// and the per-dimension adaptive step idea exists in ASA (44% acceptance
+// targeting) and the ES/SADE lines - but the combination of probabilistic
+// subset scheduling with PER-DIMENSION step sizes (each dimension tracking
+// its own curvature) is new to the registry. On decomposable high-d
+// landscapes (Rastrigin d=30) DDS's single step under-adapts the
+// dimensions that are already near-optimal while over-adapting the rest;
+// per-dimension sigmas fix exactly that mismatch.
+//
+// The known cost, recorded up front: without a shrinking width there is no
+// exponential precision gradient - the sigma floor (span*1e-4) caps
+// precision, so DSS is expected to LOSE the single-peak precision crown
+// (LJ/ATP/DDL keep it) while targeting the high-d multimodal cells where
+// DDL's full-width and SSS's drowned schedule both underperform.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): subset draws with per-dimension adaptive steps, each
+//       guarded by `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct DssConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (the DDL probe's uniformly best
+/// value), dds_step_size <= 0 -> 1.0 (the registry default). The
+/// exploration budget is clamped to [1, max_evaluations] so budget=1
+/// evaluates exactly once. DSS has no shrink/batch parameters: the
+// refinement phase is a per-evaluation loop whose step scale is fully
+// adaptive (initial sigma = span*0.1, cap span*0.5, floor span*1e-4).
+pub fn make_dss_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+) -> DssConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  DssConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): a quarter of the budget for the DDS exploration phase (the DDL
+/// probe's uniformly best value), DDS step 1.0 (registry default).
+pub fn make_dss_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> DssConfig {
+  make_dss_config(max_evaluations, dimension, bounds, 0.25, 1.0)
+}
+
+///|
+/// Decoupled Subset Search: a full-budget-share DDS exploration phase
+/// (delegated to the verified `dds` implementation) followed by a subset
+/// refinement phase - each dimension independently perturbed with the DDS
+/// probability schedule at its OWN adaptive step size (expand x1.2 on
+/// improvement, contract x0.5 on failure, floored at span*1e-4), purely
+/// greedy acceptance. The global best spans both phases.
+pub fn decoupled_subset_search(
+  config : DssConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: subset scheduling + per-dimension adaptive steps ----
+  // Fully decoupled from width shrinkage: the DDS probability schedule
+  // picks WHICH dimensions move, and each moved dimension adapts its own
+  // step size from the draw's outcome (expand on improvement, contract on
+  // failure). sigma is floored at span*1e-4, so precision is capped - the
+  // single-peak precision crown stays with LJ/ATP/DDL by design.
+  let full_width = (bounds.max - bounds.min).abs()
+  let sigma_init = full_width * 0.1
+  let sigma_max = full_width * 0.5
+  let sigma_min = full_width * 1.0e-4
+  let sigmas : Array[Double] = Array::make(dim, sigma_init)
+  let moved : Array[Bool] = Array::make(dim, false)
+  let t2_total = (max_evals - p1).to_double()
+
+  while evaluations < max_evals {
+    // E3: subset draws with per-dimension adaptive steps, guarded per draw.
+    let t2 = (evaluations - p1).to_double()
+    let p_subset = @math.pow(
+      1.0 - t2 / t2_total,
+      1.0 + 2.0 * dim.to_double() / t2_total,
+    )
+    let candidate : Array[Double] = []
+    let mut perturbed = 0
+    for i in 0..<dim {
+      if RNG::next(rng) < p_subset {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * sigmas[i]
+        candidate.push(bounds.clamp(current[i] + offset))
+        moved[i] = true
+        perturbed = perturbed + 1
+      } else {
+        moved[i] = false
+        candidate.push(current[i])
+      }
+    }
+    // At least one dimension must move (DDS convention): a draw where
+    // every dimension was kept would just re-evaluate the incumbent.
+    if perturbed == 0 {
+      let pick = (RNG::next(rng) * dim.to_double()).to_int()
+      let di = if pick >= dim { dim - 1 } else { pick }
+      let r = RNG::next(rng)
+      let offset : Double = (r * 2.0 - 1.0) * sigmas[di]
+      candidate[di] = bounds.clamp(current[di] + offset)
+      moved[di] = true
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    let improved = v < current_value
+    if improved {
+      current = candidate
+      current_value = v
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    // Per-dimension step adaptation: only the moved dimensions update,
+    // expanding on improvement and contracting on failure (1/5-rule style,
+    // following the Bandit kernel's stride conventions).
+    for i in 0..<dim {
+      if moved[i] {
+        if improved {
+          let s2 = sigmas[i] * 1.2
+          sigmas[i] = if s2 > sigma_max { sigma_max } else { s2 }
+        } else {
+          let s2 = sigmas[i] * 0.5
+          sigmas[i] = if s2 < sigma_min { sigma_min } else { s2 }
+        }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
