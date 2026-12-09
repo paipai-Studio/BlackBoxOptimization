@@ -1462,6 +1462,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.dds_lj_two_phase_search(
+          @lib.make_ddl_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -5552,6 +5561,213 @@ test "ATP quality: Sphere precision restored vs TPAS d=10 B=2000" {
       @lib.make_rng(seed),
     )
     if atp.best_value < tps.best_value {
+      atp_wins = atp_wins + 1
+    }
+  }
+  assert_true(atp_wins >= 9)
+}
+
+// ===== DDL (DDS-LJ Two-Phase) — 正面结果：Phase 1 内核升级 =====
+//
+// Phase 3 探针口径与结论（test/probe_ddl.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 扫描 {0.25,0.5,0.75}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果（默认 ratio=0.25）：**多峰全面碾压**——Ack d=10 succ(1e-6) 10/10
+//   （mean 5.4e-8；全部算法最高 succ：LJ 1/10、ATP 5/10、DDL 10/10），
+//   对 ATP 配对 5/10（mean 改善 20000 倍）；Ras d=10 9/10（11.3 vs 31.2，
+//   -64%）、Ras d=5 9/10（-70%）、Ros d=10 8/10（6.90 vs 31.6，-78%）、
+//   Ros d=10 B=20000 10/10（6.93 vs 24.7）、Ack d=5 5/10（4.6e-4 vs 0.89，
+//   改善 1900 倍）；AckStd 大域 ATP 优（11.98 vs 2.10，劣势 cell）；
+//   Sphere 2.8e-15（优于 TPAS 3 个数量级、劣于 ATP 1.4e-18 与 LJ 5.9e-21）。
+//   对 RS 全 cell 大幅胜。
+// - ratio 扫描：**0.25 三函数一致最优**（Ack 5.5e-8 vs 3.6e-5/0.027、
+//   Sph 3.2e-15 vs 8.3e-10/4.3e-4、Ros 6.16 vs 19.96/6.71）——DDS 内核
+//   自带 p(t) 内部调度（早期广覆盖后期精修），消除了 TPAS 的 ratio
+//   函数相关两难；短 DDS 段已交付高质量 incumbent，LJ 精修段获得更多
+//   预算。默认据此修正 0.5 → 0.25，全矩阵重跑确认。
+// - 机理：Phase 1 起点质量决定两阶段改善幅度（ATP 探针结论）——DDS
+//   是决策链最强全局搜索器，其概率维度子集调度把起点质量推到新高度；
+//   Phase 2 纯贪心收缩保留指数精修梯度（AS 教训）。
+// - 判定（build.md 0.6 条款 1）：正面结果升级——多峰 succ/mean 全面
+//   最强（Ack succ 10/10 全场最高）；Sphere 劣于 ATP/LJ、大域 Ackley
+//   劣于 ATP，边界如实登记。
+
+///|
+test "DDL: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "DDS-LJ Two-Phase" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.dds_lj_two_phase_search(
+    @lib.make_ddl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.dds_lj_two_phase_search(
+    @lib.make_ddl_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "DDL: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.dds_lj_two_phase_search(
+        @lib.make_ddl_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "DDL: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_ddl_config(60, 4, bounds, 1.5, 0.0, 1.2, 0)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.dds_lj_two_phase_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "DDL: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.dds_lj_two_phase_search(
+    @lib.make_ddl_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "DDL quality: Ackley d=10 success rate 10/10, beats ATP" {
+  // 探针依据：Ack d=10 B=2000 上 DDL succ(1e-6) 10/10（mean 5.4e-8），
+  // 对 ATP 配对 5/10（ATP succ 5/10、mean 1.16——改善 20000 倍）。
+  // 全部算法最高 succ 率（LJ 1/10、ATP 5/10）。DDS 起点质量把
+  // Phase 2 的收敛深度推到 succ 阈值之内。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut ddl_succ = 0
+  let mut atp_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let atp = @lib.adaptive_two_phase_search(
+      @lib.make_atp_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value <= 1.0e-6 {
+      ddl_succ = ddl_succ + 1
+    }
+    if ddl.best_value < atp.best_value {
+      atp_wins = atp_wins + 1
+    }
+  }
+  assert_true(ddl_succ >= 8)
+  assert_true(atp_wins >= 3)
+}
+
+///|
+test "DDL boundary: ATP keeps Sphere precision crown d=10" {
+  // 探针依据：Sph d=10 B=2000 上 ATP 对 DDL 配对 10/10 全胜
+  // （ATP 1.4e-18 vs DDL 2.8e-15）。Sphere 上无盆地可寻，DDS 段的
+  // 一半预算是纯浪费，ATP 的停滞早切把精修预算推到接近全量。
+  // 适用边界：单峰平滑函数用 ATP 或 LJ，不要为不存在的盆地选择
+  // 付 DDS 段预算。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut atp_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let atp = @lib.adaptive_two_phase_search(
+      @lib.make_atp_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if atp.best_value < ddl.best_value {
       atp_wins = atp_wins + 1
     }
   }

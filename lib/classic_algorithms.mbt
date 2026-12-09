@@ -7858,3 +7858,187 @@ pub fn adaptive_two_phase_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== DDS-LJ Two-Phase (DDL: DDS exploration + LJ refinement) =====
+//
+// DDL keeps the TPAS/ATP two-phase skeleton but upgrades the exploration
+// kernel from a constant-temperature full-domain Metropolis walk to DDS
+// (Tolson & Shoemaker 2007, the registry's strongest global searcher per
+// the decision chain) - making this round a systematic Phase 1 kernel
+// experiment: SA -> LJ (TPAS, positive) vs DDS -> LJ (DDL, this round).
+//
+// Why the combination (build.md 0.2 clause 2): the TPAS/ATP probes showed
+// the multimodal improvement magnitude is limited by the Phase 1 incumbent
+// quality - SA's uniform sampling levels off at ~0.2 on Sphere and its
+// Ackley incumbent trails DDS's by a wide margin (ATP succ 5/10 vs DDS's
+// stronger basin choice). DDS's probability-selected dimension subsets
+// (p(t) = (1-t/T)^(1+2d/T), broad coverage early, focused refinement late)
+// hand Phase 2 a far better starting basin, and the purely greedy LJ
+// shrinkage on top preserves the exponential precision gradient that DDS
+// itself cannot reach (its step-size floor caps precision at ~1e-4 span).
+// Unlike the registry's multi-armed Bandit (spatial arms with block
+// allocation), DDL is a temporal two-phase pipeline with a full-budget
+// DDS segment.
+//
+// Phase 1 delegates to the already-verified `dds` implementation (its
+// internal guards handle the budget), so the exploration segment inherits
+// DDS's tested correctness; Phase 2 is the same purely greedy shrinkage
+// the TPAS/ATP probes validated (no uphill moves - the AS probe showed
+// drift and refinement are mutually exclusive on a shrinking skeleton).
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct DdlConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (probe sweep {0.25, 0.5, 0.75} over
+/// Ackley/Sphere/Rosenbrock: 0.25 is uniformly best because DDS itself
+/// schedules coverage-then-refinement internally, so a short DDS segment
+/// already delivers a high-quality incumbent and the LJ refinement phase
+/// gets more budget), dds_step_size <= 0 -> 1.0 (the registry default),
+/// shrink_rate outside (0,1) -> 0.95 (LJ's classic value), batch_size <= 0
+/// -> 4 (LJ's registry default). The exploration budget is clamped to
+/// [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_ddl_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> DdlConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  DdlConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): a quarter of the budget for the DDS exploration phase (probe
+/// sweep value), DDS step 1.0 (registry default), shrink 0.95 (LJ's
+/// classic value), 4 draws per refinement round.
+pub fn make_ddl_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> DdlConfig {
+  make_ddl_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4)
+}
+
+///|
+/// DDS-LJ Two-Phase search: a full-budget-share DDS exploration phase
+/// (delegated to the verified `dds` implementation) followed by a purely
+/// greedy LJ shrinkage refinement phase around the DDS incumbent. The
+/// global best spans both phases; the refinement phase never accepts
+/// uphill draws.
+pub fn dds_lj_two_phase_search(
+  config : DdlConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: purely greedy LJ shrinkage around the DDS incumbent ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: batch draws from the shrinking support, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

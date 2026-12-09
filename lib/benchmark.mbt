@@ -2787,6 +2787,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       adaptive_two_phase_search(make_atp_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "DDS-LJ Two-Phase",
+    run: (e, d, b, r, f) => {
+      dds_lj_two_phase_search(make_ddl_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
