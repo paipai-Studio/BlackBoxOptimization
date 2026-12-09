@@ -1390,6 +1390,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.stochastic_tunneling_search(
+          @lib.make_stun_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -3938,4 +3947,192 @@ test "PFO improves with more evaluations" {
   )
 
   assert_true(result2.best_value <= result1.best_value)
+}
+
+// ===== STUN (Stochastic Tunneling) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_stun.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测 Griewank [-600,600]、Ackley [-32.768,32.768]、Rastrigin [-5.12,5.12]
+//   （d=10,30，5 seeds）；gamma 扫描 {0.5,1,2,5}（d=10 B=2000，Ack/Ros，5 seeds）。
+//   seed=(s+1)*1000。
+// - 结果：Sphere/Ackley/Rosenbrock 对 Metropolis 配对 0/10 全败（Ros d=30 落后约
+//   154 倍），与 Random Search 同级；Griewank d=10 7/10 胜 MET（幅度 ~7%），d=30
+//   反转（0/10）；Rastrigin d=10 7/10（幅度 ~7%），d=30 消失。
+// - gamma 扫描：Ackley mean 5.74–6.73（MET 2.45），无实质改善；Rosenbrock 4 个
+//   gamma 结果逐位相同——变换面 t=1-exp(-gamma*(f-f_best)) 在远离 f_best 处饱和
+//   到 1，接受概率 p≈1，退化为纯随机游走，参数无解。
+// - 判定（build.md 0.6 条款 4）：机制独特（注册表首个能量面变换）且教学价值明确，
+//   性能不占优 → 负结果/多样性算法登记，不宣称性能优势；L5 质量断言降级为 L6 反例。
+
+///|
+test "STUN: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Stochastic Tunneling" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.stochastic_tunneling_search(
+    @lib.make_stun_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.stochastic_tunneling_search(
+    @lib.make_stun_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "STUN: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.stochastic_tunneling_search(
+        @lib.make_stun_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "STUN: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_stun_config(60, 4, bounds, 0.0, -2.0, 0.0)
+  assert_true(cfg.gamma == 1.0)
+  assert_true(cfg.temperature == 0.5)
+  assert_true(cfg.step_size == 1.0) // 0.1 * |5 - (-5)|
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.stochastic_tunneling_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "STUN: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.stochastic_tunneling_search(
+    @lib.make_stun_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "STUN negative result: loses to Metropolis on Sphere d=10 B=2000" {
+  // 探针口径复刻：Sphere 上 STUN 对 MET 配对 0/10 全败（mean 14.0 vs 0.51）。
+  // 变换面饱和抹掉了 Sphere 的梯度信息，STUN 与 Random Search 同级。
+  // 这是适用边界（负结果登记依据），不是待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut met_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let stun = @lib.stochastic_tunneling_search(
+      @lib.make_stun_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let met = @lib.metropolis(
+      @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if met.best_value < stun.best_value {
+      met_wins = met_wins + 1
+    }
+  }
+  assert_true(met_wins >= 8)
+}
+
+///|
+test "STUN negative result: structurally fails on Rosenbrock d=10" {
+  // 探针口径复刻：Rosenbrock 上 MET 10/10 全胜（mean 48 vs 3840），且 gamma
+  // 扫描 {0.5,1,2,5} 结果逐位相同——变换面完全饱和，接受概率 p≈1，
+  // STUN 退化为纯随机游走。参数无解，属机制边界。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut met_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let stun = @lib.stochastic_tunneling_search(
+      @lib.make_stun_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let met = @lib.metropolis(
+      @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if met.best_value < stun.best_value {
+      met_wins = met_wins + 1
+    }
+  }
+  assert_true(met_wins >= 9)
 }

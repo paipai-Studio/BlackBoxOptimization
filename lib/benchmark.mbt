@@ -2739,6 +2739,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       particle_filter_optimization(make_pfo_config(e, d, b, 25), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Stochastic Tunneling",
+    run: (e, d, b, r, f) => {
+      stochastic_tunneling_search(make_stun_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

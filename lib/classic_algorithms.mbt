@@ -6218,3 +6218,164 @@ pub fn success_history_coordinate_descent(
     evaluations,
   }
 }
+
+// ===== Stochastic Tunneling (STUN, Wenzel & Hamacher 2004) =====
+//
+// STUN runs a fixed-temperature Metropolis walk on a nonlinearly transformed
+// landscape instead of the raw objective:
+//
+//   f_stun(x) = 1 - exp(-gamma * (f(x) - f_best))
+//
+// The transform maps every objective value into [0, 1] and compresses high
+// barriers (large gaps above the running best saturate toward 1), so the walk
+// tunnels through ridges that would trap a plain Metropolis/SA walk, while
+// fine structure near the best stays ordered (small gaps stay proportional).
+//
+// Mechanism is new to this registry: no other algorithm transforms the
+// objective landscape before the acceptance rule (ABS adds a boundary barrier
+// penalty, TRR uses a trust-region quadratic model - both change where
+// samples are drawn, not what "energy" the acceptance test sees).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: initial random solution, exactly 1 evaluation, guarded by the entry
+//       check (max_evaluations >= 1).
+//   E2: one candidate per main-loop iteration, guarded by
+//       `while evaluations < max_evaluations`; each iteration evaluates
+//       exactly once.
+// No other evaluation exists; perturb / transform / clamp never call f.
+
+///|
+pub struct StunConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Tunneling strength. Larger gamma -> transform closer to raw f;
+  /// smaller gamma -> flatter landscape (stronger tunneling).
+  gamma : Double
+  /// Metropolis temperature on the transformed [0, 1] landscape.
+  temperature : Double
+  /// Per-coordinate uniform perturbation radius.
+  step_size : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// gamma <= 0 -> 1.0, temperature <= 0 -> 0.5, step_size <= 0 ->
+/// 0.1 * |domain width| (zero on degenerate domains, where exploration is
+/// trivially bounded anyway).
+pub fn make_stun_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  gamma : Double,
+  temperature : Double,
+  step_size : Double,
+) -> StunConfig {
+  let safe_gamma = if gamma > 0.0 { gamma } else { 1.0 }
+  let safe_temperature = if temperature > 0.0 { temperature } else { 0.5 }
+  let safe_step = if step_size > 0.0 {
+    step_size
+  } else {
+    0.1 * (bounds.max - bounds.min).abs()
+  }
+  StunConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    gamma: safe_gamma,
+    temperature: safe_temperature,
+    step_size: safe_step,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): gamma=1.0, temperature=0.5, step = 10% of the domain width, so the
+/// same setting transfers across domains of different scale. gamma and
+/// temperature act on the bounded [0, 1] transformed landscape, which keeps
+/// them comparable across benchmark functions with very different scales.
+pub fn make_stun_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> StunConfig {
+  make_stun_config(
+    max_evaluations,
+    dimension,
+    bounds,
+    1.0,
+    0.5,
+    0.1 * (bounds.max - bounds.min).abs(),
+  )
+}
+
+///|
+/// Stochastic Tunneling search: fixed-temperature Metropolis walk on the
+/// transformed landscape. The transform reference (running best) updates
+/// whenever a strictly better value is observed - including rejected
+/// candidates, which are information already paid for. Because
+/// best_value <= any observed f, the transform argument is non-negative and
+/// exp underflow saturates safely at 0; when the candidate is the new best,
+/// t_cand = 0 and it is always accepted.
+pub fn stochastic_tunneling_search(
+  config : StunConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let gamma = config.gamma
+  let temperature = config.temperature
+  let step_size = config.step_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // E1: initial solution - exactly one evaluation.
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_value = evaluate(f, current)
+  let mut evaluations = 1
+  let mut best = current
+  let mut best_value = current_value
+
+  while evaluations < max_evals {
+    // E2: one candidate per iteration; the while condition guards this call.
+    let candidate : Array[Double] = []
+    for i in 0..<dim {
+      let r = RNG::next(rng)
+      let perturbation : Double = (r * 2.0 - 1.0) * step_size
+      candidate.push(bounds.clamp(current[i] + perturbation))
+    }
+    let candidate_value = evaluate(f, candidate)
+    evaluations = evaluations + 1
+
+    if candidate_value < best_value {
+      best_value = candidate_value
+      best = candidate
+    }
+
+    let t_cur = 1.0 - exp_approx(-gamma * (current_value - best_value))
+    let t_cand = 1.0 - exp_approx(-gamma * (candidate_value - best_value))
+
+    // Metropolis acceptance on the transformed values.
+    let mut accept = t_cand < t_cur
+    if !accept {
+      let prob = exp_approx(-(t_cand - t_cur) / temperature)
+      accept = RNG::next(rng) < prob
+    }
+
+    if accept {
+      current = candidate
+      current_value = candidate_value
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
