@@ -819,6 +819,7 @@ build.md 速查表：按第 6 节要求在表格末尾追加一行；"已验证�
 | 后续 | SHCD | 逐坐标成功历史/UCB 信用分配 + 独立步长与方向记忆 | Sphere 比 CD 好约 4–5 个数量级；低预算 Sphere 和大域 Griewank 稳定优于 DDS | Ackley/Rastrigin 等强多峰函数明显弱于 CD/DDS；Rosenbrock 不稳定 |
 | 后续 | STUN | 固定温度 Metropolis + 能量面非线性变换 `f'=1-exp(-γ(f-f_best))` 压平势垒（注册表首个 landscape 变换，负结果登记） | 教学价值：探针证明连续域上变换面饱和、接受概率 p≈1，退化为纯随机游走 | Sphere/Ackley/Rosenbrock 对 Metropolis 配对 0/10 全败（Ros d=30 落后约 154 倍）；γ∈{0.5,1,2,5} 扫描无救（Ros 4γ 逐位相同）；多数 cell 与 RS 同级；仅 Griewank/Rastrigin d=10 小幅胜 MET 且 d=30 消失 |
 | 后续 | LJ | 围绕历史最优均匀区间采样 + 逐轮无条件几何收缩（收缩作用于均匀分布支撑集，与 AGS 的步长自适应、COS 的混沌轨道本质不同） | Sphere 类平滑函数指数精度：d=10 B=2000 达 5.9e-21（succ 10/10，RS 永远达不到）；对 RS 19/20 cell ≥8/10 配对胜（大域 Griewank d=10 348 倍）；对 AGS 全面碾压；中低维 Rosenbrock 与 CD/DDS 同级 | 多峰仅困局部盆地（Ackley d=10 succ 1/10，DDS 配对 10/10 胜）；高维 Rosenbrock 落后（d=30 1245 vs DDS 71、CD 42）；Gri d=5 唯一弱势 cell；shrink=0.95 在谷底/多峰上不如 0.99 |
+| 后续 | NPM | 分区树沿最长轴二分 + 区域聚合 + 显式回退（连续域 M=2 适配，2^d 不可行；负结果登记；均值与 best 两种聚合均已验证） | 教学价值：与 LJ 形成聚焦机制对照——支撑集收缩（LJ）有效而区域划分（NPM）无效；逐轴二分使区域体积每层仅减半，采样精度受未细化轴限制，机制精度上限即 RS 级 | 两种聚合变体对 RS 配对胜率均 2–7/10（噪声水平）、对 LJ 全败；高预算 B=20000d 仍 ≈RS（Sph d=10 best 版 11.0 vs RS 9.1，LJ 同预算 2e-221）；均值版 Ros d=5 灾难性落后（1318 vs 308）；k 扫描 {1,2,4} 无救 |
 
 如果删除了一个已登记算法，应同时删除注册表、EdgeAlgo、专项测试和速查表条目，避免留下不可调用的测试辅助代码。
 

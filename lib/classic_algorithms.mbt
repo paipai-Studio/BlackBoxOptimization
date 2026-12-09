@@ -6522,3 +6522,295 @@ pub fn luus_jaakola_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Nested Partitions (NPM, Shi & Olafsson 2000) =====
+//
+// NPM maintains a partition tree over the domain. Each round the promising
+// region is split along its longest axis into two children; both children
+// are topped up to k fresh evaluations, and the promising pointer either
+// descends into the child with the better sample mean or backtracks to the
+// parent when the surrounding domain (all points outside the promising
+// region) has the better mean. Unlike LJ, which shrinks unconditionally and
+// can lock into a premature local basin, backtracking is an explicit escape:
+// spent regions keep their statistics in the tree, so returning to a larger
+// region reuses everything already paid for.
+//
+// Continuous-domain adaptation of the classic algorithm (which partitions
+// into 2^d cells, infeasible for d=30):
+//   - each node splits along its longest axis into two halves (M=2 variant);
+//   - the aggregation statistic is the best value observed inside each
+//     region (each point is min-propagated into its whole ancestor chain,
+//     O(depth) per evaluation). The classic sample mean was tried first:
+//     with k=2 samples per region the mean signal drowns in noise, the
+//     walk degenerates to a Random-Search-level trajectory, and a k sweep
+//     {1,2,4} does not recover it - the best-value statistic is the variant
+//     that preserves any focusing signal at all;
+//   - the surrounding estimate is the best value cached in any tree region
+//     outside the current ancestor chain; unexplored regions report +inf,
+//     and the strict less-than comparison makes ties descend rather than
+//     backtrack;
+//   - a round that produced no new statistics may not move the pointer
+//     (all reachable children are already topped up), otherwise a fully
+//     cached pair of regions would oscillate forever; such rounds refine the
+//     current region with one uniform draw instead. Every round therefore
+//     consumes at least one evaluation, so termination is guaranteed.
+//   - at max_depth the walk saturates: the budget is spent inside the
+//     current region.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2: every top-up candidate and every saturated-region draw, one
+//       evaluation each, guarded individually by
+//       `evaluations < max_evaluations` before the draw.
+// There is no E1: the root starts with empty statistics and everything is a
+// batch candidate, so budget=1 evaluates exactly once.
+
+///|
+pub struct NpmConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Top-up target: each round both children of the promising region are
+  /// brought up to this many evaluated points.
+  samples_per_region : Int32
+  /// Hard cap on partition depth; beyond it the walk saturates and spends
+  /// the remaining budget inside the current region.
+  max_depth : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// samples_per_region <= 0 -> 2, max_depth <= 0 -> 50.
+pub fn make_npm_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  samples_per_region : Int32,
+  max_depth : Int32,
+) -> NpmConfig {
+  let safe_k = if samples_per_region > 0 { samples_per_region } else { 2 }
+  let safe_depth = if max_depth > 0 { max_depth } else { 50 }
+  NpmConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    samples_per_region: safe_k,
+    max_depth: safe_depth,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): 2 samples per child per round and a depth cap of 50 (far beyond
+/// the precision-relevant depth of any benchmark domain).
+pub fn make_npm_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> NpmConfig {
+  make_npm_config(max_evaluations, dimension, bounds, 2, 50)
+}
+
+///|
+/// Nested Partitions search: split the promising region along its longest
+/// axis, top up both children, then descend into the better mean or backtrack
+/// when the surrounding domain is better. Region statistics are cached in the
+/// tree and survive backtracking; the returned best uses every observation.
+pub fn nested_partitions_search(
+  config : NpmConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let k = config.samples_per_region
+  let max_depth = config.max_depth
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Partition tree stored as parallel arrays (node 0 = full-domain root).
+  let n_center : Array[Array[Double]] = []
+  let n_half : Array[Array[Double]] = []
+  let n_axis : Array[Int32] = [] // split axis, -1 = not divided yet
+  let n_left : Array[Int32] = [] // child indices, -1 = none
+  let n_right : Array[Int32] = []
+  let n_best : Array[Double] = [] // best value seen inside the region
+  let n_count : Array[Int32] = [] // number of evaluations inside the region
+  let n_parent : Array[Int32] = []
+
+  let root_center = Array::make(dim, 0.0)
+  let root_half = Array::make(dim, 0.0)
+  for i in 0..<dim {
+    root_center[i] = (bounds.min + bounds.max) / 2.0
+    root_half[i] = (bounds.max - bounds.min).abs() / 2.0
+  }
+  n_center.push(root_center)
+  n_half.push(root_half)
+  n_axis.push(-1)
+  n_left.push(-1)
+  n_right.push(-1)
+  n_best.push(1.0e308)
+  n_count.push(0)
+  n_parent.push(-1)
+
+  // Best over ALL evaluated points (for the surrounding estimate fallback).
+  let mut global_best = 1.0e308
+  let mut global_count = 0
+  let mut current = 0
+  let mut depth = 0
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  while evaluations < max_evals {
+    // Divide the promising region along its longest axis if not yet split.
+    if n_axis[current] == -1 {
+      let mut ax = 0
+      let mut longest = n_half[current][0]
+      for i in 1..<dim {
+        if n_half[current][i] > longest {
+          longest = n_half[current][i]
+          ax = i
+        }
+      }
+      let cl = Array::make(dim, 0.0)
+      let chl = Array::make(dim, 0.0)
+      let cr = Array::make(dim, 0.0)
+      let chr = Array::make(dim, 0.0)
+      for i in 0..<dim {
+        cl[i] = n_center[current][i]
+        chl[i] = n_half[current][i]
+        cr[i] = n_center[current][i]
+        chr[i] = n_half[current][i]
+      }
+      cl[ax] = cl[ax] - n_half[current][ax] / 2.0
+      cr[ax] = cr[ax] + n_half[current][ax] / 2.0
+      chl[ax] = n_half[current][ax] / 2.0
+      chr[ax] = n_half[current][ax] / 2.0
+      let li = n_center.length()
+      n_center.push(cl)
+      n_half.push(chl)
+      n_axis.push(-1)
+      n_left.push(-1)
+      n_right.push(-1)
+      n_best.push(1.0e308)
+      n_count.push(0)
+      n_parent.push(current)
+      let ri = n_center.length()
+      n_center.push(cr)
+      n_half.push(chr)
+      n_axis.push(-1)
+      n_left.push(-1)
+      n_right.push(-1)
+      n_best.push(1.0e308)
+      n_count.push(0)
+      n_parent.push(current)
+      n_axis[current] = ax
+      n_left[current] = li
+      n_right[current] = ri
+    }
+
+    // E2: top up both children to k evaluations, guarded per candidate.
+    let before_round = evaluations
+    for side in [n_left[current], n_right[current]] {
+      while n_count[side] < k && evaluations < max_evals {
+        let candidate : Array[Double] = []
+        for i in 0..<dim {
+          let r = RNG::next(rng)
+          let offset : Double = (r * 2.0 - 1.0) * n_half[side][i]
+          candidate.push(bounds.clamp(n_center[side][i] + offset))
+        }
+        let v = evaluate(f, candidate)
+        evaluations = evaluations + 1
+        global_best = if v < global_best { v } else { global_best }
+        global_count = global_count + 1
+        // Accumulate into the whole ancestor chain: every region containing
+        // this point gets the value (O(depth) per evaluation).
+        let mut anc = side
+        while anc >= 0 {
+          if v < n_best[anc] {
+            n_best[anc] = v
+          }
+          n_count[anc] = n_count[anc] + 1
+          anc = n_parent[anc]
+        }
+        if v < best_value {
+          best_value = v
+          best = candidate
+        }
+      }
+    }
+    let fresh_round = evaluations > before_round
+
+    // Aggregation: region best values. The surrounding estimate is the best
+    // over all OTHER tree nodes (every cached region outside the current
+    // ancestor chain); unexplored nodes report +inf so they lose only against
+    // genuinely good regions. If everything is unexplored the walk descends.
+    let est_l = n_best[n_left[current]]
+    let est_r = n_best[n_right[current]]
+    let mut est_s = 1.0e308
+    let mut ni = 0
+    let nodes_len = n_center.length()
+    let mut on_chain = false
+    while ni < nodes_len {
+      on_chain = false
+      let mut anc = current
+      while anc >= 0 {
+        if anc == ni {
+          on_chain = true
+        }
+        anc = n_parent[anc]
+      }
+      if !on_chain && n_best[ni] < est_s {
+        est_s = n_best[ni]
+      }
+      ni = ni + 1
+    }
+
+    if fresh_round && est_s < est_l && est_s < est_r && n_parent[current] >= 0 {
+      // Backtrack: the surrounding domain beats both halves of the current
+      // region. Root is protected because outside_count == 0 there.
+      current = n_parent[current]
+      depth = depth - 1
+    } else if fresh_round && depth < max_depth {
+      // Descend into the better child.
+      current = if est_l <= est_r { n_left[current] } else { n_right[current] }
+      depth = depth + 1
+      // Either no new statistics this round (a fully cached pair of children
+      // would otherwise oscillate forever) or saturated at max_depth: spend
+      // one uniform draw inside the current region.
+    } else if evaluations < max_evals {
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * n_half[current][i]
+        candidate.push(bounds.clamp(n_center[current][i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      global_best = if v < global_best { v } else { global_best }
+      global_count = global_count + 1
+      let mut anc = current
+      while anc >= 0 {
+        if v < n_best[anc] {
+          n_best[anc] = v
+        }
+        n_count[anc] = n_count[anc] + 1
+        anc = n_parent[anc]
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

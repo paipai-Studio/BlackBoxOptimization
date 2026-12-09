@@ -1408,6 +1408,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.nested_partitions_search(
+          @lib.make_npm_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -4372,4 +4381,193 @@ test "LJ negative result: CD dominates on Rosenbrock d=30 B=6000" {
     }
   }
   assert_true(cd_wins >= 8)
+}
+
+// ===== NPM (Nested Partitions) — 负结果/多样性算法 =====
+//
+// Phase 3 探针口径与结论（test/probe_npm.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；k 扫描 {1,2,4}（d=10 B=2000，5 seeds）；
+//   聚合变体对照：区域均值（经典 NPM）与区域 best 值（保留版本）各跑完整矩阵。
+//   seed=(s+1)*1000。
+// - 结果：两种聚合变体下对 Random Search 配对胜率均为 2–7/10（噪声水平），
+//   对 LJ 全败（唯一例外 Gri d=5 best 版 7/10）；高预算 B=20000d 仍 ≈RS
+//   （Sph d=10：best 版 11.0 vs RS 9.1；LJ 同预算 2e-221）；无任何 succ cell。
+//   均值版 Ros d=5 灾难性落后（1318 vs RS 308），best 版改善到 281 但仍在
+//   RS 噪声带内。
+// - 机理：逐轴二分（2^d 不可行的连续域适配）下每层只细化一个轴，区域体积
+//   每层仅减半，采样精度受未细化轴限制——机制精度上限即 RS 级；每区 k=2
+//   样本的均值信号淹没在噪声里，best 值信号同样无法稳定驱动深入。
+// - 判定（build.md 0.6 条款 4）：分区树 + 显式回退在框架中机制独特
+//   （首个区域记忆/回退结构），教学价值明确——连续域 NPM 失效机理与 LJ
+//   收缩成功形成直接对照（同样是"聚焦类"机制，支撑集收缩有效而区域
+//   划分无效）。保留为负结果/多样性算法，不宣称任何性能优势。
+
+///|
+test "NPM: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Nested Partitions" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.nested_partitions_search(
+    @lib.make_npm_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.nested_partitions_search(
+    @lib.make_npm_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "NPM: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.nested_partitions_search(
+        @lib.make_npm_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "NPM: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_npm_config(60, 4, bounds, 0, 0)
+  assert_true(cfg.samples_per_region == 2)
+  assert_true(cfg.max_depth == 50)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.nested_partitions_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "NPM: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.nested_partitions_search(
+    @lib.make_npm_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "NPM negative result: LJ dominates on Ackley d=10 B=2000" {
+  // 探针依据：Ackley d=10 B=2000 上 LJ 对 NPM 配对 10/10 全胜
+  // （LJ mean 2.08 vs NPM best 版 6.15）。分区树 + 回退无法提供聚焦：
+  // 回退逃出局部区域后仍需均匀采样重建统计，等效于随机重启；
+  // LJ 的支撑集收缩则把密度指数集中在历史最优邻域。
+  // 适用边界（负结果登记依据），不是待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut lj_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let npm = @lib.nested_partitions_search(
+      @lib.make_npm_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if lj.best_value < npm.best_value {
+      lj_wins = lj_wins + 1
+    }
+  }
+  assert_true(lj_wins >= 8)
+}
+
+///|
+test "NPM negative result: no convergence beyond RS on Sphere d=10" {
+  // 探针依据：Sph d=10 B=2000 上 NPM 两种聚合变体均 ≈16（RS 18.1），
+  // 逐轴二分使区域体积每层仅减半，采样精度受未细化轴限制——机制上限
+  // 即 RS 级。固化：多数 seed 的精度停留在 RS 量级（>1.0），
+  // 与 CD 的 3.4e-20 / LJ 的 5.9e-21 相差十余个数量级。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut no_convergence = 0
+  for s in 0..<5 {
+    let seed = (s + 1).to_double() * 1000.0
+    let npm = @lib.nested_partitions_search(
+      @lib.make_npm_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if npm.best_value > 1.0 {
+      no_convergence = no_convergence + 1
+    }
+  }
+  assert_true(no_convergence >= 4)
 }
