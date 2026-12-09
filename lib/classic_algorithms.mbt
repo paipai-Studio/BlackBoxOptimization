@@ -7433,3 +7433,221 @@ pub fn annealed_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Two-Phase Shrinking (TPAS: SA exploration + LJ refinement) =====
+//
+// TPAS serializes the two mechanisms whose parallel coupling the AS probe
+// proved impossible ("shrinkage x drift are mutually exclusive": one uphill
+// acceptance permanently raises the shrinkage baseline and freezes the
+// best). The escape therefore happens BEFORE the shrinkage starts:
+//
+//   Phase 1 (exploration, share = phase1_ratio of the budget): full-domain
+//   uniform Metropolis walk at a constant temperature - pure coverage, no
+//   precision gradient, ends with a basin-quality incumbent;
+//
+//   Phase 2 (refinement, remaining budget): the Luus-Jaakola skeleton -
+//   purely greedy shrinkage around the Phase 1 incumbent, which the AS
+//   probe showed is the only correct acceptance policy on a shrinking
+//   skeleton. The support starts at the full domain width and shrinks
+//   geometrically, so the exponential precision gradient is preserved over
+//   the refinement share of the budget.
+//
+// Why the combination (build.md 0.2 clause 2): standalone SA levels off at
+// ~0.2 on Sphere (no precision gradient), standalone LJ locks into a
+// premature basin (Ackley d=10 succ 1/10), and their parallel coupling is
+// mechanically impossible (AS). Serializing them assigns the escape duty
+// to a phase with no shrinkage and the precision duty to a phase with no
+// drift. Compared with the registry's restart-style budget splits (SA
+// segments only, precision-capped by the SA kernel), the refinement phase
+// here is the first to use a shrinkage kernel.
+//
+// Adaptation notes: Phase 1 keeps a CONSTANT temperature (its role is
+// coverage; the refinement phase owns the precision gradient), and its
+// samples are full-domain uniform draws rather than neighborhood moves -
+// a budget-limited SA in its purest form.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): full-domain draws, each guarded by
+//       `evaluations < phase1_budget`.
+//   E3 (Phase 2): shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// There is no separate initialization evaluation: the Phase 1 walk starts
+// from an unevaluated random center (current_value = 1.0e308) so the first
+// draw is greedy-accepted, and budget=1 evaluates exactly once (Phase 1
+// budget is clamped to [1, max_evaluations]).
+
+///|
+pub struct TpsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the exploration phase (0, 1).
+  phase1_ratio : Double
+  /// Constant Metropolis temperature of the exploration phase.
+  initial_temperature : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside [0,1] -> 0.5, initial_temperature <= 0 -> 0.3
+/// (probe sweep {0.3, 1, 3} over all five benchmark functions: 0.3 is the
+/// only value that improves Ackley -70% and Griewank -78% while never
+/// hurting the others), shrink_rate outside (0,1) -> 0.95 (LJ's classic
+/// value), batch_size <= 0 -> 4 (LJ's registry default). The exploration
+/// budget is clamped to [1, max_evaluations] so budget=1 still evaluates
+/// exactly once.
+pub fn make_tps_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  initial_temperature : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> TpsConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.5
+  }
+  let safe_t = if initial_temperature > 0.0 { initial_temperature } else { 0.3 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  TpsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    initial_temperature: safe_t,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): half the budget for exploration, T0 = 0.3 constant, shrink 0.95
+/// (LJ's classic value), 4 draws per refinement round.
+pub fn make_tps_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> TpsConfig {
+  make_tps_config(max_evaluations, dimension, bounds, 0.5, 0.3, 0.95, 4)
+}
+
+///|
+/// Two-Phase Shrinking search: a constant-temperature full-domain
+/// Metropolis exploration phase followed by a purely greedy LJ shrinkage
+/// refinement phase around the Phase 1 incumbent. The global best spans
+/// both phases; the refinement phase never accepts uphill draws (the AS
+/// probe showed drift and precision are mutually exclusive on a shrinking
+/// skeleton).
+pub fn two_phase_shrinking_search(
+  config : TpsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let t0 = config.initial_temperature
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single draw is also the returned best);
+  // larger budgets always leave at least one evaluation for refinement.
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+
+  // ---- Phase 1: full-domain Metropolis at constant temperature ----
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_value = 1.0e308
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  while evaluations < p1 {
+    // E2: full-domain uniform draw, guarded by the while condition.
+    let candidate = random_solution(dim, bounds, rng)
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+
+    let delta = v - current_value
+    let accept = if delta < 0.0 {
+      true
+    } else if t0 > 0.0 {
+      RNG::next(rng) < exp_approx(-delta / t0)
+    } else {
+      false
+    }
+    if accept {
+      current = candidate
+      current_value = v
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+  }
+
+  // ---- Phase 2: purely greedy LJ shrinkage around the incumbent ----
+  // The center starts at the Phase 1 incumbent and only ever moves on
+  // strict improvements (the AS probe showed uphill moves on a shrinking
+  // skeleton permanently raise the baseline and freeze the best).
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: batch draws from the shrinking support, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

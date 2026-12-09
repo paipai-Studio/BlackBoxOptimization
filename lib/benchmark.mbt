@@ -2775,6 +2775,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       annealed_shrinking_search(make_asl_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Two-Phase Shrinking",
+    run: (e, d, b, r, f) => {
+      two_phase_shrinking_search(make_tps_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

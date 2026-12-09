@@ -1444,6 +1444,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.two_phase_shrinking_search(
+          @lib.make_tps_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -5172,4 +5181,202 @@ test "AS negative result: high temperature destroys Ackley performance" {
     }
   }
   assert_true(lj_wins >= 8)
+}
+
+// ===== TPAS (Two-Phase Shrinking) — 正面结果：串行逃逸 + 精修 =====
+//
+// Phase 3 探针口径与结论（test/probe_tps.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 扫描 {0.25,0.5,0.75}（5 函数）+
+//   T0 扫描 {0.3,1,3}（5 函数），d=10 B=2000，5 seeds。seed=(s+1)*1000。
+// - 结果（默认 T0=0.3 ratio=0.5）：多峰系统性改善——Ack d=5 -83%
+//   （0.175 vs LJ 1.007，med 改善 70 倍）、Ack d=10 -47%（1.10 vs 2.08，
+//   6/10 配对胜）、Ras d=5 -55% / d=10 -41%（7-8/10）、Ros -23~44%（6/10）；
+//   AckStd d=10 -52%（2.37 vs 4.90）；对 RS/MET 大幅胜（Ras d=10: 34 vs
+//   80/89）。Sphere 付出指数减半代价（B=2000: 1.0e-9 vs LJ 5.9e-21）但
+//   succ(1e-8) 仍 10/10、B=20000 达 4.4e-110——梯度仍是指数级。
+//   对 DDS 仍全败（强基线不变）。
+// - 参数扫描：ratio 无全局最优（Ack 上 0.75 最优 1.40、Sph 上 0.25 最优
+//   2.8e-15）——0.5 是折中，ratio 属函数相关调优参数；T0 扫描 5 函数：
+//   0.3 显著改善 Ack -70% / Gri -78% 且 Sph/Ros 逐位相同（低温少漂移
+//   轨迹一致）、Ras 不劣——0.3 是安全改进，默认据此修正。
+// - 机理：AS 轮证明"收缩骨架下漂移与精修互斥"→ 逃逸必须前置于收缩；
+//   Phase 1 恒温全域 Metropolis 提供盆地选择（T0=0.3 低温精细探索），
+//   Phase 2 纯贪心收缩保留指数精修梯度——串行解耦成功。
+// - 判定（build.md 0.6 条款 1）：正面结果——在多峰结构（Ackley/Rastrigin/
+//   Rosenbrock）中低维稳定优于 LJ 与 RS/MET；Sphere 边界如实登记。
+
+///|
+test "TPS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Two-Phase Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.two_phase_shrinking_search(
+    @lib.make_tps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.two_phase_shrinking_search(
+    @lib.make_tps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "TPS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.two_phase_shrinking_search(
+        @lib.make_tps_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "TPS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_tps_config(60, 4, bounds, 1.5, 0.0, 1.2, 0)
+  assert_true(cfg.phase1_ratio == 0.5)
+  assert_true(cfg.initial_temperature == 0.3)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.two_phase_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "TPS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.two_phase_shrinking_search(
+    @lib.make_tps_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "TPS quality: beats LJ on Rastrigin d=10 B=2000" {
+  // 探针依据：Ras d=10 B=2000 上 TPAS 对 LJ 配对 8/10 胜
+  // （TPAS mean 34.3 vs LJ 57.9，-41%）。Phase 1 的全域 Metropolis
+  // 找到比随机起点更好的盆地，Phase 2 的纯贪心收缩在其上指数精修。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut tps_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let tps = @lib.two_phase_shrinking_search(
+      @lib.make_tps_default_config(budget, dim, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if tps.best_value < lj.best_value {
+      tps_wins = tps_wins + 1
+    }
+  }
+  assert_true(tps_wins >= 6)
+}
+
+///|
+test "TPS boundary: LJ keeps exponential precision on Sphere d=10" {
+  // 探针依据：Sph d=10 B=2000 上 LJ 对 TPAS 配对 10/10 全胜
+  // （LJ 5.9e-21 vs TPAS 1.0e-9）。Sphere 上 Phase 1 是纯预算浪费
+  // （全域 Metropolis 无盆地可寻），指数梯度按预算比例衰减
+  // （0.95^(n/2) vs 0.95^n）。适用边界：单峰平滑函数直接用 LJ，
+  // 不要为不存在的盆地选择付一半预算。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut lj_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let tps = @lib.two_phase_shrinking_search(
+      @lib.make_tps_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if lj.best_value < tps.best_value {
+      lj_wins = lj_wins + 1
+    }
+  }
+  assert_true(lj_wins >= 9)
 }
