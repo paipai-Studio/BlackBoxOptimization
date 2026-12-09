@@ -262,6 +262,7 @@ pub fn AlgoEntry::run_multi(
     evaluations: result.evaluations,
   }
 }
+
 ///|
 pub fn default_algorithms() -> Array[AlgoEntry] {
   let entries : Array[AlgoEntry] = []
@@ -2512,14 +2513,16 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "OLPSO",
     run: (e, d, b, r, f) => {
-      orthogonal_learning_pso(make_olpso_config(e, d, b, 20, 0.72, 2.0, 2.0), f, r)
+      orthogonal_learning_pso(
+        make_olpso_config(e, d, b, 20, 0.72, 2.0, 2.0),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
     name: "EO-C",
-    run: (e, d, b, r, f) => {
-      eo_continuous(make_eoc_config(e, d, b, 5), f, r)
-    },
+    run: (e, d, b, r, f) => eo_continuous(make_eoc_config(e, d, b, 5), f, r),
   })
   entries.push(AlgoEntry::{
     name: "DS",
@@ -2529,15 +2532,11 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   })
   entries.push(AlgoEntry::{
     name: "IPOP-CMA",
-    run: (e, d, b, r, f) => {
-      ipop_cma_es(make_ipop_config(e, d, b, 1.0, 4), f, r)
-    },
+    run: (e, d, b, r, f) => ipop_cma_es(make_ipop_config(e, d, b, 1.0, 4), f, r),
   })
   entries.push(AlgoEntry::{
     name: "BIPOP-CMA",
-    run: (e, d, b, r, f) => {
-      bipop_cma_es(make_bipop_config(e, d, b, 1.0), f, r)
-    },
+    run: (e, d, b, r, f) => bipop_cma_es(make_bipop_config(e, d, b, 1.0), f, r),
   })
   entries.push(AlgoEntry::{
     name: "NES",
@@ -2554,14 +2553,16 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "mu-lambda-ES",
     run: (e, d, b, r, f) => {
-      mu_lambda_evolution_strategy(make_mu_lambda_es_config(e, d, b, 5, 30, 1.0), f, r)
+      mu_lambda_evolution_strategy(
+        make_mu_lambda_es_config(e, d, b, 5, 30, 1.0),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
     name: "FIPS",
-    run: (e, d, b, r, f) => {
-      fips(make_fips_config(e, d, b, 20, 0.72, 2.0), f, r)
-    },
+    run: (e, d, b, r, f) => fips(make_fips_config(e, d, b, 20, 0.72, 2.0), f, r),
   })
   entries.push(AlgoEntry::{
     name: "RANDDE",
@@ -2589,9 +2590,7 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   })
   entries.push(AlgoEntry::{
     name: "RLS",
-    run: (e, d, b, r, f) => {
-      rls(make_rls_config(e, d, b, 1.0, 0.995), f, r)
-    },
+    run: (e, d, b, r, f) => rls(make_rls_config(e, d, b, 1.0, 0.995), f, r),
   })
   entries.push(AlgoEntry::{
     name: "Metropolis",
@@ -2608,7 +2607,11 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "Coordinate Descent",
     run: (e, d, b, r, f) => {
-      coordinate_descent(make_coordinate_descent_config(e, d, b, 0.5, 0.5), f, r)
+      coordinate_descent(
+        make_coordinate_descent_config(e, d, b, 0.5, 0.5),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
@@ -2619,9 +2622,7 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   })
   entries.push(AlgoEntry::{
     name: "DDS",
-    run: (e, d, b, r, f) => {
-      dds(make_dds_config(e, d, b, 1.0), f, r)
-    },
+    run: (e, d, b, r, f) => dds(make_dds_config(e, d, b, 1.0), f, r),
   })
   entries.push(AlgoEntry::{
     name: "First-Improvement HC",
@@ -2644,7 +2645,11 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "Random Direction LS",
     run: (e, d, b, r, f) => {
-      random_direction_line_search(make_rdls_config(e, d, b, 1.0, 0.5, 1.0e-6), f, r)
+      random_direction_line_search(
+        make_rdls_config(e, d, b, 1.0, 0.5, 1.0e-6),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
@@ -2669,20 +2674,28 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "FD Momentum Descent",
     run: (e, d, b, r, f) => {
-      finite_difference_momentum(make_fdmd_config(e, d, b, 0.1, 0.9, 1.0e-4), f, r)
+      finite_difference_momentum(
+        make_fdmd_config(e, d, b, 0.1, 0.9, 1.0e-4),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
     name: "Adaptive Barrier Search",
     run: (e, d, b, r, f) => {
-      adaptive_barrier_search(make_abs_config(e, d, b, 1.0, 0.5, 2.0, 0.5), f, r)
+      adaptive_barrier_search(
+        make_abs_config(e, d, b, 1.0, 0.5, 2.0, 0.5),
+        f,
+        r,
+      )
     },
   })
   // ===== 第四批：Random Embedding Descent =====
   entries.push(AlgoEntry::{
     name: "Random Embedding Descent",
     run: (e, d, b, r, f) => {
-      let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
+      let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
       random_embedding_descent(make_red_config(e, d, b, k, 1.0, 0.5), f, r)
     },
   })
@@ -2690,8 +2703,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
   entries.push(AlgoEntry::{
     name: "Weighted Direction Aggregation",
     run: (e, d, b, r, f) => {
-      let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
-      weighted_direction_aggregation(make_wda_config(e, d, b, k, 0.01, 1.0, 0.5), f, r)
+      let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
+      weighted_direction_aggregation(
+        make_wda_config(e, d, b, k, 0.01, 1.0, 0.5),
+        f,
+        r,
+      )
     },
   })
   entries.push(AlgoEntry::{
@@ -2880,6 +2897,7 @@ pub fn run_evals_comparison(
 
 // ===== Markdown 基准表生成器 =====
 
+///|
 /// 基准函数配置条目（由 main 包构造传入 generate_markdown_benchmark）
 pub struct BenchFuncCfg {
   f : (Array[Double]) -> Double
@@ -2889,6 +2907,7 @@ pub struct BenchFuncCfg {
   base_seed : Double
 }
 
+///|
 /// BenchFuncCfg 公共构造器：外部包不能直接 pub struct 构造，通过此函数创建。
 pub fn make_bench_func_cfg(
   f : (Array[Double]) -> Double,
@@ -2897,9 +2916,10 @@ pub fn make_bench_func_cfg(
   optimal : Double,
   base_seed : Double,
 ) -> BenchFuncCfg {
-  BenchFuncCfg::{ f, name, bounds, optimal, base_seed }
+  BenchFuncCfg::{ f, name, bounds, optimal, base_seed, }
 }
 
+///|
 /// 遍历 default_algorithms × func_cfgs，每个组合跑 num_trials 次取平均 best_value，
 /// 拼成 Markdown 表格字符串（可直接粘到 README）。
 ///
@@ -2954,11 +2974,14 @@ pub fn generate_markdown_benchmark(
   out
 }
 
+///|
 /// 将 Double 格式化为科学计数法或定点：绝对值 < 0.001 或 >= 1000000 用科学计数法，否则定点。
 /// 保持 README 现有风格（如 `1.889e-05`、`6.22685`）。
 fn fmt_scientific(x : Double, digits : Int32) -> String {
   let ax = x.abs()
-  if x == 0.0 { return "0" }
+  if x == 0.0 {
+    return "0"
+  }
   if ax < 0.001 || ax >= 1000000.0 {
     let exp = (@math.ln(ax) / @math.ln(10.0)).floor().to_int()
     let mant = x / @math.pow(10.0, exp.to_double())

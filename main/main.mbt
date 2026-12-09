@@ -75,7 +75,9 @@ fn main {
   let cfgs : Array[@lib.BenchFuncCfg] = []
   for i in 0..<funcs.length() {
     let f = funcs[i]
-    cfgs.push(@lib.make_bench_func_cfg(f.f, f.name, f.bounds, f.optimal, f.base_seed))
+    cfgs.push(
+      @lib.make_bench_func_cfg(f.f, f.name, f.bounds, f.optimal, f.base_seed),
+    )
   }
 
   println("=== Markdown 基准表 ===")

@@ -1,6 +1,5 @@
 // 早期算法与基础设施的补充测试
 
-
 // ===== 数值精度断言（修复后的收敛性保障）=====
 
 ///|
@@ -174,9 +173,15 @@ test "registry stays within evaluation budget" {
   // 必须覆盖以避免硬编码 min_pop / init-guard 绕过预算。
   let cases = [
     // tiny budget — 主要防御层
-    (3, 3), (5, 3), (10, 3), (25, 3),
+    (3, 3),
+    (5, 3),
+    (10, 3),
+    (25, 3),
     // 常规 budget — 回归基线
-    (50, 3), (200, 3), (300, 10), (1000, 3),
+    (50, 3),
+    (200, 3),
+    (300, 10),
+    (1000, 3),
   ]
   let offenders : Array[String] = []
   for case_idx in 0..<cases.length() {
@@ -252,81 +257,114 @@ test "run_benchmark_at_evals returns one result per algorithm" {
   assert_eq(results.length(), algos.length())
 }
 
-
 // ===== RLS (Randomized Local Search) 单元测试 =====
-
 
 ///|
 test "RLS handles tiny budget of 3" {
-  let config = @lib.make_rls_config(3, 3, @lib.make_bounds(-5.0, 5.0), 1.0, 0.995)
+  let config = @lib.make_rls_config(
+    3,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    1.0,
+    0.995,
+  )
   let calls = Ref(0)
-  let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
   let result = @lib.rls(config, f, @lib.make_rng(42.0))
   assert_true(result.evaluations > 0)
   assert_true(calls.val <= 3)
   assert_true(result.best_value.is_finite())
 }
 
-
 // ===== Metropolis 算法单元测试 =====
-
 
 ///|
 test "Metropolis handles tiny budget of 3" {
-  let config = @lib.make_metropolis_config(3, 3, @lib.make_bounds(-5.0, 5.0), 1.0, 0.5)
+  let config = @lib.make_metropolis_config(
+    3,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    1.0,
+    0.5,
+  )
   let calls = Ref(0)
-  let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
   let result = @lib.metropolis(config, f, @lib.make_rng(42.0))
   assert_true(result.evaluations > 0)
   assert_true(calls.val <= 3)
   assert_true(result.best_value.is_finite())
 }
 
-
 // ===== Random Walk 单元测试 =====
-
 
 ///|
 test "Random Walk handles tiny budget of 3" {
-  let config = @lib.make_random_walk_config(3, 3, @lib.make_bounds(-5.0, 5.0), 0.5)
+  let config = @lib.make_random_walk_config(
+    3,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    0.5,
+  )
   let calls = Ref(0)
-  let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
   let result = @lib.random_walk(config, f, @lib.make_rng(42.0))
   assert_true(result.evaluations > 0)
   assert_true(calls.val <= 3)
   assert_true(result.best_value.is_finite())
 }
 
-
 // ===== Coordinate Descent 单元测试 =====
-
 
 ///|
 test "Coordinate Descent handles tiny budget of 3" {
-  let config = @lib.make_coordinate_descent_config(3, 3, @lib.make_bounds(-5.0, 5.0), 0.5, 0.5)
+  let config = @lib.make_coordinate_descent_config(
+    3,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    0.5,
+    0.5,
+  )
   let calls = Ref(0)
-  let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
   let result = @lib.coordinate_descent(config, f, @lib.make_rng(42.0))
   assert_true(result.evaluations > 0)
   assert_true(calls.val <= 3)
   assert_true(result.best_value.is_finite())
 }
 
-
 // ===== Pattern Search 单元测试 =====
-
 
 ///|
 test "Pattern Search handles tiny budget of 3" {
-  let config = @lib.make_pattern_search_config(3, 3, @lib.make_bounds(-5.0, 5.0), 1.0, 0.5)
+  let config = @lib.make_pattern_search_config(
+    3,
+    3,
+    @lib.make_bounds(-5.0, 5.0),
+    1.0,
+    0.5,
+  )
   let calls = Ref(0)
-  let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
   let result = @lib.pattern_search(config, f, @lib.make_rng(42.0))
   assert_true(result.evaluations > 0)
   assert_true(calls.val <= 3)
   assert_true(result.best_value.is_finite())
 }
-
 
 // ===== 新算法注册表验证 =====
 
@@ -334,14 +372,15 @@ test "Pattern Search handles tiny budget of 3" {
 test "five new algorithms appear in registry" {
   let algos = @lib.default_algorithms()
   let names : Array[String] = []
-  for i in 0..<algos.length() { names.push(algos[i].name) }
+  for i in 0..<algos.length() {
+    names.push(algos[i].name)
+  }
   assert_true(names.contains("RLS"))
   assert_true(names.contains("Metropolis"))
   assert_true(names.contains("Random Walk"))
   assert_true(names.contains("Coordinate Descent"))
   assert_true(names.contains("Pattern Search"))
 }
-
 
 // ===== RLS (Randomized Local Search) 专项测试 =====
 
@@ -357,7 +396,9 @@ test "RLS converges on sphere with adaptive step decay" {
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let result = @lib.rls(config, @lib.sphere_function, rng.fork())
-    if result.best_value < 1.0e-6 { ok_count = ok_count + 1 }
+    if result.best_value < 1.0e-6 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
@@ -383,11 +424,12 @@ test "RLS outperforms Random Search by many orders on sphere" {
       @lib.sphere_function,
       rng.fork(),
     )
-    if rls.best_value * 1000.0 < rs.best_value { rls_wins = rls_wins + 1 }
+    if rls.best_value * 1000.0 < rs.best_value {
+      rls_wins = rls_wins + 1
+    }
   }
   assert_true(rls_wins >= 4)
 }
-
 
 // ===== Metropolis 专项测试 =====
 
@@ -402,8 +444,14 @@ test "Metropolis on convex sphere: acceptable but suboptimal vs RLS" {
   let config = @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5)
   let mut ok_count = 0
   for s in 0..<5 {
-    let result = @lib.metropolis(config, @lib.sphere_function, @lib.make_rng((s * 17 + 1).to_double()))
-    if result.best_value < 0.15 { ok_count = ok_count + 1 }
+    let result = @lib.metropolis(
+      config,
+      @lib.sphere_function,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    if result.best_value < 0.15 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
@@ -429,12 +477,13 @@ test "Metropolis high temperature accepts worse solutions" {
       @lib.rastrigin_function,
       rng.fork(),
     )
-    if hot.best_value < cold.best_value { hot_wins = hot_wins + 1 }
+    if hot.best_value < cold.best_value {
+      hot_wins = hot_wins + 1
+    }
   }
   // 至少 3 个 seed 高温优于低温（高温更愿意跳出局部最优）
   assert_true(hot_wins >= 3)
 }
-
 
 // ===== Random Walk 专项测试 =====
 
@@ -448,8 +497,14 @@ test "Random Walk converges with sufficient budget on sphere" {
   let config = @lib.make_random_walk_config(budget, dim, bounds, 0.5)
   let mut ok_count = 0
   for s in 0..<5 {
-    let result = @lib.random_walk(config, @lib.sphere_function, @lib.make_rng((s * 17 + 1).to_double()))
-    if result.best_value < 0.1 { ok_count = ok_count + 1 }
+    let result = @lib.random_walk(
+      config,
+      @lib.sphere_function,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    if result.best_value < 0.1 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
@@ -476,11 +531,12 @@ test "Random Walk consistently worse than RLS on sphere" {
       @lib.sphere_function,
       rng.fork(),
     )
-    if rls.best_value * 10.0 < rw.best_value { rls_wins = rls_wins + 1 }
+    if rls.best_value * 10.0 < rw.best_value {
+      rls_wins = rls_wins + 1
+    }
   }
   assert_true(rls_wins >= 4)
 }
-
 
 // ===== Coordinate Descent 专项测试 =====
 
@@ -492,11 +548,19 @@ test "Coordinate Descent reaches machine precision on separable sphere" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let dim = 5
   let budget = 2000
-  let config = @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5)
+  let config = @lib.make_coordinate_descent_config(
+    budget, dim, bounds, 1.0, 0.5,
+  )
   let mut ok_count = 0
   for s in 0..<5 {
-    let result = @lib.coordinate_descent(config, @lib.sphere_function, @lib.make_rng((s * 17 + 1).to_double()))
-    if result.best_value < 1.0e-20 { ok_count = ok_count + 1 }
+    let result = @lib.coordinate_descent(
+      config,
+      @lib.sphere_function,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    if result.best_value < 1.0e-20 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
@@ -509,15 +573,22 @@ test "Coordinate Descent converges on non-convex Rastrigin" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let dim = 5
   let budget = 2000
-  let config = @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5)
+  let config = @lib.make_coordinate_descent_config(
+    budget, dim, bounds, 1.0, 0.5,
+  )
   let mut ok_count = 0
   for s in 0..<5 {
-    let result = @lib.coordinate_descent(config, @lib.rastrigin_function, @lib.make_rng((s * 17 + 1).to_double()))
-    if result.best_value < 1.0e-6 { ok_count = ok_count + 1 }
+    let result = @lib.coordinate_descent(
+      config,
+      @lib.rastrigin_function,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    if result.best_value < 1.0e-6 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== Pattern Search 专项测试 =====
 
@@ -534,15 +605,25 @@ test "Pattern Search completes without deadlock on sphere" {
   let mut ok_count = 0
   for s in 0..<5 {
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
-    let result = @lib.pattern_search(config, f, @lib.make_rng((s * 17 + 1).to_double()))
-    let completed = result.evaluations > 0 && result.evaluations <= budget && calls.val == result.evaluations
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = @lib.pattern_search(
+      config,
+      f,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    let completed = result.evaluations > 0 &&
+      result.evaluations <= budget &&
+      calls.val == result.evaluations
     let bounded = result.best_value.is_finite()
-    if completed && bounded { ok_count = ok_count + 1 }
+    if completed && bounded {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== 跨算法收敛排名专项测试 =====
 
@@ -556,20 +637,23 @@ test "Convex Sphere ranking: Coordinate Descent ≫ RLS ≫ Random Search" {
   let dim = 5
   let budget = 2000
   let f = @lib.sphere_function
-  
+
   let cd = @lib.coordinate_descent(
     @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-    f, @lib.make_rng(42.0),
+    f,
+    @lib.make_rng(42.0),
   )
   let rls = @lib.rls(
     @lib.make_rls_config(budget, dim, bounds, 1.0, 0.995),
-    f, @lib.make_rng(42.0),
+    f,
+    @lib.make_rng(42.0),
   )
   let rs = @lib.random_search(
     @lib.make_random_search_config(budget, dim, bounds),
-    f, @lib.make_rng(42.0),
+    f,
+    @lib.make_rng(42.0),
   )
-  
+
   assert_true(cd.best_value < 1.0e-10)
   assert_true(rls.best_value < 1.0e-6)
   assert_true(rs.best_value > 1.0)
@@ -587,22 +671,23 @@ test "Non-convex Rastrigin ranking: Coordinate Descent unexpectedly wins" {
   let dim = 5
   let budget = 2000
   let f = @lib.rastrigin_function
-  
+
   let cd = @lib.coordinate_descent(
     @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-    f, @lib.make_rng(42.0),
+    f,
+    @lib.make_rng(42.0),
   )
   let rs = @lib.random_search(
     @lib.make_random_search_config(budget, dim, bounds),
-    f, @lib.make_rng(42.0),
+    f,
+    @lib.make_rng(42.0),
   )
-  
+
   // CD 应该接近全局最优（0），RS 应该远差
   assert_true(cd.best_value < 1.0)
   assert_true(rs.best_value > 5.0)
   assert_true(cd.best_value < rs.best_value)
 }
-
 
 // ===== Pattern Search 高维非可分函数专项测试 =====
 //
@@ -631,18 +716,25 @@ test "PS high-dim Rosenbrock d=10 beats Random Search by orders" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rls = @lib.rls(
       @lib.make_rls_config(budget, dim, bounds, 1.0, 0.995),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if ps.best_value < rs.best_value { ps_wins_rs = ps_wins_rs + 1 }
-    if ps.best_value < rls.best_value { ps_wins_rls = ps_wins_rls + 1 }
+    if ps.best_value < rs.best_value {
+      ps_wins_rs = ps_wins_rs + 1
+    }
+    if ps.best_value < rls.best_value {
+      ps_wins_rls = ps_wins_rls + 1
+    }
   }
   assert_true(ps_wins_rs >= 4)
   assert_true(ps_wins_rls >= 3)
@@ -668,18 +760,22 @@ test "PS high-dim Rosenbrock d=20 degrades gracefully" {
     }
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      counted_f, rng.fork(),
+      counted_f,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // 预算守卫 + 评估计数一致
     assert_true(ps.evaluations <= budget)
     assert_true(calls.val == ps.evaluations)
     assert_true(ps.best_solution.length() == dim)
     assert_true(ps.best_value.is_finite())
-    if ps.best_value < rs.best_value { ps_better_than_rs = ps_better_than_rs + 1 }
+    if ps.best_value < rs.best_value {
+      ps_better_than_rs = ps_better_than_rs + 1
+    }
   }
   assert_true(ps_better_than_rs >= 2)
 }
@@ -699,10 +795,13 @@ test "PS high-dim Griewank d=10 handles product coupling" {
   for s in 0..<5 {
     let result = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 50.0, 0.5),
-      f, @lib.make_rng((s * 17 + 1).to_double()),
+      f,
+      @lib.make_rng((s * 17 + 1).to_double()),
     )
     // 不要求收敛到 0（多模态 + 强耦合），但应明显低于随机搜索的 ~25
-    if result.best_value < 5.0 { ok_count = ok_count + 1 }
+    if result.best_value < 5.0 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
@@ -736,9 +835,9 @@ test "PS high-dim budget guard never exceeds max_evals" {
   let f = @lib.rosenbrock_function
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let configs = [
-    (5, 50),    // 极小预算，不足一轮 stencil
-    (10, 100),  // 刚够几轮
-    (20, 200),  // 中等
+    (5, 50), // 极小预算，不足一轮 stencil
+    (10, 100), // 刚够几轮
+    (20, 200), // 中等
     (30, 6000), // 较充足
   ]
   for ci in 0..<configs.length() {
@@ -750,7 +849,8 @@ test "PS high-dim budget guard never exceeds max_evals" {
     }
     let result = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      counted_f, @lib.make_rng(42.0),
+      counted_f,
+      @lib.make_rng(42.0),
     )
     assert_true(calls.val <= budget)
     assert_true(result.evaluations <= budget)
@@ -758,7 +858,6 @@ test "PS high-dim budget guard never exceeds max_evals" {
     assert_true(result.best_value.is_finite())
   }
 }
-
 
 // ===== 5 个新算法高维非可分函数专项测试 =====
 //
@@ -779,7 +878,6 @@ test "PS high-dim budget guard never exceeds max_evals" {
 // │ Random Search    │ 1884.70  │   41.40  │    5.46  │
 // └──────────────────┴──────────┴──────────┴──────────┘
 
-
 ///|
 test "5 algos beat Random Search on Rosenbrock d=10" {
   // Rosenbrock 是经典的非可分病态函数：相邻维度通过 x[i]² 项耦合。
@@ -788,7 +886,7 @@ test "5 algos beat Random Search on Rosenbrock d=10" {
   let budget = 20000
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let f = @lib.rosenbrock_function
-  
+
   let mut rls_wins = 0
   let mut met_wins = 0
   let mut rw_wins = 0
@@ -798,35 +896,51 @@ test "5 algos beat Random Search on Rosenbrock d=10" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rls = @lib.rls(
       @lib.make_rls_config(budget, dim, bounds, 1.0, 0.995),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let met = @lib.metropolis(
       @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rw = @lib.random_walk(
       @lib.make_random_walk_config(budget, dim, bounds, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let cd = @lib.coordinate_descent(
       @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // 逐算法阈值（基于实测各 seed 的 min/max 值）
     // RLS 有一个 outlier seed(85.5)，用 15x；RW/Metropolis 用更宽松的倍数
-    if rls.best_value * 15.0 < rs.best_value { rls_wins = rls_wins + 1 }
-    if met.best_value * 20.0 < rs.best_value { met_wins = met_wins + 1 }
-    if rw.best_value * 50.0 < rs.best_value { rw_wins = rw_wins + 1 }
-    if cd.best_value * 100.0 < rs.best_value { cd_wins = cd_wins + 1 }
-    if ps.best_value * 100.0 < rs.best_value { ps_wins = ps_wins + 1 }
+    if rls.best_value * 15.0 < rs.best_value {
+      rls_wins = rls_wins + 1
+    }
+    if met.best_value * 20.0 < rs.best_value {
+      met_wins = met_wins + 1
+    }
+    if rw.best_value * 50.0 < rs.best_value {
+      rw_wins = rw_wins + 1
+    }
+    if cd.best_value * 100.0 < rs.best_value {
+      cd_wins = cd_wins + 1
+    }
+    if ps.best_value * 100.0 < rs.best_value {
+      ps_wins = ps_wins + 1
+    }
   }
   assert_true(rls_wins >= 4)
   assert_true(met_wins >= 4)
@@ -834,7 +948,6 @@ test "5 algos beat Random Search on Rosenbrock d=10" {
   assert_true(cd_wins >= 4)
   assert_true(ps_wins >= 4)
 }
-
 
 ///|
 test "5 algos converge on product-coupled Griewank d=10" {
@@ -845,7 +958,7 @@ test "5 algos converge on product-coupled Griewank d=10" {
   let budget = 20000
   let bounds = @lib.make_bounds(-600.0, 600.0)
   let f = @lib.griewank_function
-  
+
   // 逐算法阈值（基于实测 mean，留 2-3x 余量）
   let mut rls_ok = 0
   let mut met_ok = 0
@@ -854,37 +967,52 @@ test "5 algos converge on product-coupled Griewank d=10" {
   let mut ps_ok = 0
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
-    
+
     let rls = @lib.rls(
       @lib.make_rls_config(budget, dim, bounds, 50.0, 0.995),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if rls.best_value < 1.0 { rls_ok = rls_ok + 1 }
-    
+    if rls.best_value < 1.0 {
+      rls_ok = rls_ok + 1
+    }
+
     let met = @lib.metropolis(
       @lib.make_metropolis_config(budget, dim, bounds, 50.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // Metropolis 在 Griewank 上很差（mean=27，有 seed 到 42），但应低于 RS 的 ~41
-    if met.best_value < 50.0 { met_ok = met_ok + 1 }
-    
+    if met.best_value < 50.0 {
+      met_ok = met_ok + 1
+    }
+
     let rw = @lib.random_walk(
       @lib.make_random_walk_config(budget, dim, bounds, 50.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if rw.best_value < 5.0 { rw_ok = rw_ok + 1 }
-    
+    if rw.best_value < 5.0 {
+      rw_ok = rw_ok + 1
+    }
+
     let cd = @lib.coordinate_descent(
       @lib.make_coordinate_descent_config(budget, dim, bounds, 50.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if cd.best_value < 0.5 { cd_ok = cd_ok + 1 }
-    
+    if cd.best_value < 0.5 {
+      cd_ok = cd_ok + 1
+    }
+
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 50.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if ps.best_value < 0.5 { ps_ok = ps_ok + 1 }
+    if ps.best_value < 0.5 {
+      ps_ok = ps_ok + 1
+    }
   }
   assert_true(rls_ok >= 4)
   assert_true(met_ok >= 4)
@@ -892,7 +1020,6 @@ test "5 algos converge on product-coupled Griewank d=10" {
   assert_true(cd_ok >= 4)
   assert_true(ps_ok >= 4)
 }
-
 
 ///|
 test "5 algos approach Ackley global optimum d=10" {
@@ -903,7 +1030,7 @@ test "5 algos approach Ackley global optimum d=10" {
   let budget = 20000
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let f = @lib.ackley_function
-  
+
   // 逐算法阈值
   let mut rls_ok = 0
   let mut met_ok = 0
@@ -912,39 +1039,54 @@ test "5 algos approach Ackley global optimum d=10" {
   let mut ps_ok = 0
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
-    
+
     let rls = @lib.rls(
       @lib.make_rls_config(budget, dim, bounds, 1.0, 0.995),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // RLS 实测 mean=6.8e-15，应达到机器精度量级
-    if rls.best_value < 1.0e-10 { rls_ok = rls_ok + 1 }
-    
+    if rls.best_value < 1.0e-10 {
+      rls_ok = rls_ok + 1
+    }
+
     let met = @lib.metropolis(
       @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // Metropolis mean=1.43，应低于 3
-    if met.best_value < 3.0 { met_ok = met_ok + 1 }
-    
+    if met.best_value < 3.0 {
+      met_ok = met_ok + 1
+    }
+
     let rw = @lib.random_walk(
       @lib.make_random_walk_config(budget, dim, bounds, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // RW mean=3.55，个别 seed 到 8.99，用阈值 7.0（跳过 outlier seed）
-    if rw.best_value < 7.0 { rw_ok = rw_ok + 1 }
-    
+    if rw.best_value < 7.0 {
+      rw_ok = rw_ok + 1
+    }
+
     let cd = @lib.coordinate_descent(
       @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if cd.best_value < 1.0e-10 { cd_ok = cd_ok + 1 }
-    
+    if cd.best_value < 1.0e-10 {
+      cd_ok = cd_ok + 1
+    }
+
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if ps.best_value < 1.0e-10 { ps_ok = ps_ok + 1 }
+    if ps.best_value < 1.0e-10 {
+      ps_ok = ps_ok + 1
+    }
   }
   assert_true(rls_ok >= 4)
   assert_true(met_ok >= 4)
@@ -952,7 +1094,6 @@ test "5 algos approach Ackley global optimum d=10" {
   assert_true(cd_ok >= 4)
   assert_true(ps_ok >= 4)
 }
-
 
 ///|
 test "Rosenbrock d=10 cross-algo ranking locks expected hierarchy" {
@@ -966,39 +1107,42 @@ test "Rosenbrock d=10 cross-algo ranking locks expected hierarchy" {
   let budget = 20000
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let f = @lib.rosenbrock_function
-  
+
   // 用相同 seed 保证公平对比
   let rng = @lib.make_rng(42.0)
-  
+
   let cd = @lib.coordinate_descent(
     @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-    f, rng.fork(),
+    f,
+    rng.fork(),
   )
   let ps = @lib.pattern_search(
     @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-    f, rng.fork(),
+    f,
+    rng.fork(),
   )
   let rw = @lib.random_walk(
     @lib.make_random_walk_config(budget, dim, bounds, 0.5),
-    f, rng.fork(),
+    f,
+    rng.fork(),
   )
   let rs = @lib.random_search(
     @lib.make_random_search_config(budget, dim, bounds),
-    f, rng.fork(),
+    f,
+    rng.fork(),
   )
-  
+
   // 绝对值阈值
-  assert_true(cd.best_value < 2.0)      // CD < 2
-  assert_true(ps.best_value < 10.0)     // PS < 10
+  assert_true(cd.best_value < 2.0) // CD < 2
+  assert_true(ps.best_value < 10.0) // PS < 10
   assert_true(cd.best_value < ps.best_value)
-  
+
   // PS ≫ RW：PS 应比 RW 好（实测 3.41 vs 15.78）
   assert_true(ps.best_value * 2.0 < rw.best_value)
-  
+
   // RW ≪ RS：RW 至少比 RS 好 20x
   assert_true(rw.best_value * 20.0 < rs.best_value)
 }
-
 
 ///|
 test "CD and PS on Rosenbrock d=20: graceful degradation and budget guard" {
@@ -1009,35 +1153,44 @@ test "CD and PS on Rosenbrock d=20: graceful degradation and budget guard" {
   let budget = 40000
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let f = @lib.rosenbrock_function
-  
+
   let mut cd_better_than_rs = 0
   let mut ps_better_than_rs = 0
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls_cd = Ref(0)
     let calls_ps = Ref(0)
-    let counted_cd = fn(x : Array[Double]) { calls_cd.val = calls_cd.val + 1; f(x) }
-    let counted_ps = fn(x : Array[Double]) { calls_ps.val = calls_ps.val + 1; f(x) }
-    
+    let counted_cd = fn(x : Array[Double]) {
+      calls_cd.val = calls_cd.val + 1
+      f(x)
+    }
+    let counted_ps = fn(x : Array[Double]) {
+      calls_ps.val = calls_ps.val + 1
+      f(x)
+    }
+
     let cd = @lib.coordinate_descent(
       @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-      counted_cd, rng.fork(),
+      counted_cd,
+      rng.fork(),
     )
     let ps = @lib.pattern_search(
       @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
-      counted_ps, rng.fork(),
+      counted_ps,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    
+
     // 预算守卫 + 评估计数一致
     assert_true(cd.evaluations <= budget)
     assert_true(cd.evaluations == calls_cd.val)
     assert_true(ps.evaluations <= budget)
     assert_true(ps.evaluations == calls_ps.val)
-    
+
     // 解有效性
     assert_true(cd.best_value.is_finite())
     assert_true(ps.best_value.is_finite())
@@ -1049,14 +1202,17 @@ test "CD and PS on Rosenbrock d=20: graceful degradation and budget guard" {
       assert_true(ps.best_solution[d].is_finite())
       assert_true(ps.best_solution[d] >= -5.001 && ps.best_solution[d] <= 5.001)
     }
-    
-    if cd.best_value < rs.best_value { cd_better_than_rs = cd_better_than_rs + 1 }
-    if ps.best_value < rs.best_value { ps_better_than_rs = ps_better_than_rs + 1 }
+
+    if cd.best_value < rs.best_value {
+      cd_better_than_rs = cd_better_than_rs + 1
+    }
+    if ps.best_value < rs.best_value {
+      ps_better_than_rs = ps_better_than_rs + 1
+    }
   }
   assert_true(cd_better_than_rs >= 2)
   assert_true(ps_better_than_rs >= 2)
 }
-
 
 // ===== 5 个新算法的边界异常用例 =====
 //
@@ -1068,10 +1224,13 @@ test "CD and PS on Rosenbrock d=20: graceful degradation and budget guard" {
 
 // 用统一的闭包风格对 5 个算法做异常输入探测。
 // 每个 spec 接收 (budget, dim, bounds, rng, counted_f) 并返回 result。
+
+///|
 priv struct EdgeAlgo {
   run : (Int32, Int32, @lib.Bounds, @lib.RNG, (Array[Double]) -> Double) -> @lib.OptimizationResult
 }
 
+///|
 fn edge_algos() -> Array[EdgeAlgo] {
   [
     EdgeAlgo::{
@@ -1081,22 +1240,38 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.metropolis(@lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5), f, rng)
+        @lib.metropolis(
+          @lib.make_metropolis_config(budget, dim, bounds, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.random_walk(@lib.make_random_walk_config(budget, dim, bounds, 0.5), f, rng)
+        @lib.random_walk(
+          @lib.make_random_walk_config(budget, dim, bounds, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.coordinate_descent(@lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5), f, rng)
+        @lib.coordinate_descent(
+          @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.pattern_search(@lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5), f, rng)
+        @lib.pattern_search(
+          @lib.make_pattern_search_config(budget, dim, bounds, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
@@ -1106,60 +1281,104 @@ fn edge_algos() -> Array[EdgeAlgo] {
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.first_improvement_hc(@lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5), f, rng)
+        @lib.first_improvement_hc(
+          @lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.multi_start_ls(@lib.make_multi_start_ls_config(budget, dim, bounds, 3, 0.5), f, rng)
+        @lib.multi_start_ls(
+          @lib.make_multi_start_ls_config(budget, dim, bounds, 3, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.adaptive_gaussian_search(@lib.make_ags_config(budget, dim, bounds, 1.0, 2.0, 10), f, rng)
+        @lib.adaptive_gaussian_search(
+          @lib.make_ags_config(budget, dim, bounds, 1.0, 2.0, 10),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.random_direction_line_search(@lib.make_rdls_config(budget, dim, bounds, 1.0, 0.5, 1.0e-6), f, rng)
+        @lib.random_direction_line_search(
+          @lib.make_rdls_config(budget, dim, bounds, 1.0, 0.5, 1.0e-6),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.trust_region_reflective(@lib.make_trr_config(budget, dim, bounds, 1.0, 1.0e-5), f, rng)
+        @lib.trust_region_reflective(
+          @lib.make_trr_config(budget, dim, bounds, 1.0, 1.0e-5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.opposition_based_search(@lib.make_obs_config(budget, dim, bounds, 0.25), f, rng)
+        @lib.opposition_based_search(
+          @lib.make_obs_config(budget, dim, bounds, 0.25),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
         let bs = if dim >= 4 { 2 } else { 1 }
-        @lib.stochastic_block_cd(@lib.make_sbcd_config(budget, dim, bounds, bs, 1.0, 0.5), f, rng)
+        @lib.stochastic_block_cd(
+          @lib.make_sbcd_config(budget, dim, bounds, bs, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.finite_difference_momentum(@lib.make_fdmd_config(budget, dim, bounds, 0.1, 0.9, 1.0e-4), f, rng)
+        @lib.finite_difference_momentum(
+          @lib.make_fdmd_config(budget, dim, bounds, 0.1, 0.9, 1.0e-4),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        @lib.adaptive_barrier_search(@lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5), f, rng)
+        @lib.adaptive_barrier_search(
+          @lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        let k = if dim >= 8 { 5 } else { if dim >= 4 { 3 } else { dim } }
-        @lib.random_embedding_descent(@lib.make_red_config(budget, dim, bounds, k, 1.0, 0.5), f, rng)
+        let k = if dim >= 8 { 5 } else if dim >= 4 { 3 } else { dim }
+        @lib.random_embedding_descent(
+          @lib.make_red_config(budget, dim, bounds, k, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
       run: fn(budget, dim, bounds, rng, f) {
-        let k = if dim >= 8 { 5 } else { if dim >= 4 { 3 } else { dim } }
-        @lib.weighted_direction_aggregation(@lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5), f, rng)
+        let k = if dim >= 8 { 5 } else if dim >= 4 { 3 } else { dim }
+        @lib.weighted_direction_aggregation(
+          @lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5),
+          f,
+          rng,
+        )
       },
     },
     EdgeAlgo::{
@@ -1228,9 +1447,9 @@ test "Edge: degenerate and inverted bounds stay finite" {
   // 反向区间 [5,-5]：range 为负，clamp 仍应产生有限值。
   let algos = edge_algos()
   let bound_cases = [
-    @lib.make_bounds(5.0, 5.0),    // 退化为单点
-    @lib.make_bounds(0.0, 0.0),    // 退化为原点（sphere 最优）
-    @lib.make_bounds(5.0, -5.0),   // 反向
+    @lib.make_bounds(5.0, 5.0), // 退化为单点
+    @lib.make_bounds(0.0, 0.0), // 退化为原点（sphere 最优）
+    @lib.make_bounds(5.0, -5.0), // 反向
   ]
   for ai in 0..<algos.length() {
     let algo = algos[ai]
@@ -1270,7 +1489,8 @@ test "Edge: Pattern Search pathological step_shrink values terminate" {
     }
     let result = @lib.pattern_search(
       @lib.make_pattern_search_config(120, 5, bounds, 1.0, shrink),
-      f, @lib.make_rng(42.0),
+      f,
+      @lib.make_rng(42.0),
     )
     assert_true(result.evaluations <= 120)
     assert_true(result.evaluations == calls.val)
@@ -1283,7 +1503,8 @@ test "Edge: Pattern Search pathological step_shrink values terminate" {
     let step = step_cases[sti]
     let result = @lib.pattern_search(
       @lib.make_pattern_search_config(100, 5, bounds, step, 0.5),
-      @lib.sphere_function, @lib.make_rng(42.0),
+      @lib.sphere_function,
+      @lib.make_rng(42.0),
     )
     assert_true(result.evaluations <= 100)
     assert_true(result.best_value.is_finite())
@@ -1306,7 +1527,8 @@ test "Edge: Metropolis zero and negative temperature do not produce NaN" {
     }
     let result = @lib.metropolis(
       @lib.make_metropolis_config(150, 5, bounds, temp, 1.0),
-      f, @lib.make_rng(42.0),
+      f,
+      @lib.make_rng(42.0),
     )
     assert_true(result.evaluations <= 150)
     assert_true(result.evaluations == calls.val)
@@ -1337,21 +1559,21 @@ test "Edge: all algos budget=1 evaluate exactly once" {
   }
 }
 
-
 // ===== 第二批 5 个新算法的注册确认 =====
 
 ///|
 test "second batch of 5 new algorithms appear in registry" {
   let algos = @lib.default_algorithms()
   let names : Array[String] = []
-  for i in 0..<algos.length() { names.push(algos[i].name) }
+  for i in 0..<algos.length() {
+    names.push(algos[i].name)
+  }
   assert_true(names.contains("DDS"))
   assert_true(names.contains("First-Improvement HC"))
   assert_true(names.contains("Multi-Start LS"))
   assert_true(names.contains("Adaptive Gaussian Search"))
   assert_true(names.contains("Random Direction LS"))
 }
-
 
 // ===== DDS (Dynamically Dimensioned Search) 专项 =====
 
@@ -1365,12 +1587,17 @@ test "DDS converges on sphere with probabilistic dimension selection" {
   let config = @lib.make_dds_config(budget, dim, bounds, 1.0)
   let mut ok_count = 0
   for s in 0..<5 {
-    let result = @lib.dds(config, @lib.sphere_function, @lib.make_rng((s * 17 + 1).to_double()))
-    if result.best_value < 0.01 { ok_count = ok_count + 1 }
+    let result = @lib.dds(
+      config,
+      @lib.sphere_function,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
+    if result.best_value < 0.01 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== First-Improvement HC 专项 =====
 
@@ -1386,14 +1613,22 @@ test "First-Improvement HC on sphere: fast per-iteration acceptance" {
   let mut ok_count = 0
   for s in 0..<5 {
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
-    let result = @lib.first_improvement_hc(config, f, @lib.make_rng((s * 17 + 1).to_double()))
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let result = @lib.first_improvement_hc(
+      config,
+      f,
+      @lib.make_rng((s * 17 + 1).to_double()),
+    )
     assert_true(result.evaluations == calls.val)
-    if result.best_value < 0.1 { ok_count = ok_count + 1 }
+    if result.best_value < 0.1 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== Multi-Start Local Search 专项 =====
 
@@ -1408,7 +1643,10 @@ test "Multi-Start LS: sanity check and budget guard" {
 
   for s in 0..<3 {
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.rastrigin_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.rastrigin_function(x)
+    }
     let result = @lib.multi_start_ls(
       @lib.make_multi_start_ls_config(budget, dim, bounds, starts, 0.5),
       f,
@@ -1422,7 +1660,6 @@ test "Multi-Start LS: sanity check and budget guard" {
     }
   }
 }
-
 
 // ===== Adaptive Gaussian Search 专项 =====
 
@@ -1439,11 +1676,12 @@ test "Adaptive Gaussian Search converges on sphere with self-adaptive step" {
       @lib.sphere_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 5.0 { ok_count = ok_count + 1 }
+    if result.best_value < 5.0 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== Random Direction Line Search 专项 =====
 
@@ -1460,11 +1698,12 @@ test "Random Direction LS converges on sphere via directional search" {
       @lib.sphere_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 3.0 { ok_count = ok_count + 1 }
+    if result.best_value < 3.0 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 // ===== 新老算法交叉对比 =====
 
@@ -1483,36 +1722,48 @@ test "DDS/AGS/RLS/RW vs Random Search: all beat RS by orders on sphere" {
     let rng = @lib.make_rng((s * 23 + 7).to_double())
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      @lib.sphere_function, rng.fork(),
+      @lib.sphere_function,
+      rng.fork(),
     )
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      @lib.sphere_function, rng.fork(),
+      @lib.sphere_function,
+      rng.fork(),
     )
     let ags = @lib.adaptive_gaussian_search(
       @lib.make_ags_config(budget, dim, bounds, 1.0, 2.0, 10),
-      @lib.sphere_function, rng.fork(),
+      @lib.sphere_function,
+      rng.fork(),
     )
     let rls = @lib.rls(
       @lib.make_rls_config(budget, dim, bounds, 1.0, 0.995),
-      @lib.sphere_function, rng.fork(),
+      @lib.sphere_function,
+      rng.fork(),
     )
     let rw = @lib.random_walk(
       @lib.make_random_walk_config(budget, dim, bounds, 0.5),
-      @lib.sphere_function, rng.fork(),
+      @lib.sphere_function,
+      rng.fork(),
     )
     // 各算法至少比 RS 好（RLS/RW/DDS 100x；AGS/RW 本身方差大，用 10x）
-    if dds.best_value * 100.0 < rs.best_value { dds_wins = dds_wins + 1 }
-    if ags.best_value * 5.0 < rs.best_value { ags_wins = ags_wins + 1 }
-    if rls.best_value * 100.0 < rs.best_value { rls_wins = rls_wins + 1 }
-    if rw.best_value * 10.0 < rs.best_value { rw_wins = rw_wins + 1 }
+    if dds.best_value * 100.0 < rs.best_value {
+      dds_wins = dds_wins + 1
+    }
+    if ags.best_value * 5.0 < rs.best_value {
+      ags_wins = ags_wins + 1
+    }
+    if rls.best_value * 100.0 < rs.best_value {
+      rls_wins = rls_wins + 1
+    }
+    if rw.best_value * 10.0 < rs.best_value {
+      rw_wins = rw_wins + 1
+    }
   }
   assert_true(dds_wins >= 4)
   assert_true(ags_wins >= 3)
   assert_true(rls_wins >= 4)
   assert_true(rw_wins >= 3)
 }
-
 
 // ===== 第二批 5 个新算法高维非可分函数专项测试 =====
 //
@@ -1539,7 +1790,6 @@ test "DDS/AGS/RLS/RW vs Random Search: all beat RS by orders on sphere" {
 //     放大→跳出谷底；未改进时缩小→无法跳出 plateau）
 //   - Multi-Start 和 RDLS 表现中等偏上，稳定优于 RS
 
-
 ///|
 test "5 new algos beat Random Search on Rosenbrock d=10" {
   // Rosenbrock 相邻维度强耦合。第二批 5 个新算法除 AGS 外都应远优于 RS。
@@ -1556,36 +1806,48 @@ test "5 new algos beat Random Search on Rosenbrock d=10" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let fi = @lib.first_improvement_hc(
       @lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let ms = @lib.multi_start_ls(
       @lib.make_multi_start_ls_config(budget, dim, bounds, 5, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rd = @lib.random_direction_line_search(
       @lib.make_rdls_config(budget, dim, bounds, 1.0, 0.5, 1.0e-6),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     // 各算法阈值基于 per-seed 实测
-    if dds.best_value * 100.0 < rs.best_value { dds_wins = dds_wins + 1 }
-    if fi.best_value * 200.0 < rs.best_value { fi_wins = fi_wins + 1 }
-    if ms.best_value * 100.0 < rs.best_value { ms_wins = ms_wins + 1 }
-    if rd.best_value * 20.0 < rs.best_value { rd_wins = rd_wins + 1 }
+    if dds.best_value * 100.0 < rs.best_value {
+      dds_wins = dds_wins + 1
+    }
+    if fi.best_value * 200.0 < rs.best_value {
+      fi_wins = fi_wins + 1
+    }
+    if ms.best_value * 100.0 < rs.best_value {
+      ms_wins = ms_wins + 1
+    }
+    if rd.best_value * 20.0 < rs.best_value {
+      rd_wins = rd_wins + 1
+    }
   }
   assert_true(dds_wins >= 4)
   assert_true(fi_wins >= 4)
   assert_true(ms_wins >= 4)
-  assert_true(rd_wins >= 3)   // RDLS 有一个 outlier seed
+  assert_true(rd_wins >= 3) // RDLS 有一个 outlier seed
 }
-
 
 ///|
 test "DDS on Rosenbrock d=10 and d=20: probablistic dimension selection shines" {
@@ -1602,7 +1864,9 @@ test "DDS on Rosenbrock d=10 and d=20: probablistic dimension selection shines" 
       @lib.rosenbrock_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 15.0 { d10_ok = d10_ok + 1 }
+    if result.best_value < 15.0 {
+      d10_ok = d10_ok + 1
+    }
   }
   assert_true(d10_ok >= 4)
 
@@ -1619,11 +1883,12 @@ test "DDS on Rosenbrock d=10 and d=20: probablistic dimension selection shines" 
       @lib.rosenbrock_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value * 50.0 < rs.best_value { d20_ok = d20_ok + 1 }
+    if result.best_value * 50.0 < rs.best_value {
+      d20_ok = d20_ok + 1
+    }
   }
   assert_true(d20_ok >= 4)
 }
-
 
 ///|
 test "5 new algos converge on product-coupled Griewank d=10" {
@@ -1641,24 +1906,47 @@ test "5 new algos converge on product-coupled Griewank d=10" {
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
 
-    let dds = @lib.dds(@lib.make_dds_config(budget, dim, bounds, 50.0), f, rng.fork())
-    if dds.best_value < 0.5 { dds_ok = dds_ok + 1 }
+    let dds = @lib.dds(
+      @lib.make_dds_config(budget, dim, bounds, 50.0),
+      f,
+      rng.fork(),
+    )
+    if dds.best_value < 0.5 {
+      dds_ok = dds_ok + 1
+    }
 
-    let fi = @lib.first_improvement_hc(@lib.make_first_improvement_hc_config(budget, dim, bounds, 50.0), f, rng.fork())
-    if fi.best_value < 5.0 { fi_ok = fi_ok + 1 }
+    let fi = @lib.first_improvement_hc(
+      @lib.make_first_improvement_hc_config(budget, dim, bounds, 50.0),
+      f,
+      rng.fork(),
+    )
+    if fi.best_value < 5.0 {
+      fi_ok = fi_ok + 1
+    }
 
-    let ms = @lib.multi_start_ls(@lib.make_multi_start_ls_config(budget, dim, bounds, 5, 50.0), f, rng.fork())
-    if ms.best_value < 2.0 { ms_ok = ms_ok + 1 }
+    let ms = @lib.multi_start_ls(
+      @lib.make_multi_start_ls_config(budget, dim, bounds, 5, 50.0),
+      f,
+      rng.fork(),
+    )
+    if ms.best_value < 2.0 {
+      ms_ok = ms_ok + 1
+    }
 
-    let rd = @lib.random_direction_line_search(@lib.make_rdls_config(budget, dim, bounds, 50.0, 0.5, 1.0e-6), f, rng.fork())
-    if rd.best_value < 5.0 { rd_ok = rd_ok + 1 }
+    let rd = @lib.random_direction_line_search(
+      @lib.make_rdls_config(budget, dim, bounds, 50.0, 0.5, 1.0e-6),
+      f,
+      rng.fork(),
+    )
+    if rd.best_value < 5.0 {
+      rd_ok = rd_ok + 1
+    }
   }
   assert_true(dds_ok >= 4)
   assert_true(fi_ok >= 4)
   assert_true(ms_ok >= 4)
   assert_true(rd_ok >= 4)
 }
-
 
 ///|
 test "DDS on Ackley d=10 approaches global optimum (unique capability)" {
@@ -1673,11 +1961,12 @@ test "DDS on Ackley d=10 approaches global optimum (unique capability)" {
       @lib.ackley_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 0.01 { ok_count = ok_count + 1 }
+    if result.best_value < 0.01 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "FI-HC/DDS/MS on Rosenbrock d=20: graceful degradation and budget guard" {
@@ -1696,17 +1985,26 @@ test "FI-HC/DDS/MS on Rosenbrock d=20: graceful degradation and budget guard" {
 
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      fn(x : Array[Double]) { calls_dds.val = calls_dds.val + 1; f(x) },
+      fn(x : Array[Double]) {
+        calls_dds.val = calls_dds.val + 1
+        f(x)
+      },
       rng.fork(),
     )
     let fi = @lib.first_improvement_hc(
       @lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5),
-      fn(x : Array[Double]) { calls_fi.val = calls_fi.val + 1; f(x) },
+      fn(x : Array[Double]) {
+        calls_fi.val = calls_fi.val + 1
+        f(x)
+      },
       rng.fork(),
     )
     let ms = @lib.multi_start_ls(
       @lib.make_multi_start_ls_config(budget, dim, bounds, 5, 0.5),
-      fn(x : Array[Double]) { calls_ms.val = calls_ms.val + 1; f(x) },
+      fn(x : Array[Double]) {
+        calls_ms.val = calls_ms.val + 1
+        f(x)
+      },
       rng.fork(),
     )
 
@@ -1727,7 +2025,9 @@ test "FI-HC/DDS/MS on Rosenbrock d=20: graceful degradation and budget guard" {
     assert_true(ms.best_solution.length() == dim)
     for d in 0..<dim {
       assert_true(dds.best_solution[d].is_finite())
-      assert_true(dds.best_solution[d] >= -5.001 && dds.best_solution[d] <= 5.001)
+      assert_true(
+        dds.best_solution[d] >= -5.001 && dds.best_solution[d] <= 5.001,
+      )
       assert_true(fi.best_solution[d].is_finite())
       assert_true(fi.best_solution[d] >= -5.001 && fi.best_solution[d] <= 5.001)
       assert_true(ms.best_solution[d].is_finite())
@@ -1735,7 +2035,6 @@ test "FI-HC/DDS/MS on Rosenbrock d=20: graceful degradation and budget guard" {
     }
   }
 }
-
 
 // ===== AGS 反例专项：自适应步长在 Rosenbrock 上的系统性失败 =====
 //
@@ -1756,7 +2055,6 @@ test "FI-HC/DDS/MS on Rosenbrock d=20: graceful degradation and budget guard" {
 //   adapt_factor 扫描进一步证实：不是参数问题，是机制问题。
 //   adapt ∈ [1.2, 1.5, 2.0, 3.0, 4.0] 全部 mean > 23000，没有一个能收敛。
 
-
 ///|
 test "AGS on Rosenbrock d=10: adaptive step catastrophically fails (mean worse than Random Search)" {
   // 实测 AGS 10 seed: 326, 4302, 99, 11, 225, 859, 6892, 7561, 353, 3481 → mean≈2411
@@ -1774,15 +2072,18 @@ test "AGS on Rosenbrock d=10: adaptive step catastrophically fails (mean worse t
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let ags = @lib.adaptive_gaussian_search(
       @lib.make_ags_config(budget, dim, bounds, 1.0, 2.0, 10),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let fi = @lib.first_improvement_hc(
       @lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     ags_sum = ags_sum + ags.best_value
     rs_sum = rs_sum + rs.best_value
@@ -1797,7 +2098,6 @@ test "AGS on Rosenbrock d=10: adaptive step catastrophically fails (mean worse t
   // ② FI-HC 的均值至少比 AGS 好 500x — 同预算下，简单贪心逐维远胜自适配步长
   assert_true(fi_mean * 500.0 < ags_mean)
 }
-
 
 ///|
 test "AGS on Rosenbrock: adapt_factor cannot rescue it (mechanism problem, not parameter)" {
@@ -1828,7 +2128,6 @@ test "AGS on Rosenbrock: adapt_factor cannot rescue it (mechanism problem, not p
   }
 }
 
-
 ///|
 test "AGS variance on Rosenbrock: pathological instability (huge spread across seeds)" {
   // AGS 在 Rosenbrock 上的 per-seed 结果极不稳定：
@@ -1858,16 +2157,26 @@ test "AGS variance on Rosenbrock: pathological instability (huge spread across s
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let ags = @lib.adaptive_gaussian_search(
       @lib.make_ags_config(budget, dim, bounds, 1.0, 2.0, 10),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let fi = @lib.first_improvement_hc(
       @lib.make_first_improvement_hc_config(budget, dim, bounds, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if ags.best_value < min_ags { min_ags = ags.best_value }
-    if ags.best_value > max_ags { max_ags = ags.best_value }
-    if fi.best_value < min_fi { min_fi = fi.best_value }
-    if fi.best_value > max_fi { max_fi = fi.best_value }
+    if ags.best_value < min_ags {
+      min_ags = ags.best_value
+    }
+    if ags.best_value > max_ags {
+      max_ags = ags.best_value
+    }
+    if fi.best_value < min_fi {
+      min_fi = fi.best_value
+    }
+    if fi.best_value > max_fi {
+      max_fi = fi.best_value
+    }
   }
 
   // AGS 极差（max - min）至少 3 个数量级：好 seed ~10，坏 seed ~7000
@@ -1878,7 +2187,6 @@ test "AGS variance on Rosenbrock: pathological instability (huge spread across s
   // 注意：AGS 偶尔能蒙对一个好 seed，min_ags ≈ 11，而 min_fi ≈ 0.2
   assert_true(min_fi < min_ags)
 }
-
 
 // ===== 第三批 5 个新算法（TRR/OBS/SBCD/FDMD/ABS）专项测试 =====
 //
@@ -1902,19 +2210,19 @@ test "AGS variance on Rosenbrock: pathological instability (huge spread across s
 //     在 Rosenbrock 狭长谷底上和 AGS 一样崩溃
 //   - OBS/ABS 机制太弱，基本是 baseline 水平甚至以下
 
-
 ///|
 test "third batch of 5 new algorithms appear in registry" {
   let algos = @lib.default_algorithms()
   let names : Array[String] = []
-  for i in 0..<algos.length() { names.push(algos[i].name) }
+  for i in 0..<algos.length() {
+    names.push(algos[i].name)
+  }
   assert_true(names.contains("Trust Region Reflective"))
   assert_true(names.contains("Opposition-Based Search"))
   assert_true(names.contains("Stochastic Block CD"))
   assert_true(names.contains("FD Momentum Descent"))
   assert_true(names.contains("Adaptive Barrier Search"))
 }
-
 
 ///|
 test "TRR on Sphere: trust-region model excels on smooth convex functions" {
@@ -1928,11 +2236,12 @@ test "TRR on Sphere: trust-region model excels on smooth convex functions" {
       @lib.sphere_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 0.001 { ok_count = ok_count + 1 }
+    if result.best_value < 0.001 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "FDMD on Sphere: momentum-accelerated gradient dominates smooth convex" {
@@ -1946,11 +2255,12 @@ test "FDMD on Sphere: momentum-accelerated gradient dominates smooth convex" {
       @lib.sphere_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 0.001 { ok_count = ok_count + 1 }
+    if result.best_value < 0.001 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "SBCD: the star algorithm excels on Rosenbrock d=5" {
@@ -1972,13 +2282,16 @@ test "SBCD: the star algorithm excels on Rosenbrock d=5" {
       @lib.rosenbrock_function,
       rng.fork(),
     )
-    if sbcd.best_value < 10.0 { ok_count = ok_count + 1 }
+    if sbcd.best_value < 10.0 {
+      ok_count = ok_count + 1
+    }
     // 至少 4/5 显著优于 RS
-    assert_true(sbcd.best_value * 50.0 < rs.best_value || sbcd.best_value < 10.0)
+    assert_true(
+      sbcd.best_value * 50.0 < rs.best_value || sbcd.best_value < 10.0,
+    )
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "SBCD on Rosenbrock d=10: still dominates with random block structure" {
@@ -2000,11 +2313,12 @@ test "SBCD on Rosenbrock d=10: still dominates with random block structure" {
       @lib.rosenbrock_function,
       rng.fork(),
     )
-    if sbcd.best_value * 50.0 < rs.best_value { ok_count = ok_count + 1 }
+    if sbcd.best_value * 50.0 < rs.best_value {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "SBCD on Ackley d=5: random blocks escape deceptive local optima" {
@@ -2018,11 +2332,12 @@ test "SBCD on Ackley d=5: random blocks escape deceptive local optima" {
       @lib.ackley_function,
       @lib.make_rng((s * 17 + 1).to_double()),
     )
-    if result.best_value < 0.5 { ok_count = ok_count + 1 }
+    if result.best_value < 0.5 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "OBS and ABS: sanity check and budget guard" {
@@ -2037,22 +2352,35 @@ test "OBS and ABS: sanity check and budget guard" {
 
     // OBS
     let calls_obs = Ref(0)
-    let f_obs = fn(x : Array[Double]) { calls_obs.val = calls_obs.val + 1; @lib.sphere_function(x) }
-    let obs = @lib.opposition_based_search(@lib.make_obs_config(budget, dim, bounds, 0.25), f_obs, rng.fork())
+    let f_obs = fn(x : Array[Double]) {
+      calls_obs.val = calls_obs.val + 1
+      @lib.sphere_function(x)
+    }
+    let obs = @lib.opposition_based_search(
+      @lib.make_obs_config(budget, dim, bounds, 0.25),
+      f_obs,
+      rng.fork(),
+    )
     assert_true(obs.evaluations == calls_obs.val)
     assert_true(obs.evaluations <= budget)
     assert_true(obs.best_value.is_finite())
 
     // ABS
     let calls_abs = Ref(0)
-    let f_abs = fn(x : Array[Double]) { calls_abs.val = calls_abs.val + 1; @lib.sphere_function(x) }
-    let abs = @lib.adaptive_barrier_search(@lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5), f_abs, rng.fork())
+    let f_abs = fn(x : Array[Double]) {
+      calls_abs.val = calls_abs.val + 1
+      @lib.sphere_function(x)
+    }
+    let abs = @lib.adaptive_barrier_search(
+      @lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5),
+      f_abs,
+      rng.fork(),
+    )
     assert_true(abs.evaluations == calls_abs.val)
     assert_true(abs.evaluations <= budget)
     assert_true(abs.best_value.is_finite())
   }
 }
-
 
 ///|
 test "TRR and FDMD budget guard: gradient methods must not overshoot" {
@@ -2061,25 +2389,38 @@ test "TRR and FDMD budget guard: gradient methods must not overshoot" {
   // 之前修复过：evaluations + dim + 1 > max_evals 时提前 break
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let dim = 10
-  let small_budget = dim + 2   // 刚好够一次梯度 + 一次候选（边界测试）
+  let small_budget = dim + 2 // 刚好够一次梯度 + 一次候选（边界测试）
 
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
 
     let calls_trr = Ref(0)
-    let f_trr = fn(x : Array[Double]) { calls_trr.val = calls_trr.val + 1; @lib.sphere_function(x) }
-    let trr = @lib.trust_region_reflective(@lib.make_trr_config(small_budget, dim, bounds, 1.0, 1.0e-5), f_trr, rng.fork())
+    let f_trr = fn(x : Array[Double]) {
+      calls_trr.val = calls_trr.val + 1
+      @lib.sphere_function(x)
+    }
+    let trr = @lib.trust_region_reflective(
+      @lib.make_trr_config(small_budget, dim, bounds, 1.0, 1.0e-5),
+      f_trr,
+      rng.fork(),
+    )
     assert_true(trr.evaluations <= small_budget)
     assert_true(trr.evaluations == calls_trr.val)
 
     let calls_fdmd = Ref(0)
-    let f_fdmd = fn(x : Array[Double]) { calls_fdmd.val = calls_fdmd.val + 1; @lib.sphere_function(x) }
-    let fdmd = @lib.finite_difference_momentum(@lib.make_fdmd_config(small_budget, dim, bounds, 0.1, 0.9, 1.0e-4), f_fdmd, rng.fork())
+    let f_fdmd = fn(x : Array[Double]) {
+      calls_fdmd.val = calls_fdmd.val + 1
+      @lib.sphere_function(x)
+    }
+    let fdmd = @lib.finite_difference_momentum(
+      @lib.make_fdmd_config(small_budget, dim, bounds, 0.1, 0.9, 1.0e-4),
+      f_fdmd,
+      rng.fork(),
+    )
     assert_true(fdmd.evaluations <= small_budget)
     assert_true(fdmd.evaluations == calls_fdmd.val)
   }
 }
-
 
 // ===== 第三批 5 个新算法高维非可分函数专项测试 =====
 //
@@ -2123,7 +2464,6 @@ test "TRR and FDMD budget guard: gradient methods must not overshoot" {
 //   ③ TRR/FDMD 在 Rosenbrock 上的系统性失败（反例）
 //   ④ SBCD 在 Griewank 上的失败（反例，互补认知）
 
-
 ///|
 test "SBCD on Rosenbrock d=10: block structure dominates all gradient methods" {
   // 探针 mean=1.62，vs CD=0.85 vs DDS=5.36 vs RS=1885
@@ -2140,26 +2480,34 @@ test "SBCD on Rosenbrock d=10: block structure dominates all gradient methods" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let sbcd = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(budget, dim, bounds, 2, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
 
-    if sbcd.best_value < 10.0 { sbcd_ok = sbcd_ok + 1 }
-    if sbcd.best_value < dds.best_value * 3.0 { sbcd_beats_dds = sbcd_beats_dds + 1 }
-    if sbcd.best_value * 100.0 < rs.best_value { sbcd_beats_rs = sbcd_beats_rs + 1 }
+    if sbcd.best_value < 10.0 {
+      sbcd_ok = sbcd_ok + 1
+    }
+    if sbcd.best_value < dds.best_value * 3.0 {
+      sbcd_beats_dds = sbcd_beats_dds + 1
+    }
+    if sbcd.best_value * 100.0 < rs.best_value {
+      sbcd_beats_rs = sbcd_beats_rs + 1
+    }
   }
   assert_true(sbcd_ok >= 4)
-  assert_true(sbcd_beats_dds >= 3)    // SBCD 比 DDS 稳
-  assert_true(sbcd_beats_rs >= 4)     // 比 RS 好两个数量级
+  assert_true(sbcd_beats_dds >= 3) // SBCD 比 DDS 稳
+  assert_true(sbcd_beats_rs >= 4) // 比 RS 好两个数量级
 }
-
 
 ///|
 test "SBCD on Rosenbrock d=20: random block structure scales gracefully" {
@@ -2176,15 +2524,21 @@ test "SBCD on Rosenbrock d=20: random block structure scales gracefully" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let sbcd = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(budget, dim, bounds, 2, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
 
-    if sbcd.best_value < 10.0 { ok_count = ok_count + 1 }
-    if sbcd.best_value < dds.best_value * 5.0 { beats_dds = beats_dds + 1 }
+    if sbcd.best_value < 10.0 {
+      ok_count = ok_count + 1
+    }
+    if sbcd.best_value < dds.best_value * 5.0 {
+      beats_dds = beats_dds + 1
+    }
 
     // 硬约束：不超预算 + 计数一致 + 解在 bounds 内
     assert_true(sbcd.evaluations <= budget)
@@ -2194,7 +2548,6 @@ test "SBCD on Rosenbrock d=20: random block structure scales gracefully" {
   assert_true(ok_count >= 4)
   assert_true(beats_dds >= 4)
 }
-
 
 ///|
 test "SBCD on Ackley d=10: near-machine-precision convergence" {
@@ -2209,11 +2562,12 @@ test "SBCD on Ackley d=10: near-machine-precision convergence" {
       @lib.make_rng((s * 17 + 1).to_double()),
     )
     // 阈值 0.5（实测 4/5 seed 在 1e-8 量级，一个 seed 例外）
-    if result.best_value < 0.5 { ok_count = ok_count + 1 }
+    if result.best_value < 0.5 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
-
 
 ///|
 test "TRR and FDMD on Rosenbrock: systematic failure (gradient methods hit plateau wall)" {
@@ -2237,22 +2591,30 @@ test "TRR and FDMD on Rosenbrock: systematic failure (gradient methods hit plate
   let mut rs_sum = 0.0
   for s in 0..<10 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
-    trr_sum = trr_sum + @lib.trust_region_reflective(
-      @lib.make_trr_config(budget, dim, bounds, 1.0, 1.0e-5),
-      f, rng.fork(),
-    ).best_value
-    fdmd_sum = fdmd_sum + @lib.finite_difference_momentum(
-      @lib.make_fdmd_config(budget, dim, bounds, 0.1, 0.9, 1.0e-4),
-      f, rng.fork(),
-    ).best_value
-    sbcd_sum = sbcd_sum + @lib.stochastic_block_cd(
-      @lib.make_sbcd_config(budget, dim, bounds, 2, 1.0, 0.5),
-      f, rng.fork(),
-    ).best_value
-    rs_sum = rs_sum + @lib.random_search(
-      @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
-    ).best_value
+    trr_sum = trr_sum +
+      @lib.trust_region_reflective(
+        @lib.make_trr_config(budget, dim, bounds, 1.0, 1.0e-5),
+        f,
+        rng.fork(),
+      ).best_value
+    fdmd_sum = fdmd_sum +
+      @lib.finite_difference_momentum(
+        @lib.make_fdmd_config(budget, dim, bounds, 0.1, 0.9, 1.0e-4),
+        f,
+        rng.fork(),
+      ).best_value
+    sbcd_sum = sbcd_sum +
+      @lib.stochastic_block_cd(
+        @lib.make_sbcd_config(budget, dim, bounds, 2, 1.0, 0.5),
+        f,
+        rng.fork(),
+      ).best_value
+    rs_sum = rs_sum +
+      @lib.random_search(
+        @lib.make_random_search_config(budget, dim, bounds),
+        f,
+        rng.fork(),
+      ).best_value
   }
   let trr_mean = trr_sum / 10.0
   let fdmd_mean = fdmd_sum / 10.0
@@ -2266,7 +2628,6 @@ test "TRR and FDMD on Rosenbrock: systematic failure (gradient methods hit plate
   assert_true(trr_mean > rs_mean)
   assert_true(fdmd_mean > rs_mean)
 }
-
 
 ///|
 test "Griewank d=10: SBCD fails where TRR excels — block structure vs global coupling" {
@@ -2288,26 +2649,32 @@ test "Griewank d=10: SBCD fails where TRR excels — block structure vs global c
   let mut rs_sum = 0.0
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
-    sbcd_sum = sbcd_sum + @lib.stochastic_block_cd(
-      @lib.make_sbcd_config(budget, dim, bounds, 2, 50.0, 0.5),
-      f, rng.fork(),
-    ).best_value
-    trr_sum = trr_sum + @lib.trust_region_reflective(
-      @lib.make_trr_config(budget, dim, bounds, 50.0, 1.0e-3),
-      f, rng.fork(),
-    ).best_value
-    fdmd_sum = fdmd_sum + @lib.finite_difference_momentum(
-      @lib.make_fdmd_config(budget, dim, bounds, 5.0, 0.9, 1.0e-3),
-      f, rng.fork(),
-    ).best_value
-    dds_sum = dds_sum + @lib.dds(
-      @lib.make_dds_config(budget, dim, bounds, 50.0),
-      f, rng.fork(),
-    ).best_value
-    rs_sum = rs_sum + @lib.random_search(
-      @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
-    ).best_value
+    sbcd_sum = sbcd_sum +
+      @lib.stochastic_block_cd(
+        @lib.make_sbcd_config(budget, dim, bounds, 2, 50.0, 0.5),
+        f,
+        rng.fork(),
+      ).best_value
+    trr_sum = trr_sum +
+      @lib.trust_region_reflective(
+        @lib.make_trr_config(budget, dim, bounds, 50.0, 1.0e-3),
+        f,
+        rng.fork(),
+      ).best_value
+    fdmd_sum = fdmd_sum +
+      @lib.finite_difference_momentum(
+        @lib.make_fdmd_config(budget, dim, bounds, 5.0, 0.9, 1.0e-3),
+        f,
+        rng.fork(),
+      ).best_value
+    dds_sum = dds_sum +
+      @lib.dds(@lib.make_dds_config(budget, dim, bounds, 50.0), f, rng.fork()).best_value
+    rs_sum = rs_sum +
+      @lib.random_search(
+        @lib.make_random_search_config(budget, dim, bounds),
+        f,
+        rng.fork(),
+      ).best_value
   }
   let sbcd_mean = sbcd_sum / 5.0
   let trr_mean = trr_sum / 5.0
@@ -2329,7 +2696,6 @@ test "Griewank d=10: SBCD fails where TRR excels — block structure vs global c
   assert_true(dds_mean < sbcd_mean)
 }
 
-
 ///|
 test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
   // 综合压力测试：在 Rosenbrock/Griewank/Ackley 三个高维非可分函数上，
@@ -2342,10 +2708,14 @@ test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.rosenbrock_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.rosenbrock_function(x)
+    }
     let result = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(20000, dim, bounds5, 2, 1.0, 0.5),
-      f, rng,
+      f,
+      rng,
     )
     assert_true(result.evaluations == calls.val)
     assert_true(result.evaluations <= 20000)
@@ -2357,10 +2727,14 @@ test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.griewank_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.griewank_function(x)
+    }
     let result = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(20000, dim, bounds600, 2, 50.0, 0.5),
-      f, rng,
+      f,
+      rng,
     )
     assert_true(result.evaluations == calls.val)
     assert_true(result.evaluations <= 20000)
@@ -2372,10 +2746,14 @@ test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.ackley_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.ackley_function(x)
+    }
     let result = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(20000, dim, bounds5, 2, 1.0, 0.5),
-      f, rng,
+      f,
+      rng,
     )
     assert_true(result.evaluations == calls.val)
     assert_true(result.evaluations <= 20000)
@@ -2383,7 +2761,6 @@ test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
     assert_true(result.best_solution.length() == dim)
   }
 }
-
 
 // ===== 第三批 5 个新算法：拓展高维专项测试 =====
 //
@@ -2411,7 +2788,6 @@ test "SBCD stress test: 3 functions × budget guard × eval count consistency" {
 //   Ackley:     OBS=8.6   ABS=10.3  RS=5.5
 //   OBS 的镜像机制和 ABS 的 barrier 机制在当前实现中完全无效
 
-
 ///|
 test "SBCD on Rosenbrock d=30: graceful scaling to extreme dimension" {
   // d=30 极端高维测试：Rosenbrock 耦合链 f(x) = Σ (1-x[i])² + 100·(x[i+1]-x[i]²)²
@@ -2429,30 +2805,38 @@ test "SBCD on Rosenbrock d=30: graceful scaling to extreme dimension" {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let sbcd = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(budget, dim, bounds, 2, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 1.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let cd = @lib.coordinate_descent(
       @lib.make_coordinate_descent_config(budget, dim, bounds, 1.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
 
-    if sbcd.best_value < 10.0 { sbcd_ok = sbcd_ok + 1 }
-    if sbcd.best_value < dds.best_value { sbcd_beats_dds = sbcd_beats_dds + 1 }
-    if sbcd.best_value < cd.best_value { sbcd_beats_cd = sbcd_beats_cd + 1 }
+    if sbcd.best_value < 10.0 {
+      sbcd_ok = sbcd_ok + 1
+    }
+    if sbcd.best_value < dds.best_value {
+      sbcd_beats_dds = sbcd_beats_dds + 1
+    }
+    if sbcd.best_value < cd.best_value {
+      sbcd_beats_cd = sbcd_beats_cd + 1
+    }
 
     // 硬约束
     assert_true(sbcd.evaluations <= budget)
     assert_true(sbcd.best_value.is_finite())
   }
   assert_true(sbcd_ok >= 4)
-  assert_true(sbcd_beats_dds >= 4)   // SBCD 比 DDS 稳
+  assert_true(sbcd_beats_dds >= 4) // SBCD 比 DDS 稳
   // SBCD vs CD 接近，不一定能赢
 }
-
 
 ///|
 test "TRR on Griewank d=20: consistently excellent on product-coupled functions" {
@@ -2466,38 +2850,46 @@ test "TRR on Griewank d=20: consistently excellent on product-coupled functions"
 
   let mut trr_ok = 0
   let mut trr_beats_rs = 0
-  let mut sbcd_bimodal = 0    // SBCD 的失败次数
+  let mut sbcd_bimodal = 0 // SBCD 的失败次数
   for s in 0..<5 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let trr = @lib.trust_region_reflective(
       @lib.make_trr_config(budget, dim, bounds, 50.0, 1.0e-3),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let sbcd = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(budget, dim, bounds, 2, 50.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let rs = @lib.random_search(
       @lib.make_random_search_config(budget, dim, bounds),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
 
     // TRR 全部 seed 都能收敛
-    if trr.best_value < 1.0 { trr_ok = trr_ok + 1 }
-    if trr.best_value * 100.0 < rs.best_value { trr_beats_rs = trr_beats_rs + 1 }
+    if trr.best_value < 1.0 {
+      trr_ok = trr_ok + 1
+    }
+    if trr.best_value * 100.0 < rs.best_value {
+      trr_beats_rs = trr_beats_rs + 1
+    }
 
     // SBCD 呈现双峰：好 seed < 0.1，坏 seed > 100
-    if sbcd.best_value > 100.0 { sbcd_bimodal = sbcd_bimodal + 1 }
+    if sbcd.best_value > 100.0 {
+      sbcd_bimodal = sbcd_bimodal + 1
+    }
 
     // 硬约束
     assert_true(trr.evaluations <= budget)
     assert_true(sbcd.evaluations <= budget)
   }
-  assert_true(trr_ok == 5)           // TRR 100% 种子都好
-  assert_true(trr_beats_rs == 5)     // 100% 种子赢 RS
-  assert_true(sbcd_bimodal >= 1)     // SBCD 至少 1/5 种子灾难性失败（修复预算守卫后改善，但仍有双峰）
+  assert_true(trr_ok == 5) // TRR 100% 种子都好
+  assert_true(trr_beats_rs == 5) // 100% 种子赢 RS
+  assert_true(sbcd_bimodal >= 1) // SBCD 至少 1/5 种子灾难性失败（修复预算守卫后改善，但仍有双峰）
 }
-
 
 ///|
 test "OBS and ABS: systematically worse than Random Search on all benchmark functions" {
@@ -2528,18 +2920,24 @@ test "OBS and ABS: systematically worse than Random Search on all benchmark func
     let mut rs_sum = 0.0
     for s in 0..<5 {
       let rng = @lib.make_rng((s * 17 + 1).to_double())
-      obs_sum = obs_sum + @lib.opposition_based_search(
-        @lib.make_obs_config(budget, dim, bounds, 0.25),
-        f, rng.fork(),
-      ).best_value
-      abs_sum = abs_sum + @lib.adaptive_barrier_search(
-        @lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5),
-        f, rng.fork(),
-      ).best_value
-      rs_sum = rs_sum + @lib.random_search(
-        @lib.make_random_search_config(budget, dim, bounds),
-        f, rng.fork(),
-      ).best_value
+      obs_sum = obs_sum +
+        @lib.opposition_based_search(
+          @lib.make_obs_config(budget, dim, bounds, 0.25),
+          f,
+          rng.fork(),
+        ).best_value
+      abs_sum = abs_sum +
+        @lib.adaptive_barrier_search(
+          @lib.make_abs_config(budget, dim, bounds, 1.0, 0.5, 2.0, 0.5),
+          f,
+          rng.fork(),
+        ).best_value
+      rs_sum = rs_sum +
+        @lib.random_search(
+          @lib.make_random_search_config(budget, dim, bounds),
+          f,
+          rng.fork(),
+        ).best_value
     }
     let obs_mean = obs_sum / 5.0
     let abs_mean = abs_sum / 5.0
@@ -2550,7 +2948,6 @@ test "OBS and ABS: systematically worse than Random Search on all benchmark func
     assert_true(abs_mean > rs_mean)
   }
 }
-
 
 ///|
 test "Griewank d=20: SBCD bimodal behavior and why DDS is more robust on global coupling" {
@@ -2574,15 +2971,23 @@ test "Griewank d=20: SBCD bimodal behavior and why DDS is more robust on global 
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let dds = @lib.dds(
       @lib.make_dds_config(budget, dim, bounds, 50.0),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
     let sbcd = @lib.stochastic_block_cd(
       @lib.make_sbcd_config(budget, dim, bounds, 2, 50.0, 0.5),
-      f, rng.fork(),
+      f,
+      rng.fork(),
     )
-    if dds.best_value < 1.0 { dds_ok = dds_ok + 1 }
-    if sbcd.best_value < 1.0 { sbcd_ok = sbcd_ok + 1 }
-    if sbcd.best_value > 100.0 { sbcd_fail = sbcd_fail + 1 }
+    if dds.best_value < 1.0 {
+      dds_ok = dds_ok + 1
+    }
+    if sbcd.best_value < 1.0 {
+      sbcd_ok = sbcd_ok + 1
+    }
+    if sbcd.best_value > 100.0 {
+      sbcd_fail = sbcd_fail + 1
+    }
   }
   // DDS 100% 稳定
   assert_true(dds_ok == 5)
@@ -2590,7 +2995,6 @@ test "Griewank d=20: SBCD bimodal behavior and why DDS is more robust on global 
   assert_true(sbcd_ok >= 3)
   assert_true(sbcd_fail >= 1)
 }
-
 
 // ===== 第四批：Random Embedding Descent (RED) 专项测试 =====
 //
@@ -2616,20 +3020,22 @@ test "Griewank d=20: SBCD bimodal behavior and why DDS is more robust on global 
 //   - 对 Rastrigin/Griewank：投影后的局部结构仍保留全局最小值
 //   - 对 Rosenbrock：耦合 x[i+1]-x[i]² 在投影后被"拉平"，但仍能收敛
 
-
 // Layer 1: 注册确认
+
 ///|
 test "RED: registered in benchmark default_algorithms" {
   let entries = @lib.default_algorithms()
   let mut found = false
   for i in 0..<entries.length() {
-    if entries[i].name == "Random Embedding Descent" { found = true }
+    if entries[i].name == "Random Embedding Descent" {
+      found = true
+    }
   }
   assert_true(found)
 }
 
-
 // Layer 3: 核心收敛质量 — Sphere (RED 赢 CD 至少 3 个数量级!)
+
 ///|
 test "RED beats CD on Sphere d=30 by 3+ orders of magnitude (subspace advantage)" {
   // 多 target 探针确认（native debug/release、wasm-gc release、js release）：
@@ -2666,17 +3072,21 @@ test "RED beats CD on Sphere d=30 by 3+ orders of magnitude (subspace advantage)
     )
 
     // RED 自身收敛质量：远优于 CD 的 1e-23 水平
-    if red.best_value < 1.0e-10 { red_ok = red_ok + 1 }
+    if red.best_value < 1.0e-10 {
+      red_ok = red_ok + 1
+    }
     // RED 比 CD 好至少 3 个数量级（target-robust 条件，见上面的说明）
-    if red.best_value < cd.best_value * 1.0e-3 { red_beats_cd = red_beats_cd + 1 }
+    if red.best_value < cd.best_value * 1.0e-3 {
+      red_beats_cd = red_beats_cd + 1
+    }
   }
   assert_true(red_ok >= 4)
   // 所有 target/seed 全赢（探针 5/5）
   assert_true(red_beats_cd >= 5)
 }
 
-
 // Layer 3 续: Ackley (RED 赢 CD 2 个数量级)
+
 ///|
 test "RED near-machine-precision on Ackley d=30" {
   // 探针: RED=1.1e-14 vs CD=2.1e-12
@@ -2694,13 +3104,15 @@ test "RED near-machine-precision on Ackley d=30" {
       rng.fork(),
     )
     // 阈值 1e-8 — RED 通常到 1e-14
-    if result.best_value < 1.0e-8 { ok_count = ok_count + 1 }
+    if result.best_value < 1.0e-8 {
+      ok_count = ok_count + 1
+    }
   }
   assert_true(ok_count >= 4)
 }
 
-
 // Layer 3 续: Griewank 所有维度完美收敛
+
 ///|
 test "RED perfect on Griewank all dims incl large search domain" {
   // Griewank [-600,600] d=5~30 全部 mean=0.0
@@ -2712,7 +3124,7 @@ test "RED perfect on Griewank all dims incl large search domain" {
 
   for di in 0..<dims.length() {
     let d = dims[di]
-    let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
+    let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
     let budget = d * 2000
 
     for bi in 0..<bounds_list.length() {
@@ -2726,15 +3138,17 @@ test "RED perfect on Griewank all dims incl large search domain" {
           rng.fork(),
         )
         // Griewank 最小值 = 0，RED 经常精确到 1e-16
-        if red.best_value < 0.1 { ok = ok + 1 }
+        if red.best_value < 0.1 {
+          ok = ok + 1
+        }
       }
       assert_true(ok >= 2)
     }
   }
 }
 
-
 // Layer 3 续: Rosenbrock 反例 — 降维损失部分耦合信息
+
 ///|
 test "RED on Rosenbrock d=30: still beats DDS but not CD" {
   // Rosenbrock 的耦合 x[i+1] ≈ x[i]² 在投影后被"混合"了
@@ -2765,15 +3179,19 @@ test "RED on Rosenbrock d=30: still beats DDS but not CD" {
       rng.fork(),
     )
 
-    if red.best_value < dds.best_value { red_beats_dds = red_beats_dds + 1 }
-    if red.best_value * 100.0 < rs.best_value { red_beats_rs = red_beats_rs + 1 }
+    if red.best_value < dds.best_value {
+      red_beats_dds = red_beats_dds + 1
+    }
+    if red.best_value * 100.0 < rs.best_value {
+      red_beats_rs = red_beats_rs + 1
+    }
   }
-  assert_true(red_beats_dds >= 1)   // 至少赢 1 次（DDS 在高维波动大）
-  assert_true(red_beats_rs >= 4)    // 比 RS 好两个数量级，稳定
+  assert_true(red_beats_dds >= 1) // 至少赢 1 次（DDS 在高维波动大）
+  assert_true(red_beats_rs >= 4) // 比 RS 好两个数量级，稳定
 }
 
-
 // Layer 4: 硬约束验证（预算 + 计数 + bounds）
+
 ///|
 test "RED hard constraints: eval count, budget, bounds" {
   let dim = 10
@@ -2788,10 +3206,14 @@ test "RED hard constraints: eval count, budget, bounds" {
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
     let red = @lib.random_embedding_descent(
       @lib.make_red_config(budget, dim, bounds, k, 1.0, 0.5),
-      f, rng,
+      f,
+      rng,
     )
     assert_true(red.evaluations == calls.val)
     assert_true(red.evaluations <= budget)
@@ -2827,26 +3249,28 @@ test "RED hard constraints: eval count, budget, bounds" {
     @lib.sphere_function,
     test_rng,
   )
-  assert_true(k0.evaluations > 0)   // 至少入口 1 次
+  assert_true(k0.evaluations > 0) // 至少入口 1 次
   assert_true(k0.best_value.is_finite())
 }
-
 
 // ===== WDA (Weighted Direction Aggregation) — 第四批新算法 =====
 
 // Layer 1: 注册确认
+
 ///|
 test "WDA: registered in benchmark default_algorithms" {
   let entries = @lib.default_algorithms()
   let mut found = false
   for i in 0..<entries.length() {
-    if entries[i].name == "Weighted Direction Aggregation" { found = true }
+    if entries[i].name == "Weighted Direction Aggregation" {
+      found = true
+    }
   }
   assert_true(found)
 }
 
-
 // Layer 3: 核心收敛质量 — Griewank 上 WDA 和 DDS 持平 (WDA=0.058 vs DDS=0.058 at d=30)
+
 ///|
 test "WDA beats DDS on Griewank d=5-10, ties at d=30" {
   // 探针: Griewank d=5 WDA=0.011 DDS=0.18, d=10 WDA=0.003 DDS=0.23, d=30 基本持平
@@ -2856,7 +3280,7 @@ test "WDA beats DDS on Griewank d=5-10, ties at d=30" {
   for di in 0..<dims.length() {
     let d = dims[di]
     let budget = d * 2000
-    let k = if d >= 8 { 5 } else { if d >= 4 { 3 } else { d } }
+    let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
 
     let mut wda_beats_dds = 0
     for s in 0..<5 {
@@ -2871,18 +3295,20 @@ test "WDA beats DDS on Griewank d=5-10, ties at d=30" {
         @lib.griewank_function,
         rng.fork(),
       )
-      if wda.best_value < dds.best_value { wda_beats_dds = wda_beats_dds + 1 }
+      if wda.best_value < dds.best_value {
+        wda_beats_dds = wda_beats_dds + 1
+      }
     }
     if d <= 10 {
-      assert_true(wda_beats_dds >= 4)   // d=5/10 WDA 显著优于 DDS
+      assert_true(wda_beats_dds >= 4) // d=5/10 WDA 显著优于 DDS
     } else {
-      assert_true(wda_beats_dds >= 2)   // d=30 持平或略好
+      assert_true(wda_beats_dds >= 2) // d=30 持平或略好
     }
   }
 }
 
-
 // Layer 3 续: 平滑函数 WDA 远赢 RS (Sphere=1/700, Rosenbrock=1/551)
+
 ///|
 test "WDA strongly beats Random Search on smooth convex/valley functions" {
   // Sph mean 0.063 vs RS 45.7 (×725), Ros mean 45.9 vs RS 25342 (×552)
@@ -2891,7 +3317,10 @@ test "WDA strongly beats Random Search on smooth convex/valley functions" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
   let k = if dim >= 8 { 5 } else { dim }
 
-  let smooth = [(@lib.sphere_function, "Sph"), (@lib.rosenbrock_function, "Ros")]
+  let smooth = [
+    (@lib.sphere_function, "Sph"),
+    (@lib.rosenbrock_function, "Ros"),
+  ]
   for si in 0..<smooth.length() {
     let (f, _fname) = smooth[si]
     let mut ok = 0
@@ -2899,20 +3328,24 @@ test "WDA strongly beats Random Search on smooth convex/valley functions" {
       let rng = @lib.make_rng((s * 17 + 1).to_double())
       let wda = @lib.weighted_direction_aggregation(
         @lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5),
-        f, rng.fork(),
+        f,
+        rng.fork(),
       )
       let rs = @lib.random_search(
         @lib.make_random_search_config(budget, dim, bounds),
-        f, rng.fork(),
+        f,
+        rng.fork(),
       )
-      if wda.best_value * 100.0 < rs.best_value { ok = ok + 1 }
+      if wda.best_value * 100.0 < rs.best_value {
+        ok = ok + 1
+      }
     }
-    assert_true(ok >= 4)   // 平滑函数 WDA 稳定赢 RS 100 倍+
+    assert_true(ok >= 4) // 平滑函数 WDA 稳定赢 RS 100 倍+
   }
 }
 
-
 // Layer 5: 反例 — WDA 在多峰欺骗函数上只比 RS 好一点
+
 ///|
 test "WDA marginal advantage over RS on multimodal Ackley/Rastrigin" {
   // Ackley mean 6.48 vs RS 6.99 (×1.08), Rastrigin 113 vs 188 (×1.66)
@@ -2930,20 +3363,24 @@ test "WDA marginal advantage over RS on multimodal Ackley/Rastrigin" {
       let rng = @lib.make_rng((s * 17 + 1).to_double())
       let wda = @lib.weighted_direction_aggregation(
         @lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5),
-        f, rng.fork(),
+        f,
+        rng.fork(),
       )
       let rs = @lib.random_search(
         @lib.make_random_search_config(budget, dim, bounds),
-        f, rng.fork(),
+        f,
+        rng.fork(),
       )
-      if wda.best_value < rs.best_value { ok = ok + 1 }   // 只要求"赢"就行
+      if wda.best_value < rs.best_value {
+        ok = ok + 1
+      } // 只要求"赢"就行
     }
-    assert_true(ok >= 3)   // 允许 2 个 seed 波动
+    assert_true(ok >= 3) // 允许 2 个 seed 波动
   }
 }
 
-
 // Layer 5: 反例 — WDA 在 Sphere 上远不如 CD/RED (揭示算法边界)
+
 ///|
 test "WDA is outperformed by CD/RED on Sphere (structure matters)" {
   // 探针: Sphere d=30 WDA=0.276 vs CD=8.7e-24 vs RED=6.8e-33
@@ -2972,15 +3409,19 @@ test "WDA is outperformed by CD/RED on Sphere (structure matters)" {
       @lib.sphere_function,
       rng.fork(),
     )
-    if cd.best_value * 1000.0 < wda.best_value { cd_beats_wda = cd_beats_wda + 1 }
-    if red.best_value * 1000.0 < wda.best_value { red_beats_wda = red_beats_wda + 1 }
+    if cd.best_value * 1000.0 < wda.best_value {
+      cd_beats_wda = cd_beats_wda + 1
+    }
+    if red.best_value * 1000.0 < wda.best_value {
+      red_beats_wda = red_beats_wda + 1
+    }
   }
-  assert_true(cd_beats_wda >= 4)   // CD 全面赢 WDA
-  assert_true(red_beats_wda >= 4)  // RED 全面赢 WDA
+  assert_true(cd_beats_wda >= 4) // CD 全面赢 WDA
+  assert_true(red_beats_wda >= 4) // RED 全面赢 WDA
 }
 
-
 // Layer 4: 硬约束验证
+
 ///|
 test "WDA hard constraints: eval count, budget, bounds" {
   let dim = 10
@@ -2993,10 +3434,14 @@ test "WDA hard constraints: eval count, budget, bounds" {
   for s in 0..<3 {
     let rng = @lib.make_rng((s * 17 + 1).to_double())
     let calls = Ref(0)
-    let f = fn(x : Array[Double]) { calls.val = calls.val + 1; @lib.sphere_function(x) }
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
     let wda = @lib.weighted_direction_aggregation(
       @lib.make_wda_config(budget, dim, bounds, k, 0.01, 1.0, 0.5),
-      f, rng,
+      f,
+      rng,
     )
     assert_true(wda.evaluations == calls.val)
     assert_true(wda.evaluations <= budget)
@@ -3035,10 +3480,10 @@ test "WDA hard constraints: eval count, budget, bounds" {
   assert_true(k0.best_value.is_finite())
 }
 
-
 // ===== SHCD (Success-History Coordinate Descent) =====
 
 // L1: 注册、registry parity 与同 seed 确定性。
+
 ///|
 test "SHCD: registry defaults match direct call and runs are deterministic" {
   let entries = @lib.default_algorithms()
@@ -3082,6 +3527,7 @@ test "SHCD: registry defaults match direct call and runs are deterministic" {
 }
 
 // L5: 最终参数在 Sphere 上稳定优于 CD 约 4-5 个数量级。
+
 ///|
 test "SHCD strongly beats CD on Sphere d=10-30" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
@@ -3111,6 +3557,7 @@ test "SHCD strongly beats CD on Sphere d=10-30" {
 }
 
 // L5: 低预算优于通用强基线；大搜索域 Griewank 上稳定优于 DDS。
+
 ///|
 test "SHCD wins low-budget Sphere and large-domain Griewank vs DDS" {
   let low_bounds = @lib.make_bounds(-5.0, 5.0)
@@ -3170,6 +3617,7 @@ test "SHCD wins low-budget Sphere and large-domain Griewank vs DDS" {
 }
 
 // L6: 成功历史选择不能解决强多峰欺骗；这是适用边界而非 bug。
+
 ///|
 test "SHCD is outperformed by DDS/CD on Ackley and Rastrigin" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
@@ -3230,6 +3678,7 @@ test "SHCD is outperformed by DDS/CD on Ackley and Rastrigin" {
 }
 
 // L3: 多预算 × 多维度核对真实调用数、计数、有限性与 bounds。
+
 ///|
 test "SHCD hard constraint matrix across budgets and dimensions" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
@@ -3298,6 +3747,7 @@ test "SHCD hard constraint matrix across budgets and dimensions" {
 }
 
 // L4: 正/反向试探、重启、非法参数兜底和高维压力均须有界终止。
+
 ///|
 test "SHCD branch coverage: reverse probes, restarts, invalid params, d=100" {
   let bounds = @lib.make_bounds(-5.0, 5.0)
@@ -3378,9 +3828,9 @@ test "SHCD branch coverage: reverse probes, restarts, invalid params, d=100" {
   assert_eq(stress.best_solution.length(), 100)
 }
 
-
 // ===== DG2 / COS / SKF / PFO basic tests (from origin/test) =====
 
+///|
 test "DG2 finds good solution on sphere" {
   let config = @lib.make_dg2_config(500, 3, @lib.make_bounds(-5.0, 5.0), 25)
   let rng = @lib.make_rng(42.0)

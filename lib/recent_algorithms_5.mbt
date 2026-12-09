@@ -4300,7 +4300,11 @@ pub fn lshade_algorithm(
   let np_min = 4
 
   let np_init = min_int(
-    if config.population_size < np_min { np_min } else { config.population_size },
+    if config.population_size < np_min {
+      np_min
+    } else {
+      config.population_size
+    },
     max_evals,
   )
 

@@ -382,4 +382,3 @@ test "sin_approx basic values" {
   let sin_pi = @lib.sin_approx(@lib.PI)
   assert_true(@lib.abs_val(sin_pi) < 0.01)
 }
-

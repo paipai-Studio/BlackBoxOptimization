@@ -2307,7 +2307,10 @@ pub fn water_cycle_algorithm(
         let sol = random_solution(dim, bounds, current_rng)
         let v = evaluate(f, sol)
         evaluations = evaluations + 1
-        if v < best_val { best_val = v; best_pos = sol }
+        if v < best_val {
+          best_val = v
+          best_pos = sol
+        }
       }
       return OptimizationResult::{
         best_solution: best_pos,

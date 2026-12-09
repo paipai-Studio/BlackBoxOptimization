@@ -116,13 +116,19 @@ pub fn cooperative_coevolution(
   let grp_best_j : Array[Int32] = []
   let mut init_done = false
   for gi in 0..<group_cnt {
-    if evaluations >= max_evals { init_done = true; break }
+    if evaluations >= max_evals {
+      init_done = true
+      break
+    }
     let g = group_dims[gi]
     let gsize = g.length()
     let pop : Array[Array[Double]] = []
     let fits : Array[Double] = []
     for _j in 0..<sub_pop {
-      if evaluations >= max_evals { init_done = true; break }
+      if evaluations >= max_evals {
+        init_done = true
+        break
+      }
       let ind : Array[Double] = []
       for dd in 0..<gsize {
         let nv = bounds.min + RNG::next(current_rng) * span
@@ -141,7 +147,10 @@ pub fn cooperative_coevolution(
         }
       }
     }
-    if fits.length() == 0 { init_done = true; break }
+    if fits.length() == 0 {
+      init_done = true
+      break
+    }
     let mut bf = fits[0]
     let mut bj = 0
     for j in 0..<fits.length() {
@@ -5356,6 +5365,8 @@ pub fn differential_grouping_decomposition(
 }
 
 // ===== COS (Chaos Optimization Search) =====
+
+///|
 pub struct CosConfig {
   max_evaluations : Int32
   dimension : Int32
@@ -5453,7 +5464,11 @@ pub fn chaos_optimization_search(
     config.population_size
   }
   let pop_size = if pop_size_raw > max_evals {
-    if max_evals > 0 { max_evals } else { 1 }
+    if max_evals > 0 {
+      max_evals
+    } else {
+      1
+    }
   } else {
     pop_size_raw
   }
@@ -5627,7 +5642,11 @@ pub fn simulated_kalman_filter_optimization(
     config.population_size
   }
   let pop_size = if pop_size_raw > max_evals {
-    if max_evals > 0 { max_evals } else { 1 }
+    if max_evals > 0 {
+      max_evals
+    } else {
+      1
+    }
   } else {
     pop_size_raw
   }
@@ -5640,7 +5659,9 @@ pub fn simulated_kalman_filter_optimization(
   let mut best_pos : Array[Double] = []
   let mut best_val = 1.0e300
   for _i in 0..<pop_size {
-    if evaluations >= max_evals { break }
+    if evaluations >= max_evals {
+      break
+    }
     let x = random_solution(dim, bounds, current_rng)
     let fv = evaluate(f, x)
     evaluations = evaluations + 1
@@ -5836,7 +5857,11 @@ pub fn particle_filter_optimization(
     config.population_size
   }
   let pop_size = if pop_size_raw > max_evals {
-    if max_evals > 0 { max_evals } else { 1 }
+    if max_evals > 0 {
+      max_evals
+    } else {
+      1
+    }
   } else {
     pop_size_raw
   }
@@ -5848,7 +5873,9 @@ pub fn particle_filter_optimization(
   let mut best_pos : Array[Double] = []
   let mut best_val = 1.0e300
   for _i in 0..<pop_size {
-    if evaluations >= max_evals { break }
+    if evaluations >= max_evals {
+      break
+    }
     let x = random_solution(dim, bounds, current_rng)
     let fv = evaluate(f, x)
     evaluations = evaluations + 1
