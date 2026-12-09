@@ -1399,6 +1399,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.luus_jaakola_search(
+          @lib.make_lj_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -4135,4 +4144,232 @@ test "STUN negative result: structurally fails on Rosenbrock d=10" {
     }
   }
   assert_true(met_wins >= 9)
+}
+
+// ===== LJ (Luus-Jaakola) — 正面结果：收缩式均匀采样的指数精度 =====
+//
+// Phase 3 探针口径与结论（test/probe_lj.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测 Griewank [-600,600]、Ackley [-32.768,32.768]、Rastrigin [-5.12,5.12]
+//   （d=10,30，5 seeds）；shrink 扫描 {0.5,0.8,0.95,0.99} + batch 扫描 {1,4,10}
+//   （d=10 B=2000，Sph/Ros/Ack，5 seeds）。seed=(s+1)*1000。
+// - 结果：对 Random Search 配对 19/20 主 cell ≥8/10 胜（Sphere d=30 48 倍、
+//   Ros d=10 122 倍、大域 Griewank d=10 348 倍）；对 AGS 全面碾压；
+//   Sphere d=10 B=2000 达 5.9e-21（succ(1e-8) 10/10）、B=20000 达 2e-221——
+//   几何收缩 width~0.95^(t/4) 给出与维度无关的指数精度，RS 永远达不到。
+//   中低维 Rosenbrock 与 CD/DDS 同级（d=5: 2.53 vs CD 2.16），高维落后
+//   （d=30: 1245 vs DDS 71）；多峰困局部盆地（Ack d=10 succ 1/10）；
+//   Gri d=5 是唯一弱势 cell（4/10 胜 RS）。
+// - 参数扫描：shrink=0.95 在 Sphere 最优（6.9e-21；0.5→42.1、0.99→1.9e-3），
+//   Rosenbrock/Ackley 上 0.99 更好（慢收缩维持探索）；batch=4 最优
+//   （1→8.05 波动大、10→7.9e-8 更新间隔过长）。默认值有数据依据。
+// - 判定（build.md 0.6 条款 1+2）：正面结果——稳定优于 RS 与 AGS，
+//   且在 Sphere 类平滑函数上以指数速度达到 RS 无法达到的精度；
+//   劣势如实登记：多峰仅困于局部盆地、高维狭长谷落后 DDS/CD。
+
+///|
+test "LJ: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Luus-Jaakola" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.luus_jaakola_search(
+    @lib.make_lj_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.luus_jaakola_search(
+    @lib.make_lj_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "LJ: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.luus_jaakola_search(
+        @lib.make_lj_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "LJ: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_lj_config(60, 4, bounds, 0, 1.0)
+  assert_true(cfg.samples_per_round == 4)
+  assert_true(cfg.shrink_rate == 0.95)
+  let cfg2 = @lib.make_lj_config(60, 4, bounds, -2, -0.5)
+  assert_true(cfg2.samples_per_round == 4)
+  assert_true(cfg2.shrink_rate == 0.95)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.luus_jaakola_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "LJ: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.luus_jaakola_search(
+    @lib.make_lj_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "LJ quality: exponential precision on Sphere d=10, beats RS" {
+  // 探针依据：Sph d=10 B=2000 succ(1e-8) 10/10（mean 5.9e-21），
+  // 且对 RS 配对 10/10 胜（RS 同预算 mean 18.1）。5 seed 容错形式。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut ok = 0
+  let mut rs_wins = 0
+  for s in 0..<5 {
+    let seed = (s + 1).to_double() * 1000.0
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rs = @lib.random_search(
+      @lib.make_random_search_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if lj.best_value < 1.0e-8 {
+      ok = ok + 1
+    }
+    if lj.best_value < rs.best_value {
+      rs_wins = rs_wins + 1
+    }
+  }
+  assert_true(ok >= 4)
+  assert_true(rs_wins >= 4)
+}
+
+///|
+test "LJ negative result: DDS dominates on Ackley d=10 B=2000" {
+  // 探针依据：Ackley d=10 B=2000 上 DDS 对 LJ 配对 10/10 胜
+  // （DDS mean 0.094 vs LJ 2.08）。区间收缩不解决多峰欺骗：
+  // LJ 一旦聚焦局部盆地便无法逃逸，DDS 的概率子集持续全局探索。
+  // 适用边界，非待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut dds_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let dds = @lib.dds(
+      @lib.make_dds_config(budget, dim, bounds, 1.0),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if dds.best_value < lj.best_value {
+      dds_wins = dds_wins + 1
+    }
+  }
+  assert_true(dds_wins >= 8)
+}
+
+///|
+test "LJ negative result: CD dominates on Rosenbrock d=30 B=6000" {
+  // 探针依据：Ros d=30 B=6000 上 CD 对 LJ 配对 10/10 胜
+  // （CD mean 41.8 vs LJ 1245）。高维狭长谷需要逐维精修的
+  // 步长自适应，纯区间收缩的各维同宽机制跟不上谷底走向。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 6000
+  let dim = 30
+  let mut cd_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let cd = @lib.coordinate_descent(
+      @lib.make_coordinate_descent_config(budget, dim, bounds, 0.5, 0.5),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if cd.best_value < lj.best_value {
+      cd_wins = cd_wins + 1
+    }
+  }
+  assert_true(cd_wins >= 8)
 }

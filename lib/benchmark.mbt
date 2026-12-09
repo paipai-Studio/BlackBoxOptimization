@@ -2745,6 +2745,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       stochastic_tunneling_search(make_stun_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Luus-Jaakola",
+    run: (e, d, b, r, f) => {
+      luus_jaakola_search(make_lj_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

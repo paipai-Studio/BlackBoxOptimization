@@ -6379,3 +6379,146 @@ pub fn stochastic_tunneling_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Luus-Jaakola Random Search (LJ, Luus & Jaakola 1973) =====
+//
+// LJ samples uniformly inside an interval around the running best and
+// shrinks the interval geometrically after every round:
+//
+//   x_i ∈ [best_i - width/2, best_i + width/2]  (clamped to bounds)
+//   width <- width * shrink_rate
+//
+// The shrinkage acts on the support of the sampling distribution, not on a
+// step size (AGS) or a neighborhood radius (COS): every candidate is a
+// uniform draw from the shrinking box. This makes LJ a textbook
+// "global-to-local" transfer: early rounds explore the whole domain, later
+// rounds concentrate on the incumbent best.
+//
+// Mechanism check: closest are Random Search (never shrinks), AGS (adapts a
+// Gaussian step size, the support stays the full domain) and COS
+// (deterministic chaos orbits instead of RNG uniform draws). No other
+// algorithm in this registry shrinks the support of a uniform distribution.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2: every candidate of every round, one evaluation each, guarded
+//       individually by `if evaluations >= max_evaluations` before the draw.
+// There is no separate E1 initial evaluation: the first round samples the
+// full domain around an unevaluated random center, and every evaluation is a
+// batch candidate, so budget=1 evaluates exactly once.
+//
+// Failed-round behavior: the interval shrinks unconditionally every round
+// (classic LJ), so a premature local basin is never escaped once the interval
+// is small - this is the intended teaching point, verified by the probe.
+
+///|
+pub struct LjConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Candidates drawn per round; each one is evaluated and counted.
+  samples_per_round : Int32
+  /// Geometric interval shrink rate, must lie strictly in (0, 1).
+  shrink_rate : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// samples_per_round <= 0 -> 4, shrink_rate outside (0, 1) -> 0.95
+/// (<= 0 collapses the interval instantly, >= 1 never converges).
+pub fn make_lj_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  samples_per_round : Int32,
+  shrink_rate : Double,
+) -> LjConfig {
+  let safe_batch = if samples_per_round > 0 { samples_per_round } else { 4 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  LjConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    samples_per_round: safe_batch,
+    shrink_rate: safe_shrink,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): 4 samples per round and the classic shrink rate 0.95. The initial
+/// interval is the full domain width; the width is a scalar because Bounds
+/// are uniform per coordinate.
+pub fn make_lj_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> LjConfig {
+  make_lj_config(max_evaluations, dimension, bounds, 4, 0.95)
+}
+
+///|
+/// Luus-Jaakola search: uniform draws in a shrinking interval around the
+/// running best. The interval starts at the full domain width and shrinks
+/// every round, even when the round found no improvement (classic LJ
+/// behavior); the running best uses every observation already paid for.
+/// When the width underflows to 0 the candidates degenerate to the current
+/// best point, which is bounded and still counts evaluations correctly.
+pub fn luus_jaakola_search(
+  config : LjConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let batch = config.samples_per_round
+  let shrink = config.shrink_rate
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+
+  // Initial center: an unevaluated random point; the first round replaces it
+  // with the best of the (already evaluated) batch candidates.
+  let mut best = random_solution(dim, bounds, rng)
+  let mut best_value = 1.0e308
+  let mut evaluations = 0
+  let mut width = full_width
+
+  while evaluations < max_evals {
+    // E2: batch candidates, each guarded individually; a partial batch is
+    // real - the round simply stops when the budget runs out mid-batch.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(best[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // Unconditional geometric shrinkage (classic LJ behavior).
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
