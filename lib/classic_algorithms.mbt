@@ -8042,3 +8042,215 @@ pub fn dds_lj_two_phase_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Subset Shrinking (SSS: DDS p(t) subset scheduling x LJ width
+// shrinkage) =====
+//
+// SSS keeps the DDL skeleton (DDS exploration phase, then a shrinking
+// refinement phase) but upgrades the refinement kernel: instead of
+// perturbing ALL dimensions simultaneously (LJ's full-width draw, which the
+// probe showed converges slowly in high dimension - LJ trails DDS 17x on
+// Rosenbrock d=30), each dimension is independently perturbed with the DDS
+// probability schedule p(t) = (1 - t/T)^(1 + 2d/T): broad subset coverage
+// early, focused single-dimension refinement late - while the perturbation
+// amplitude is the geometrically shrinking width, preserving the
+// exponential precision gradient that DDS's adaptive step size cannot
+// reach (its floor caps precision at ~1e-4 span).
+//
+// Why the combination (build.md 0.2 clause 2): the DDL probe quantified
+// the Phase 2 kernel cost in high dimension - on Rastrigin d=30 the
+// full-width refinement phase let the DDS incumbent degrade from 7.7 to
+// 34.4 (4.5x worse than standalone DDS), and on Rosenbrock d=30 from 71 to
+// 100. The subset schedule makes the refinement phase dimension-efficient
+// exactly where full-width draws waste budget, while the shrinking width
+// keeps the exponential convergence LJ contributes on low dimensions.
+// This is the registry's first algorithm combining a probabilistic
+// dimension-subset schedule with a geometrically shrinking support.
+//
+// Adaptation notes: each dimension is independently selected (expected
+// subset size p*d, no exact-count sampling); if a draw selects no
+// dimension, one random dimension is forced to move so the draw never
+// re-evaluates the incumbent; the subset probability is recomputed per
+// draw from the refinement-phase progress.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): subset-shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct SssConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (the DDL probe's uniformly best
+/// value), dds_step_size <= 0 -> 1.0 (the registry default), shrink_rate
+/// outside (0,1) -> 0.95 (LJ's classic value), batch_size <= 0 -> 4 (LJ's
+/// registry default). The exploration budget is clamped to
+/// [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_sss_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> SssConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  SssConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): a quarter of the budget for the DDS exploration phase (the DDL
+/// probe's uniformly best value), DDS step 1.0 (registry default), shrink
+/// 0.95 (LJ's classic value), 4 draws per refinement round.
+pub fn make_sss_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> SssConfig {
+  make_sss_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4)
+}
+
+///|
+/// Subset Shrinking search: a full-budget-share DDS exploration phase
+/// (delegated to the verified `dds` implementation) followed by a subset
+/// shrinkage refinement phase - each dimension independently perturbed
+/// with the DDS probability schedule at a geometrically shrinking
+/// amplitude, purely greedy acceptance. The global best spans both
+/// phases.
+pub fn subset_shrinking_search(
+  config : SssConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: subset shrinkage around the DDS incumbent ----
+  // Each dimension is independently perturbed with the DDS probability
+  // p(t) = (1 - t/T)^(1 + 2d/T) (broad coverage early, focused refinement
+  // late); the perturbation amplitude is the geometrically shrinking width.
+  // If no dimension is selected a random single one is forced to move (the
+  // DDS at-least-one-dimension convention). The width shrinks every round,
+  // preserving the exponential precision gradient over the subset schedule.
+  let t2_total = (max_evals - p1).to_double()
+  let full_width = (bounds.max - bounds.min).abs()
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: subset-shrinkage draws, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let t2 = (evaluations - p1).to_double()
+      let p_subset = @math.pow(
+        1.0 - t2 / t2_total,
+        1.0 + 2.0 * dim.to_double() / t2_total,
+      )
+      let candidate : Array[Double] = []
+      let mut perturbed = 0
+      for i in 0..<dim {
+        if RNG::next(rng) < p_subset {
+          let r = RNG::next(rng)
+          let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+          candidate.push(bounds.clamp(current[i] + offset))
+          perturbed = perturbed + 1
+        } else {
+          candidate.push(current[i])
+        }
+      }
+      // At least one dimension must move (DDS convention): a draw where
+      // every dimension was kept would just re-evaluate the incumbent.
+      if perturbed == 0 {
+        let pick = (RNG::next(rng) * dim.to_double()).to_int()
+        let di = if pick >= dim { dim - 1 } else { pick }
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate[di] = bounds.clamp(current[di] + offset)
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

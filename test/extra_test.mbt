@@ -1471,6 +1471,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.subset_shrinking_search(
+          @lib.make_sss_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -5806,4 +5815,199 @@ test "ATP quality: Ackley success rate lifted vs TPAS d=10" {
   }
   assert_true(atp_succ >= 2)
   assert_true(atp_wins >= 5)
+}
+
+// ===== SSS (Subset Shrinking) — 边际正面结果：低维微优、高维被淹没 =====
+//
+// Phase 3 探针口径与结论（test/probe_sss.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；ratio 快扫 {0.25,0.5}（Ack/Sph/Ros，
+//   d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果（默认 ratio=0.25）：对 DDL 低维稳定微优——Ras d=5 10/10（2.59 vs
+//   3.08，-16%）、Ack d=10 8/10（med 1.8e-8 vs 5.5e-8，-67%）、Sph d=10
+//   9/10（med 2.4e-16 vs 2.7e-15，-91%）、Ros d=10 7/10；Ras/Ros d=30 与
+//   DDL 逐位几乎相同（Ros d=30: 100.28 vs 100.26、Ras d=30: 34.63 vs
+//   34.41、RasStd d=10 逐位）——**d=30 设计目标未达成**；无劣化 cell
+//  （最差 Ros d=5 4/10，mean 略差）。对 RS 仍大幅胜。
+// - 机理（"width 收缩淹没子集调度"，强信号主导下调度差异失效的第三例）：
+//   p(t) 指数在 d=30/T=4500 时 ≈1.013（近线性递减），且晚期 width 收缩
+//   至噪声级后，全维与子集扰动的 f 变化都在噪声内——调度差异被淹没；
+//   低维（d=5/10）上子集扰动的维度间平衡提供了微弱但稳定的改善。
+// - 判定（build.md 0.6 条款 1）：边际正面——低维区间（d=5/10）稳定
+//   微优于强基线 DDL 且无劣化 cell；d=30 无差异机理如实登记
+//   （子集调度需要与 width 收缩解耦才能在高维生效——未来方向）。
+
+///|
+test "SSS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Subset Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.subset_shrinking_search(
+    @lib.make_sss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.subset_shrinking_search(
+    @lib.make_sss_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "SSS: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.subset_shrinking_search(
+        @lib.make_sss_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "SSS: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_sss_config(60, 4, bounds, 1.5, 0.0, 1.2, 0)
+  assert_true(cfg.phase1_ratio == 0.25)
+  assert_true(cfg.dds_step_size == 1.0)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.subset_shrinking_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "SSS: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.subset_shrinking_search(
+    @lib.make_sss_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "SSS quality: beats DDL on Rastrigin d=5 B=1000" {
+  // 探针依据：Ras d=5 B=1000 上 SSS 对 DDL 配对 10/10 全胜
+  // （SSS mean 2.59 vs DDL 3.08，-16%）。低维上概率子集扰动的维度间
+  // 平衡提供了微弱但稳定的改善。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 1000
+  let dim = 5
+  let mut sss_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let sss = @lib.subset_shrinking_search(
+      @lib.make_sss_default_config(budget, dim, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if sss.best_value < ddl.best_value {
+      sss_wins = sss_wins + 1
+    }
+  }
+  assert_true(sss_wins >= 8)
+}
+
+///|
+test "SSS boundary: no gain over DDL on Rosenbrock d=30" {
+  // 探针依据：Ros d=30 B=6000 上 SSS 与 DDL 逐位几乎相同
+  // （100.28 vs 100.26，DDL 配对 6/10 胜——mean 略差来自少数 seed）。
+  // p(t) 指数在 d=30/T=4500 时 ≈1.013（近线性），且晚期 width 收缩至
+  // 噪声级后子集调度差异被淹没——高维设计目标未达成，属机理边界
+  // （子集调度需与 width 收缩解耦才能在高维生效），不是待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 6000
+  let dim = 30
+  let mut ddl_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let sss = @lib.subset_shrinking_search(
+      @lib.make_sss_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let ddl = @lib.dds_lj_two_phase_search(
+      @lib.make_ddl_default_config(budget, dim, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if ddl.best_value < sss.best_value {
+      ddl_wins = ddl_wins + 1
+    }
+  }
+  assert_true(ddl_wins >= 5)
 }

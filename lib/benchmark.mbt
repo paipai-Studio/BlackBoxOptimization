@@ -2793,6 +2793,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       dds_lj_two_phase_search(make_ddl_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Subset Shrinking",
+    run: (e, d, b, r, f) => {
+      subset_shrinking_search(make_sss_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
