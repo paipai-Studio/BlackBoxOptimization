@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 414 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 415 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **414 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **415 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -31,6 +31,7 @@
 | 平卡斯构造式方法 | PINCUS | 全域均匀采样 + Boltzmann 权重坐标聚合（温度递减）+ 最终聚合点评估——框架首个构造式算法（解由聚合直接构造而非迭代改进）(1998) |
 | 退火收缩搜索 | AS | LJ 支撑集收缩 × Metropolis 接受（宽度/温度双调度，中心与全局最优分离允许漂移逃逸；"收缩×漂移互斥"机理的负结果登记）(2026) |
 | 两阶段收缩搜索 | TPAS | 全域恒温 Metropolis 探索段（比例可调）→ LJ 纯贪心收缩精修段——串行解耦 AS 的并行耦合失败（"逃逸前置于收缩"，多峰正面结果）(2026) |
+| 自适应两阶段搜索 | ATP | TPAS 骨架 + 停滞触发阶段切换（跟踪全局 best 的停滞计数，探索下限 10%——自适应调度消除固定 ratio 的函数相关两难，Sphere/Ackley 双边界修复，正面结果）(2026) |
 
 > **通用参数**: 所有算法均包含 `max_evals`（最大评估次数）、`dim`（维度）、`bounds`（搜索边界）三个基础参数。
 
@@ -45,6 +46,7 @@
 | Pincus Method | `initial_temperature`（聚合温度）, `cooling_rate`（每轮温度衰减）, `batch_size`（每轮采样数） | 1.0, 0.95, 10 |
 | Annealed Shrinking | `initial_temperature`（接受温度）, `cooling_rate`（温度衰减）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数） | 0.1, 0.999, 0.95, 4 |
 | Two-Phase Shrinking | `phase1_ratio`（探索段预算比例）, `initial_temperature`（探索段温度）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数） | 0.5, 0.3, 0.95, 4 |
+| Adaptive Two-Phase | `stagnation_limit`（停滞切换阈值）, `initial_temperature`（探索段温度）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数） | 20, 0.3, 0.95, 4 |
 
 ### 🔧 局部搜索算法
 强化局部开发能力，通过记忆或惩罚机制避免陷入循环。
@@ -622,7 +624,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（184 个测试用例）
+# 运行所有测试（190 个测试用例）
 moon test
 
 # 代码检查
@@ -1388,7 +1390,7 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 
 | 类别 | 代表算法 | 特点 |
 |------|----------|------|
-| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS | 简单、易于实现，适合低维问题 |
+| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP | 简单、易于实现，适合低维问题 |
 | **🔧 局部搜索** | 禁忌搜索、引导局部搜索、大洪水、变邻域、阈值接受 | 强化局部开发，避免陷入局部最优 |
 | **🧬 进化算法** | DE、GA、jDE、SHADE、LSHADE、JADE、SaDE、Memetic、CLONALG、OAIN、ICA、BBO、BSA、CHC、CC、MGA、CellGA、GOMEA、SPSO、OSA、WMA、Crowd、PBT、FS、LA、RBR、OGA、G3、DG2 | 基于种群进化，鲁棒性好 |
 | **🐝 群体智能** | PSO、萤火虫、蚁群、蜂群、灰狼、鲸群、蝙蝠、和声、麻雀搜索、哈里斯鹰、GOA、SOA、CSO、GTO、SMA、AO、ChOA、DO、ZOA、CPSO、LPSO、QPSO、UPSO、ACOR、COOT、DOA、STOA、GKSO、FLA、HO、NMRA、FFO、EPO、CPO、MTBO、CryStAl、NOA、ESOA、MOA、AOS、MA、SSO、SLnO、FOA、SFO、NNA、PBO、FSS、CFO、CGO、CDO、ILS、SCE、GRASP、BO、FSA、SMO、HLO、FDA、CRO、AAA、VSA、VPL、WEO、SNS、TCO、RO、GbSA、BA、CO、CSS、MBA、PCA、IMO、EMA、WCO、AEFA、OIO、LAPO、FGBO、EA、LAHC、HuS、RRT、NRO、HTS、PGO、IWD、RFD、LSA、SS、OBA、APO、HBO、SAO、BRO、EFO、GBMO、DSA、GSK、ALNS、SGO、ASO、BCMO、MKE、RFO、SAR、ChSA、RDA、SqSA、Puma、StMO、SFOA、ABO、Gannet、Narwhal、Serval、ChSO、PR、CrSO、JS、WSA、SeHO、WBO、OWL、RRO、SaFO、GPC、SSD、FDO、CFA、OPA、APuf、WPA、Racc、Monkey、BSwA、TGA、PPA、HBMO、Crayfish、QSA、Starfish、TBO、Lyrebird、SEOA、GFO、DEO、ManSA、EWA、GrSA、FrOA、ChRO、SPBO、CLPSO、ExtO、SOMA、SDS、DHO、GWSO、PGSA 等 | 基于群体行为，全局搜索能力强 |

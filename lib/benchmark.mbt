@@ -2781,6 +2781,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       two_phase_shrinking_search(make_tps_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Two-Phase",
+    run: (e, d, b, r, f) => {
+      adaptive_two_phase_search(make_atp_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

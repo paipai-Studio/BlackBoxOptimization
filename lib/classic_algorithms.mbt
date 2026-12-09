@@ -7651,3 +7651,210 @@ pub fn two_phase_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Adaptive Two-Phase (ATP: stagnation-triggered phase switch) =====
+//
+// ATP keeps the TPAS skeleton (full-domain Metropolis exploration, then
+// purely greedy LJ shrinkage) but replaces the FIXED exploration share
+// with a stagnation trigger: the exploration phase ends as soon as
+// `stagnation_limit` consecutive evaluations pass without a global-best
+// improvement (the counter tracks the global best only, so Metropolis
+// drift of the center does not reset it). The exploration share is bounded
+// below by max_evaluations/10 (a minimum exploration guarantee) and above
+// by max_evaluations-1 (at least one refinement evaluation).
+//
+// Why the combination (build.md 0.2 clause 2): the TPAS probe showed the
+// fixed phase1_ratio has NO globally optimal value - Ackley improves with
+// ratio 0.75 (1.40) while Sphere improves with ratio 0.25 (2.8e-15), so
+// ratio 0.5 is a compromise that is wrong everywhere. A stagnation trigger
+// lets each landscape find its own balance: on Sphere the full-domain walk
+// stops improving early (the walk is wasted budget there), so the
+// refinement phase gets nearly the whole budget and recovers the
+// exponential precision gradient; on multimodal landscapes improvements
+// keep arriving, so exploration runs longer and the basin choice stays
+// informed.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): full-domain draws, each guarded by
+//       `evaluations < p1_cap_eff` where p1_cap_eff = max(max_evaluations
+//       - 1, exploration floor); the phase also ends early on stagnation.
+//   E3 (Phase 2): shrinkage draws, each guarded by
+//       `evaluations < max_evaluations`.
+// There is no separate initialization evaluation: the Phase 1 walk starts
+// from an unevaluated random center (current_value = 1.0e308) so the first
+// draw is greedy-accepted, and budget=1 evaluates exactly once (the
+// exploration floor is clamped to at least 1 and the cap follows).
+
+///|
+pub struct AtpConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Consecutive evaluations without a global-best improvement that end
+  /// the exploration phase (minimum exploration floor still applies).
+  stagnation_limit : Int32
+  /// Constant Metropolis temperature of the exploration phase.
+  initial_temperature : Double
+  /// Phase 2 support shrink rate per round (LJ's term).
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// stagnation_limit <= 0 -> 20 (probe sweep {20, 50, 100} on Ackley: 20
+/// improves the mean -26% while Sphere and Rosenbrock are indifferent),
+/// initial_temperature <= 0 -> 0.3 (the TPAS probe's sweep value - safe
+/// across all five benchmark functions), shrink_rate outside (0,1) -> 0.95
+/// (LJ's classic value), batch_size <= 0 -> 4 (LJ's registry default).
+pub fn make_atp_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  stagnation_limit : Int32,
+  initial_temperature : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+) -> AtpConfig {
+  let safe_stag = if stagnation_limit > 0 { stagnation_limit } else { 20 }
+  let safe_t = if initial_temperature > 0.0 { initial_temperature } else { 0.3 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  AtpConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    stagnation_limit: safe_stag,
+    initial_temperature: safe_t,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): stagnation limit 20 (probe sweep value), T0 = 0.3 constant (the
+/// TPAS probe's sweep value), shrink 0.95 (LJ's classic value), 4 draws
+/// per refinement round.
+pub fn make_atp_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AtpConfig {
+  make_atp_config(max_evaluations, dimension, bounds, 20, 0.3, 0.95, 4)
+}
+
+///|
+/// Adaptive Two-Phase search: constant-temperature full-domain Metropolis
+/// exploration until `stagnation_limit` evaluations pass without a global
+/// improvement (bounded by the exploration floor and the refinement
+/// reservation), then purely greedy LJ shrinkage around the Phase 1
+/// incumbent. The stagnation counter tracks the global best only - center
+/// drift never resets it.
+pub fn adaptive_two_phase_search(
+  config : AtpConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let stag_limit = config.stagnation_limit
+  let t0 = config.initial_temperature
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration floor (>= 10% of the budget, at least 1) and cap (at
+  // least one refinement evaluation). With budget=1 the cap would be 0,
+  // so it is raised to the floor: the single draw lands in Phase 1 and is
+  // also the returned best.
+  let p1_floor = if max_evals / 10 < 1 { 1 } else { max_evals / 10 }
+  let p1_cap = if max_evals - 1 > p1_floor { max_evals - 1 } else { p1_floor }
+
+  let full_width = (bounds.max - bounds.min).abs()
+
+  // ---- Phase 1: full-domain Metropolis with stagnation trigger ----
+  let mut current = random_solution(dim, bounds, rng)
+  let mut current_value = 1.0e308
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  let mut stagnation = 0
+
+  while evaluations < p1_cap {
+    // E2: full-domain uniform draw, guarded by the while condition.
+    let candidate = random_solution(dim, bounds, rng)
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+
+    let delta = v - current_value
+    let accept = if delta < 0.0 {
+      true
+    } else if t0 > 0.0 {
+      RNG::next(rng) < exp_approx(-delta / t0)
+    } else {
+      false
+    }
+    if accept {
+      current = candidate
+      current_value = v
+    }
+    // Stagnation tracks the GLOBAL best only: center drift never resets it.
+    if v < best_value {
+      best_value = v
+      best = candidate
+      stagnation = 0
+    } else {
+      stagnation = stagnation + 1
+    }
+    // Early phase switch once the floor is secured and the landscape has
+    // stopped informing the walk.
+    if stagnation >= stag_limit && evaluations >= p1_floor {
+      break
+    }
+  }
+
+  // ---- Phase 2: purely greedy LJ shrinkage around the incumbent ----
+  let mut width = full_width
+  while evaluations < max_evals {
+    // E3: batch draws from the shrinking support, guarded per draw.
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    width = width * shrink
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

@@ -1453,6 +1453,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.adaptive_two_phase_search(
+          @lib.make_atp_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -5379,4 +5388,206 @@ test "TPS boundary: LJ keeps exponential precision on Sphere d=10" {
     }
   }
   assert_true(lj_wins >= 9)
+}
+
+// ===== ATP (Adaptive Two-Phase) — 正面结果：停滞触发的自动调度 =====
+//
+// Phase 3 探针口径与结论（test/probe_atp.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；stagLimit 扫描 {20,50,100}（Ack/Sph/Ros）+
+//   T0 扫描 {0.3,1}（Ack），d=10 B=2000，5 seeds。seed=(s+1)*1000。
+// - 结果（默认 stag=20 T0=0.3）：**同时修复 TPAS 的两个已固化边界**——
+//   Sphere 精度恢复：d=10 B=2000 达 1.4e-18（vs TPAS 1.0e-9，10/10 配对胜，
+//   改善 9 个数量级）、B=20000 达 4.2e-199（vs 4.4e-110）——停滞早切让
+//   精修预算接近全量；Ackley succ 提升：d=10 succ 5/10（TPAS 0/10、
+//   LJ 1/10）、配对 6/10 胜 TPAS；d=5 6/10。Ras/Ros 与 TPAS 相当
+//   （4-5/10 混合，无劣化 cell）。对 LJ：Sphere 接近但仍差 3 个数量级
+//   （1.4e-18 vs 5.9e-21）。对 DDS/CD 仍全败。
+// - 参数扫描：stag 扫描 {20,50,100}——Ack 上 20 最优（0.85 vs 1.15，
+//   -26%）、Sph 三值相同（早停滞不受阈值影响）、Ros 不劣——20 安全；
+//   T0 扫描 {0.3,1}——0.3 更优（延续 TPAS 扫描结论）。
+// - 机理：停滞计数器跟踪全局 best（中心漂移不重置），Sphere 上全域
+//   Metropolis 快速停滞 → 早切 → 精修预算接近全量；Ackley 上改进持续
+//   到达 → 探索充分后切换。自适应调度消除了固定 ratio 的函数相关两难。
+// - 判定（build.md 0.6 条款 1）：正面结果——同时修复 TPAS 的 Sphere
+//   精度边界与 Ackley succ 边界，且无劣化 cell（ATP 覆盖 TPAS 生态位）。
+
+///|
+test "ATP: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Adaptive Two-Phase" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.adaptive_two_phase_search(
+    @lib.make_atp_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.adaptive_two_phase_search(
+    @lib.make_atp_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "ATP: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.adaptive_two_phase_search(
+        @lib.make_atp_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "ATP: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_atp_config(60, 4, bounds, 0, 0.0, 1.2, 0)
+  assert_true(cfg.stagnation_limit == 20)
+  assert_true(cfg.initial_temperature == 0.3)
+  assert_true(cfg.shrink_rate == 0.95)
+  assert_true(cfg.batch_size == 4)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.adaptive_two_phase_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "ATP: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.adaptive_two_phase_search(
+    @lib.make_atp_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "ATP quality: Sphere precision restored vs TPAS d=10 B=2000" {
+  // 探针依据：Sph d=10 B=2000 上 ATP 对 TPAS 配对 10/10 全胜
+  // （ATP 1.4e-18 vs TPAS 1.0e-9，改善 9 个数量级）。Sphere 上全域
+  // Metropolis 快速停滞 → 停滞触发早切 → 精修预算接近全量，指数
+  // 梯度几乎完整保留（仍差 LJ 3 个数量级：5.9e-21，如实登记）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut atp_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let atp = @lib.adaptive_two_phase_search(
+      @lib.make_atp_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let tps = @lib.two_phase_shrinking_search(
+      @lib.make_tps_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if atp.best_value < tps.best_value {
+      atp_wins = atp_wins + 1
+    }
+  }
+  assert_true(atp_wins >= 9)
+}
+
+///|
+test "ATP quality: Ackley success rate lifted vs TPAS d=10" {
+  // 探针依据：Ack d=10 B=2000 上 ATP succ(1e-6) 5/10（TPAS 0/10、
+  // LJ 1/10）且配对 6/10 胜 TPAS（mean 1.16 vs 1.10 相当，succ 是
+  // 关键差异）。停滞触发让 Ackley 的探索段运行到改进稀疏才切换，
+  // 盆地选择优于固定 ratio=0.5 的截断。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut atp_succ = 0
+  let mut atp_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let atp = @lib.adaptive_two_phase_search(
+      @lib.make_atp_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let tps = @lib.two_phase_shrinking_search(
+      @lib.make_tps_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if atp.best_value <= 1.0e-6 {
+      atp_succ = atp_succ + 1
+    }
+    if atp.best_value < tps.best_value {
+      atp_wins = atp_wins + 1
+    }
+  }
+  assert_true(atp_succ >= 2)
+  assert_true(atp_wins >= 5)
 }
