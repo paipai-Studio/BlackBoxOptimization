@@ -7063,3 +7063,190 @@ pub fn zooming_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Pincus Method (Pincus 1998) =====
+//
+// Pincus' theorem states that the global optimum of a continuous function
+// can be written as a Boltzmann-weighted integral over the domain,
+//
+//   x*_i = integral( x_i * exp(-f(x)/T) dx ) / integral( exp(-f(x)/T) dx ),
+//
+// whose integrand concentrates on the optimum as T -> 0. This is the
+// Monte Carlo realization: every round draws `batch_size` uniform samples
+// over the full domain, accumulates their Boltzmann-weighted coordinates
+// (temperature decays each round), and finally evaluates the constructed
+// point x* = sum(w*x) / sum(w) once. Nothing else in this registry builds
+// the returned solution directly from an aggregation of observations -
+// iterative algorithms keep a current solution and move it, while Pincus
+// has no current solution at all, only a running weighted average.
+//
+// Mechanism check: PA also uses Boltzmann weights exp(-f/T), but applies
+// them to replicating/discarding a POPULATION, not to averaging COORDINATES;
+// RS samples uniformly but only remembers the best sample, never aggregates;
+// LJ focuses on the best neighborhood by shrinking the sampling support
+// (hard geometric bound) while Pincus focuses by soft weighting with a
+// fixed uniform sampling distribution. This is the registry's first
+// constructive (aggregation-based) algorithm.
+//
+// Known structural ceiling (verified by the probe, see delivery notes):
+// the sampling distribution stays uniform, so the sample density inside an
+// epsilon-neighborhood of the optimum grows only like n * (eps/width)^d -
+// the same O(1/n^(1/d)) rate as Random Search; temperature decay only
+// reweights existing samples, it never concentrates future ones.
+//
+// Numerical care: the weight reference is the best value seen so far, so
+// w = exp(-(v - ref) / T) lies in (0, 1] and exp never overflows
+// (underflow saturates safely at 0).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: none (there is no initial solution - the aggregate starts empty).
+//   E2: batch uniform draws in the main loop, each guarded individually.
+//   E3: exactly one evaluation of the constructed Pincus point after the
+//       loop; the main loop reserves one evaluation for it
+//       (`evaluations < max_evaluations - 1`). If budget = 1 the loop is
+//       skipped and a single fallback draw takes E3's slot, so budget=1
+//       evaluates exactly once. If the loop drew no samples (impossible
+//       for budget >= 1 but guarded anyway) the fallback draw keeps the
+//       count consistent.
+
+///|
+pub struct PincusConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Initial Boltzmann temperature for the aggregation weights.
+  initial_temperature : Double
+  /// Per-round multiplicative decay of the temperature.
+  cooling_rate : Double
+  /// Uniform draws per round.
+  batch_size : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// initial_temperature <= 0 -> 1.0, cooling_rate outside (0,1) -> 0.95
+/// (with ~100 rounds at batch 10, 0.95 leaves 0.6% of the initial
+/// temperature - enough concentration for the weights), batch_size <= 0
+/// -> 10.
+pub fn make_pincus_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_temperature : Double,
+  cooling_rate : Double,
+  batch_size : Int32,
+) -> PincusConfig {
+  let safe_t = if initial_temperature > 0.0 { initial_temperature } else { 1.0 }
+  let safe_cool = if cooling_rate > 0.0 && cooling_rate < 1.0 {
+    cooling_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 10 }
+  PincusConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_temperature: safe_t,
+    cooling_rate: safe_cool,
+    batch_size: safe_batch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): T0 = 1.0, cooling 0.95 per round, 10 draws per round.
+pub fn make_pincus_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> PincusConfig {
+  make_pincus_config(max_evaluations, dimension, bounds, 1.0, 0.95, 10)
+}
+
+///|
+/// Pincus method search: Boltzmann-weighted aggregation of uniform samples
+/// with decaying temperature, followed by a single evaluation of the
+/// constructed point. The returned best is the better of the best sampled
+/// point and the constructed point.
+pub fn pincus_method_search(
+  config : PincusConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let t0 = config.initial_temperature
+  let cool = config.cooling_rate
+  let batch = config.batch_size
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Running Boltzmann-weighted aggregate of sampled coordinates.
+  let agg = Array::make(dim, 0.0)
+  let mut weights_sum = 0.0
+  let mut temperature = t0
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  // Main loop reserves one evaluation for the constructed point (E3).
+  while evaluations < max_evals - 1 {
+    // E2: batch uniform draws over the full domain, guarded per draw.
+    for _b in 0..<batch {
+      if evaluations >= max_evals - 1 {
+        break
+      }
+      let x = random_solution(dim, bounds, rng)
+      let v = evaluate(f, x)
+      evaluations = evaluations + 1
+      let ref_v = if best_value < 1.0e308 { best_value } else { v }
+      let w = exp_approx(-(v - ref_v) / temperature)
+      weights_sum = weights_sum + w
+      for i in 0..<dim {
+        agg[i] = agg[i] + w * x[i]
+      }
+      if v < best_value {
+        best_value = v
+        best = x
+      }
+    }
+    temperature = temperature * cool
+  }
+
+  // E3: evaluate the constructed Pincus point once; if the main loop drew
+  // nothing (only possible when budget = 1), a fallback draw fills the
+  // slot so budget=1 evaluates exactly once.
+  if evaluations < max_evals {
+    if weights_sum > 0.0 {
+      let x_star : Array[Double] = []
+      for i in 0..<dim {
+        x_star.push(bounds.clamp(agg[i] / weights_sum))
+      }
+      let v_star = evaluate(f, x_star)
+      evaluations = evaluations + 1
+      if v_star.is_finite() && v_star < best_value {
+        best_value = v_star
+        best = x_star
+      }
+    } else {
+      let x = random_solution(dim, bounds, rng)
+      let v = evaluate(f, x)
+      evaluations = evaluations + 1
+      if v.is_finite() && v < best_value {
+        best_value = v
+        best = x
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

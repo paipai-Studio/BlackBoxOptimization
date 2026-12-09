@@ -2763,6 +2763,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       zooming_search(make_zoom_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Pincus Method",
+    run: (e, d, b, r, f) => {
+      pincus_method_search(make_pincus_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

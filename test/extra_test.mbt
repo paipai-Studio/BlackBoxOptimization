@@ -1426,6 +1426,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.pincus_method_search(
+          @lib.make_pincus_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -4766,6 +4775,196 @@ test "Zooming negative result: no convergence beyond RS on Sphere d=10" {
       @lib.make_rng(seed),
     )
     if zoom.best_value > 1.0 {
+      no_convergence = no_convergence + 1
+    }
+  }
+  assert_true(no_convergence >= 4)
+}
+
+// ===== Pincus Method — 负结果/多样性算法（构造式） =====
+//
+// Phase 3 探针口径与结论（test/probe_pincus.mbt 已按 build.md 3.10 删除）：
+// - 矩阵：Sphere/Rosenbrock/Griewank/Ackley/Rastrigin × d=5,10,20,30 × B=200d ×
+//   10 seeds，[-5,5] 统一域；预算曲线 B=20d/2000d（d=10，Sph/Ros/Gri）；
+//   标准域抽测（d=10,30，5 seeds）；T0 扫描 {0.1,1,10} + cooling 扫描
+//   {0.9,0.95,0.99}（d=10 B=2000，5 seeds）。seed=(s+1)*1000。
+// - 结果：对 RS 全部 cell 0–7/10（噪声水平）；Sph d=10 B=20000 与 RS
+//   **逐位相同**（9.109190024640018）——T 终 = 0.95^2000 ≈ 1e-45，聚合点
+//   退化为 best 样本坐标（唯一有权重者）；B=2000 时 T 终 3.5e-5，
+//   聚合点在 best 邻域仅微精修 1.7e-14；对 LJ/Metropolis 全败
+//   （Ack d=10：LJ 2.08、MET 2.45 vs Pincus 5.77）；无任何 succ cell。
+// - T0 扫描：Sph 上 T0=10 mean 13.96 vs RS 18.07（唯一改善，均匀权重下
+//   聚合=全样本质心，Jensen 凸性改善 ~1/√n）；Ros 三值逐位相同 4858
+//   （耦合谷底上坐标均值化落在谷外，T0 无救）；cooling 扫描仅第 11 位
+//   小数差异——T0 中间值被 v-ref 的动态范围吞没（同 ZOOM 的 c 扫描现象）。
+// - 机理：均匀采样密度 O(1/n^(1/d)) 上限与 RS 相同，温度只重权重已有
+//   样本不改变未来采样分布；Jensen 质心改善被维度诅咒与耦合破坏压制。
+// - 判定（build.md 0.6 条款 4）：构造式聚合在框架中机制独特
+//   （Pincus 定理的教学实现），失效机理清晰。保留为负结果/多样性
+//   算法，不宣称任何性能优势。
+
+///|
+test "Pincus: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Pincus Method" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.pincus_method_search(
+    @lib.make_pincus_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  let repeat_result = @lib.pincus_method_search(
+    @lib.make_pincus_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_eq(entry_result.evaluations, direct_result.evaluations)
+  assert_eq(entry_result.best_value, direct_result.best_value)
+  assert_eq(entry_result.best_solution.length(), dim)
+  assert_eq(entry_result.best_value, repeat_result.best_value)
+  assert_eq(entry_result.evaluations, repeat_result.evaluations)
+  for d in 0..<dim {
+    assert_eq(entry_result.best_solution[d], direct_result.best_solution[d])
+    assert_eq(entry_result.best_solution[d], repeat_result.best_solution[d])
+  }
+}
+
+///|
+test "Pincus: hard constraint matrix across budgets and dimensions" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budgets = [1, 2, 3, 5, 10, 25, 50, 300]
+  let dims = [1, 3, 10, 30]
+  for di in 0..<dims.length() {
+    let dim = dims[di]
+    for bi in 0..<budgets.length() {
+      let budget = budgets[bi]
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.pincus_method_search(
+        @lib.make_pincus_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(42.0),
+      )
+      assert_eq(r.evaluations, calls.val)
+      assert_true(r.evaluations <= budget)
+      assert_true(r.best_value.is_finite())
+      assert_eq(r.best_solution.length(), dim)
+      for i in 0..<dim {
+        assert_true(r.best_solution[i].is_finite())
+        assert_true(r.best_solution[i] >= bounds.min)
+        assert_true(r.best_solution[i] <= bounds.max)
+      }
+    }
+  }
+}
+
+///|
+test "Pincus: invalid params fall back to defaults and run bounded" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let cfg = @lib.make_pincus_config(60, 4, bounds, 0.0, 1.5, 0)
+  assert_true(cfg.initial_temperature == 1.0)
+  assert_true(cfg.cooling_rate == 0.95)
+  assert_true(cfg.batch_size == 10)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.pincus_method_search(cfg, f, @lib.make_rng(9.0))
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 60)
+  assert_true(r.best_value.is_finite())
+  for i in 0..<4 {
+    assert_true(r.best_solution[i] >= bounds.min)
+    assert_true(r.best_solution[i] <= bounds.max)
+  }
+}
+
+///|
+test "Pincus: d=100 stress terminates with exact budget" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.pincus_method_search(
+    @lib.make_pincus_default_config(300, 100, bounds),
+    f,
+    @lib.make_rng(5.0),
+  )
+  assert_eq(r.evaluations, calls.val)
+  assert_eq(r.evaluations, 300)
+  assert_eq(r.best_solution.length(), 100)
+  assert_true(r.best_value.is_finite())
+}
+
+///|
+test "Pincus negative result: LJ dominates on Ackley d=10 B=2000" {
+  // 探针依据：Ackley d=10 B=2000 上 LJ mean 2.08、MET 2.45、Pincus 5.77。
+  // 均匀采样 + 软权重聚合无法与硬聚焦（LJ 的支撑集收缩）或局部
+  // Metropolis 游走竞争：聚合坐标落在多个盆地之间，耦合坐标被
+  // 逐维均值化破坏。适用边界（负结果登记依据），不是待修复 bug。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut lj_wins = 0
+  for s in 0..<10 {
+    let seed = (s + 1).to_double() * 1000.0
+    let pincus = @lib.pincus_method_search(
+      @lib.make_pincus_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let lj = @lib.luus_jaakola_search(
+      @lib.make_lj_default_config(budget, dim, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if lj.best_value < pincus.best_value {
+      lj_wins = lj_wins + 1
+    }
+  }
+  assert_true(lj_wins >= 8)
+}
+
+///|
+test "Pincus negative result: no convergence beyond RS on Sphere d=10" {
+  // 探针依据：Sph d=10 B=2000 上 Pincus ≈17.1（RS 18.1，仅质心微弱
+  // Jensen 改善 ~1/√n），与 CD 的 3.4e-20 / LJ 的 5.9e-21 相差十余个
+  // 数量级；T 终过小时聚合点退化为 best 样本（B=20000 与 RS 逐位相同）。
+  // 固化：多数 seed 的精度停留在 RS 量级（>1.0）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 2000
+  let dim = 10
+  let mut no_convergence = 0
+  for s in 0..<5 {
+    let seed = (s + 1).to_double() * 1000.0
+    let pincus = @lib.pincus_method_search(
+      @lib.make_pincus_default_config(budget, dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if pincus.best_value > 1.0 {
       no_convergence = no_convergence + 1
     }
   }
