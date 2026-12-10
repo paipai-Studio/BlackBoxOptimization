@@ -24,7 +24,7 @@ Phase 5: 终验 — 格式化、多 target、全量测试、release、清理、R
 |------|--------------------------------|
 | Phase 0 | 已说明新机制、预期优势/劣势、全部 evaluate 调用点；基线测试结果已记录 |
 | Phase 1 | 每个 evaluate 前都有独立预算守卫；非法输入返回统一 sentinel；同 seed 可复现 |
-| Phase 2 | 注册表名称唯一；registry 默认参数与专项测试一致；编译零警告 |
+| Phase 2 | 注册表名称唯一；registry 默认参数与专项测试一致；插入前后注册总数已复验（N→N+k）且近期条目未丢失；编译零警告 |
 | Phase 3 | 必跑矩阵无遗漏；逐 seed 原始结果、均值/中位数/胜率/成功率和实际评估数已记录；反例已暴露 |
 | Phase 4 | 所有调用点和关键退出路径均被覆盖；质量与比较断言有探针依据；全量测试通过 |
 | Phase 5 | CI 对应命令通过；临时探针已删除；README 与速查表已同步；提交符合 5.5 规范且 CI 全绿；交付说明包含性能数据、适用边界和测试结果 |
@@ -84,6 +84,15 @@ moon test
 - 新算法预期在什么结构上补上它们的短板。
 
 如果只是参数变体，应优先增强现有算法，而不是增加注册表条目。
+
+### 0.2b 文献调研路线（可选的候选来源）
+
+自研组合空间反复撞车、或用户明确要求文献驱动时，可从学术文献选择候选。已验证的执行方式：
+
+1. **文献源**：`arxiv API` 可用（`https://export.arxiv.org/api/query?search_query=...`，返回 Atom XML，逐篇提取标题/摘要）；Wikipedia 在本环境被阻断（curl 返回 000），不要反复重试；
+2. **流程**：检索 10–15 篇元数据 → 筛出可实现候选 → 逐个按 0.2 查重（机制级）→ 评估适配性（框架为纯黑盒函数值接口，依赖解析梯度、方程解析解或线性规划基底的算法不适配）→ 给出候选表交用户选择；
+3. **实现口径**：基于论文摘要的机制适配实现，不是逐行复刻；设计记录中如实登记来源论文与适配差异；
+4. **存量候选管理**：本轮未消费的 free 候选记入交付说明，供下轮直接落地（免调研）；存量耗尽后必须重新检索新文献，不得硬造变体。
 
 ### 0.3 Q2：预期适用于哪类函数？
 
@@ -276,6 +285,9 @@ if max_evals <= 0 || dim <= 0 {
 | 循环变量未使用 | 写成 `for _i in ...` |
 | 测试中解构未使用字段 | 使用 `_fname` 等下划线名称 |
 | 临时调试输出和调试文件 | 验证完成后全部删除，不进入最终提交 |
+| 平方根/幂运算函数名 | 平方根用 `.sqrt()` 方法（`@math.sqrt` 不存在）；幂运算用 `@math.pow(x, y)`，实例方法 `.pow` 已弃用 |
+| 数组删除方法 | 删除元素使用 `.remove(i)`，不要用 `swap_remove` |
+| 按名称过滤测试 | `moon test -f "XXX*"` 按测试名 glob 匹配，不是精确匹配文件名 |
 
 ---
 
@@ -301,6 +313,8 @@ entries.push(AlgoEntry::{
 - 维度相关参数必须显式处理 `d=1/3/4/8` 等边界，例如 `k > dim` 时裁剪；
 - 初始步长若依赖搜索域，应明确使用 `b.max - b.min` 的比例，不能把某个固定域上的步长误用于所有域；
 - 不允许在注册表中调用测试专用分支、读取环境变量或根据函数名称切换算法行为。
+- 插入前后必须复验注册总数：插入前 `rg -c "entries.push" lib/benchmark.mbt` 记为 N，插入后应为 N+k（k 为本批条目数）。历史上曾发生 edit 模糊匹配误删相邻算法注册条目（新算法插入成功但前两轮算法条目消失，靠专项测试 "registry entry exists" 抓出 found=-1）；
+- 因此禁止以相邻注册条目的尾部代码块作为 edit 锚点；插入用 python 精确文本定位（`src.count(anchor)==1` 断言后拼接），插入后 `rg` 复验**前几轮算法的注册名全部仍在**，并全量跑 L1 注册一致性测试。
 
 ### 2.2 注册表与直接调用一致性
 
@@ -752,6 +766,8 @@ README.md 更新清单：
 
 build.md 速查表：按第 6 节要求在表格末尾追加一行；"已验证优势/劣势"两列必须来自 Phase 3 探针数据，不能写"收敛快、精度高"这类无数据支撑的空话。
 
+执行方式：README/速查表的多处修改**不要逐处用 edit**（曾出现 edit 报成功但内容静默丢失、或在同构文本间误替换）。统一用一个 python 脚本完成：每个替换点先 `src.count(old) == 1` 断言唯一，替换后写盘，再逐处 `rg` 复验实际落盘（总数、表格行、测试数、总结行一个都不能漏）。注册表条目与测试代码的批量追加同样适用。
+
 ### 5.5 提交与推送
 
 提交属于不可逆操作，须在维护者确认后执行。按以下顺序：
@@ -759,7 +775,16 @@ build.md 速查表：按第 6 节要求在表格末尾追加一行；"已验证�
 1. 提交前 diff 审查：`git status --short` 与 `git diff --stat`——只应包含本次算法相关文件（实现、注册表、测试、README、build.md）；确认无 `probe_*`、调试文件、构建产物残留；`.security/` 等与任务无关的未跟踪目录不纳入提交；
 2. 提交身份：本环境未配置 git 身份。不要修改 git config，用 `-c` 临时参数以仓库历史作者身份提交（身份取自 `git log`，当前为 `git -c user.name=ivan -c user.email=ivan@tangjt.cn commit ...`）；
 3. 提交信息：遵循仓库既有风格（`feat: add <算法名> (<缩写>)`），正文写明核心机制、探针判定（正面/负结果）与关键数据，不写"添加算法"式的空信息；
-4. 推送与 CI 跟踪：push 前必须已完成 5.1–5.3 与 5.4；本地无法运行的 target（如缺 node 或 native runtime 时的 js/native 测试）由 CI 验证——push 后通过 GitHub API 或 `gh run` 确认 run 状态，四个 target 全部通过才算交付完成；CI 失败时回到 5.1 排查（多个 target 在 20s 内同时失败，优先怀疑 `moon fmt --check` / `moon check --deny-warn` 等早期步骤）。
+4. 推送与 CI 跟踪：push 前必须已完成 5.1–5.3 与 5.4；本地无法运行的 target（如缺 node 或 native runtime 时的 js/native 测试）由 CI 验证。本环境未安装 `gh`，用 GitHub API 确认：
+
+```bash
+# 最新 run 状态：status=completed 且 conclusion=success 才算通过
+curl -s "https://api.github.com/repos/paipai-Studio/BlackBoxOptimization/actions/runs?branch=dev1207&per_page=1"
+# 四个 target 逐 job 确认：js/native/wasm/wasm-gc 全部 success
+curl -s "https://api.github.com/repos/paipai-Studio/BlackBoxOptimization/actions/runs/<run_id>/jobs"
+```
+
+四个 target 全部通过才算交付完成；CI 失败时回到 5.1 排查（多个 target 在 20s 内同时失败，优先怀疑 `moon fmt --check` / `moon check --deny-warn` 等早期步骤）。
 
 ### 5.6 最终完成清单
 
@@ -784,6 +809,8 @@ build.md 速查表：按第 6 节要求在表格末尾追加一行；"已验证�
 - [ ] `moon fmt --check`、`moon check --deny-warn`、`moon test`、release 测试通过；
 - [ ] README 总数/分类表/参数表/测试数/总结行已按 5.4 同步，数字从工具输出现取；
 - [ ] build.md 速查表已按 5.4 追加探针结论；
+- [ ] 注册表插入前后总数已复验（N → N+k），且近期算法注册名 `rg` 复验全部仍在；
+- [ ] 文档与注册表的每处修改已 `rg` 复验实际落盘（防 edit 静默丢失/误删）；
 - [ ] 提交已按 5.5 完成：diff 审查通过、临时身份提交、提交信息含机制与探针判定、CI 四 target 全绿；
 - [ ] 交付说明写明优势场景、劣势场景、参数、预算口径和实际测试结果。
 
@@ -864,6 +891,9 @@ build.md 速查表：按第 6 节要求在表格末尾追加一行；"已验证�
 | 临时探针留在测试目录 | 全量测试变慢、输出噪声、断言质量不明 | 获取数据并写入交付记录后删除 |
 | `unused_value` 等警告 | `moon check` 失败 | 删除调试变量或使用 `_name`，不要全局关闭警告 |
 | 格式化无关文件 | diff 混入大量噪声 | 运行格式化后检查 diff，只保留本次相关变化 |
+| edit 以相邻注册条目作锚点插入 | 新算法条目已插入但相邻算法条目消失，"registry entry exists" 测试报 found=-1 | 用 python 精确文本定位插入；插入前后 `rg -c "entries.push"` 复验总数；`rg` 复验近期算法注册名仍在 |
+| 文档 edit 报成功但静默丢失 | 替换明明执行过，交付时 README/速查表仍是旧内容 | 多处修改合并为一个 python 脚本（count==1 断言），写盘后逐处 `rg` 复验落盘 |
+| `@math.sqrt` / 实例方法 `.pow` 不存在 | 编译失败：no such function 或 deprecated 警告 | 平方根用 `.sqrt()` 方法，幂运算用 `@math.pow(x, y)` |
 
 ---
 
