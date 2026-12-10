@@ -10390,3 +10390,278 @@ pub fn width_credit_multi_resolution_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Block-Credit Shrinking (BCG: fixed-block UCB credit x width
+// shrinking) =====
+//
+// BCG is the QUANTITATIVE follow-up to the WCG probe's mechanism discovery
+// "credit-space dimension dependence" (mechanism family #8): the harm of
+// credit monopolization scales with the number of neglected degrees of
+// freedom. WCG (3 arms, full-dimensional draws) locked onto the right scale
+// and won 15x; CGS (d arms, per-dimension credit) monopolized and neglected
+// 29 of 30 dimensions - a disaster. BCG inserts the arm count BETWEEN the
+// two: dimensions are split into k = clamp(round(sqrt(d)), 2, 5) FIXED
+// contiguous blocks (d=5 -> 2 blocks, d=10 -> 3, d=20 -> 4, d=30 -> 5),
+// each draw perturbs ONE UCB-selected block (dim/k dimensions at a time),
+// and the credit signal is the same width-normalized improvement rate as
+// WCG. If mechanism #8 is quantitative, BCG's single-peak refinement should
+// lose to WCG (only 1/k of the dimensions move per draw) while degrading
+// far less than CGS (only k-1 blocks can be neglected, each harm bounded).
+//
+// Why the combination (build.md 0.2 clause 2): SBCD has random blocks but
+// NO credit (reshuffled every cycle), SHCD has per-coordinate credit but no
+// blocks, CGS has per-dimension credit with subset scheduling - a FIXED
+// block partition with UCB credit selection and width shrinking is new to
+// the registry. The block partition also exploits decomposable landscapes
+// (Rosenbrock/Rastrigin valleys are localized) - a block draw moves a
+// coherent dimension group, which per-dimension subset scheduling (CGS)
+// rarely achieves.
+//
+// The known risk, recorded up front: block monopolization neglects k-1
+// blocks (mechanism #8 predicts intermediate harm), and on single-peak
+// functions moving only dim/k dimensions per draw slows refinement k-fold
+// versus full-dimensional draws (WCG/MRS) - the probe must measure BOTH.
+//
+// Numerical guard (WCG's lesson, mechanism family #3 "protective-clamp
+// precision floor"): widths are floored at span*1e-300, a purely
+// mathematical safeguard below every reachable width (0.95^3750 ~ 1e-84),
+// so the floor never alters search behavior.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): credit-selected block draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once.
+
+///|
+pub struct BcgConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round, applied to ALL blocks.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// UCB exploration coefficient for the block credit scores.
+  credit_coef : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25, dds_step_size <= 0 -> 1.0,
+/// shrink_rate outside (0,1) -> 0.95, batch_size <= 0 -> 4,
+/// credit_coef <= 0 -> 1.0. The exploration budget is clamped to
+/// [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_bcg_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  credit_coef : Double,
+) -> BcgConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_coef = if credit_coef > 0.0 { credit_coef } else { 1.0 }
+  BcgConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    credit_coef: safe_coef,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the WCG-verified defaults (0.25 / 1.0 / 0.95 / 4 / 1.0). The
+/// block count is derived, not configured: k = clamp(round(sqrt(d)), 2, 5).
+pub fn make_bcg_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> BcgConfig {
+  make_bcg_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 1.0)
+}
+
+///|
+/// Block count derivation shared by the implementation and the tests:
+/// k = clamp(round(sqrt(d)), 2, 5) - d=1..4 -> 2, d=9 -> 3, d=16 -> 4,
+/// d=25..30 -> 5. A single dimension collapses to 1 block (one arm = the
+/// full dimension is always moved, i.e. a single-width shrinking walk).
+pub fn bcg_block_count(dimension : Int32) -> Int32 {
+  if dimension <= 0 {
+    return 1
+  }
+  let raw = dimension.to_double().sqrt()
+  let rounded = (raw + 0.5).to_int()
+  let mut k = rounded
+  if k < 2 {
+    k = 2
+  }
+  if k > 5 {
+    k = 5
+  }
+  if k > dimension {
+    k = dimension
+  }
+  k
+}
+
+///|
+/// Block-Credit Shrinking search: a full-budget-share DDS exploration phase
+/// (delegated to the verified `dds` implementation) followed by a refinement
+/// phase whose draws perturb ONE UCB-selected contiguous block of dimensions
+/// at a time (width-normalized improvement rates feed the block credit),
+/// purely greedy acceptance, synchronous width shrinkage with a tiny floor.
+/// The global best spans both phases.
+pub fn block_credit_shrinking_search(
+  config : BcgConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let coef = config.credit_coef
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: credit-selected block draws with width shrinkage ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  let mut width = base_width
+  // Fixed contiguous block partition: the first (dim % k) blocks get one
+  // extra dimension, so every dimension belongs to exactly one block.
+  let k = bcg_block_count(dim)
+  let base_size = dim / k
+  let remainder = dim % k
+  let block_starts : Array[Int32] = []
+  let block_ends : Array[Int32] = []
+  let mut cursor = 0
+  for b in 0..<k {
+    let size = if b < remainder { base_size + 1 } else { base_size }
+    block_starts.push(cursor)
+    block_ends.push(cursor + size)
+    cursor = cursor + size
+  }
+  let sum_gain : Array[Double] = []
+  let pulls : Array[Int32] = []
+  for _b in 0..<k {
+    sum_gain.push(0.0)
+    pulls.push(0)
+  }
+  let mut total_draws = 0
+  while evaluations < max_evals {
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      // Block selection: pull-once cold start for unseen blocks, then UCB
+      // over the width-normalized improvement rates (signed means).
+      let mut sel = -1
+      for t in 0..<k {
+        if pulls[t] == 0 {
+          sel = t
+          break
+        }
+      }
+      if sel < 0 {
+        let ln_total = @math.ln(total_draws.to_double() + 1.0)
+        let mut best_score = 1.0e308 * -1.0
+        for t in 0..<k {
+          let mean = sum_gain[t] / pulls[t].to_double()
+          let bonus = coef * (ln_total / (pulls[t].to_double() + 1.0)).sqrt()
+          let score = mean + bonus
+          if score > best_score {
+            best_score = score
+            sel = t
+          }
+        }
+      }
+      // Perturb ONLY the selected block's dimensions (width / 2 support,
+      // per-dimension independent offsets), everything else stays put.
+      let candidate = current.copy()
+      for i in block_starts[sel]..<block_ends[sel] {
+        let r = RNG::next(rng)
+        candidate[i] = bounds.clamp(current[i] + (r * 2.0 - 1.0) * width / 2.0)
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      total_draws = total_draws + 1
+      // Width-normalized signed improvement rate feeds the block credit.
+      let gain = current_value - v
+      sum_gain[sel] = sum_gain[sel] + gain / width
+      pulls[sel] = pulls[sel] + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // The shared width shrinks geometrically (with the underflow floor);
+    // all blocks share one width so their credit signals stay comparable.
+    let w = width * shrink
+    width = if w < width_floor { width_floor } else { w }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

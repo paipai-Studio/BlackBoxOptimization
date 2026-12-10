@@ -1570,6 +1570,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.block_credit_shrinking_search(
+          @lib.make_bcg_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -8210,6 +8219,261 @@ test "WCG: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.width_credit_multi_resolution_search(
     @lib.make_wcg_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== BCG (Block-Credit Shrinking) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_bcg.mbt / probe_bcg_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]，块数派生
+//   d=5→2/d=10→3/d=20→4/d=30→5）；预算曲线 Sph/Ros/Gri d=10
+//   B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；coef 扫描
+//   {0.5,1,2}；holdout seeds 2000-2009 复验。
+// - 结果（条款 4 负结果）：**系统性灾难 + 两个孤立亮点**。灾难 cell：
+//   Sph d=10 0.057 vs WCG 3.74e-17（**10^15 倍**）、Ack d=10 0.296 vs
+//   MRS 3.14e-8（**10^7 倍**）、Sph B=20000 4.27e-4 恒定 vs WCG
+//   1.9e-167、Ros d=10 B=200 9187 vs MRS 158（58 倍）；意外排序：Sph
+//   上 BCG（k 臂块级）比 CGS（d 臂维度级）**更差**（d=10 0.057 vs
+//   0.0089）——臂数梯度假设被推翻。亮点 cell：Gri d=10 0.3499 vs
+//   MRS/WCG 0.4221（**-17%**，配对 8/10、holdout 10/10）、Gri d=30
+//   9/10、AckStd d=10 med 1.71（holdout 1.20）vs MRS/WCG 19.43
+//   （**94% med 改善**）；coef 扫描 Sph 0.5/1.0 逐位相同、Ros 三值
+//   逐位相同（"强信号主导"第七例）。
+// - 机理（三条，均入记忆）：① **"信用垄断的必要性分界"**（机理⑧深化/
+//   修正）——垄断互补资源（宽度档：每次只需其一，其余冻结无害）是收益，
+//   垄断必要资源（维度块：全部必需参与搜索）是灾难；危害根源是资源性质
+//   而非臂数——WCG 3 臂收益/CGS d 臂/BCG k 臂灾难的分界线在此。②
+//   **"共享调度的冻结错配"**——冻结块错过共享 width 收缩窗口，释放时
+//   步长已失配（访问无效）→ 信用不改善 → 永久冻结死亡螺旋；Sph
+//   B=20000 恒定 4.27e-4 即冻结维度的有限误差支配全维精度。③ **"块
+//   分解收益区"**——弱耦合 + 多峰欺骗主导 + 单轮精度无关的函数（Gri/
+//   AckStd 大域：找到好盆地比精修重要）块分解等效子问题并行 + 信用引导
+//   块间预算；死亡区 = 指数精度依赖全维协同的函数（Sph 球面等值线/Ros
+//   谷底/Ack 精修期）。
+// - 判定（build.md 0.6 条款 4）：亮点不集中（Gri 1 族 + AckStd 1 cell）
+//   且有系统性灾难 → 负结果/多样性登记；机理教学价值（必要性分界是
+//   信用家族 WCG 收益与 CGS/BCG 灾难的统一解释）→ 双反例 + 正面边界
+//   固化如下。
+
+///|
+test "BCG: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Block-Credit Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 块数派生规则（机理⑧臂数梯度实验的关键参数）：d=1→1/d=4→2/d=9→3/
+  // d=16→4/d=30→5
+  assert_true(@lib.bcg_block_count(1) == 1)
+  assert_true(@lib.bcg_block_count(4) == 2)
+  assert_true(@lib.bcg_block_count(9) == 3)
+  assert_true(@lib.bcg_block_count(16) == 4)
+  assert_true(@lib.bcg_block_count(30) == 5)
+  // 兜底断言：非法 credit_coef 落回默认 1.0
+  let fallback = @lib.make_bcg_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, -3.0,
+  )
+  assert_true(fallback.credit_coef == 1.0)
+}
+
+///|
+test "BCG: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width floor 防除零信用污染，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "BCG: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.block_credit_shrinking_search(
+      @lib.make_bcg_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "BCG: L6 double counter-examples (single-peak/multimodal refinement disasters)" {
+  // 反例 1（单峰精修灾难 + 机理⑧必要性分界）：Sph d=10 B=2000，WCG
+  // （3 臂互补资源垄断=收益）对 BCG holdout 10/10——固定块冻结使每轮
+  // 只动 1/3 维度，指数精度要求全维协同。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let mut wcg_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rw = @lib.width_credit_multi_resolution_search(
+      @lib.make_wcg_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.block_credit_shrinking_search(
+      @lib.make_bcg_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rw.best_value < rb.best_value {
+      wcg_wins = wcg_wins + 1
+    }
+  }
+  assert_true(wcg_wins >= 9)
+  // 反例 2（多峰精修灾难）：Ack d=10 B=2000，MRS（轮转保底）对 BCG
+  // holdout 10/10——Ack 精修期同样需要全维协同。
+  let mut mrs_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.block_credit_shrinking_search(
+      @lib.make_bcg_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rb.best_value {
+      mrs_wins = mrs_wins + 1
+    }
+  }
+  assert_true(mrs_wins >= 9)
+}
+
+///|
+test "BCG: positive boundaries fixed (Gri block-decomposition gain, wide-domain AckStd)" {
+  // 正面边界 1（块分解收益区）：Gri d=10 B=2000 弱耦合多峰，BCG 对 MRS
+  // 探针 8/10、holdout 10/10（mean -17%）——固化弱耦合多峰上的块分解收益。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let mut gri_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.block_credit_shrinking_search(
+      @lib.make_bcg_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rb.best_value < rm.best_value {
+      gri_wins = gri_wins + 1
+    }
+  }
+  assert_true(gri_wins >= 8)
+  // 正面边界 2（大域 Ackley 的块级小步收益）：AckStd d=10 B=2000，
+  // BCG med 1.20 vs MRS med 19.44（holdout，94% med 改善）——大域中
+  // 1/k 维度的小体积扰动更容易找到改进（尺度依赖收益的块级版）。
+  // med 断言（均值受 outlier 支配）。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let bvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.block_credit_shrinking_search(
+      @lib.make_bcg_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    bvals.push(rb.best_value)
+  }
+  let sorted = bvals.copy()
+  sorted.sort()
+  let bcg_med = sorted[2]
+  assert_true(bcg_med < 10.0)
+}
+
+///|
+test "BCG: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
