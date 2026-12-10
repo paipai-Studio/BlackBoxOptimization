@@ -1561,6 +1561,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.width_credit_multi_resolution_search(
+          @lib.make_wcg_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -7916,4 +7925,296 @@ test "FWS negative result: Rosenbrock d=30 catastrophe vs DDL" {
     }
   }
   assert_true(ddl_wins >= 9)
+}
+
+// ===== WCG (Width-Credit Multi-Resolution) — 条款 1 正面结果 =====
+//
+// Phase 3 探针口径与结论（test/probe_wcg.mbt / probe_wcg_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   coef 扫描 {0.5,1,2}；holdout seeds 2000-2009 复验。
+// - 结果（条款 1 正面）：**12 个 cell 对 MRS 配对 ≥7/10**——Sph d=10
+//   10/10（3.74e-17 vs MRS 5.60e-16，**15 倍**）、Ack d=10 9/10（8.09e-9
+//   vs MRS 3.14e-8 / DDL 5.40e-8，**3.9/6.7 倍**）、Ack d=20 9/10（-71%）、
+//   Sph d=20 7/10（-88%）、Sph d=30 8/10、Ack d=5 8/10、Ack d=30 8/10、
+//   Ras d=20 10/10、Ras d=30 7/10、Ros d=30 7/10、Gri d=30 7/10、Ros d=5
+//   7/10；对 DDL：Ack d=5/d=10/Sph d=10 均 10/10、Sph d=5 9/10。预算曲线
+//   Sph d=10 全线领先收缩族：B=200 0.150 vs MRS 0.967（**6.5 倍，连 LJ
+//   0.877 都赢 5.9 倍**）、B=2000 15 倍、B=20000 med 1.49e-167 vs MRS
+//   2.19e-166（**14.7 倍**）；LJ 5.9e-21/2e-221 仍是精度王座（WCG 25%
+//   预算给 Phase 1）。边界：Sph d=5 mean 劣化 4.5 倍（1.42e-8 vs
+//   3.18e-9；holdout 4/10 不稳定——mean 受个别 seed 支配）；大域 AckStd
+//   与 MRS 逐位相同（19.42——Phase 1 DDS 起点缺陷未触碰）；Gri/Ras 低维
+//   cell 与 MRS 逐位相同（退化保底）。
+// - 机理（四点）：① **"信用空间的维度依赖性"**（CGS 失败机理的正面对照
+//   闭环）——垄断的危害正比于被忽略的自由度数：3 臂全维垄断=锁定正确
+//   尺度（收益 15 倍）、30 臂维度垄断=忽略 29 维（CGS 灾难）——CGS 的
+//   "维度忽略"不是信用机制本身的错，是应用空间错。② **"信用均衡的轮转
+//   退化"**——三档信用统计不可分时（Gri/Ros/Ras）UCB 探索项主导 →
+//   顺序轮询近似轮转 → 行为≈MRS 保底（逐位相同）：有差异时自适应赢、
+//   无差异时退回轮转。③ **"保护性钳制的精度地板"**（精度地板家族第三
+//   来源）——初版 width_floor=span×1e-15 把 Sph B=20000 精度钳在
+//   1.04e-29（136 个数量级的 ceiling；0.95^3750≈1e-84 远低于 floor），
+//   改 1e-300 后 med 1.49e-167 反超 MRS——数值护栏的量级必须低于系统
+//   可达最小值（与 DSS σ_min 钳制同构）。④ coef 扫描：Sph coef=0.5/1.0
+//   逐位相同、Ros 三值逐位相同——"强信号主导"第六例（垄断时 coef 无关、
+//   均衡时 bonus 主导 coef 亦无关）。
+// - 判定（build.md 0.6 条款 1）：对 MRS 12 cell ≥7/10、对 DDL 多 cell
+//   10/10、预算曲线全线领先收缩族 → 正面结果登记（附 Sph d=5 边界）。
+
+///|
+test "WCG: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Width-Credit Multi-Resolution" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法 credit_coef 落回默认 1.0（与 make_wcg_default_config 同行为）
+  let fallback = @lib.make_wcg_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, -3.0,
+  )
+  assert_true(fallback.credit_coef == 1.0)
+}
+
+///|
+test "WCG: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width floor 防 0/0 信用污染，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "WCG: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.width_credit_multi_resolution_search(
+      @lib.make_wcg_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "WCG: L5 positive assertions from probe (holdout seeds 2000-2009)" {
+  // 断言来自 Phase 3 探针 + holdout 复验（探针 seeds 1000*i、holdout 2000+s），
+  // 阈值低于 holdout 实测 1-2 档防 flaky（build.md 4.6）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  fn wins_vs(
+    f : (Array[Double]) -> Double,
+    dim : Int32,
+    budget : Int32,
+    seeds : Int32,
+    reference : (Int32, Int32, @lib.Bounds, @lib.RNG, (Array[Double]) -> Double) -> @lib.OptimizationResult,
+  ) -> Int32 {
+    let mut w = 0
+    for s in 0..<seeds {
+      let seed = (2000 + s).to_double()
+      let rw = @lib.width_credit_multi_resolution_search(
+        @lib.make_wcg_default_config(budget, dim, bounds),
+        f,
+        @lib.make_rng(seed),
+      )
+      let rr = reference(budget, dim, bounds, @lib.make_rng(seed), f)
+      if rw.best_value < rr.best_value {
+        w = w + 1
+      }
+    }
+    w
+  }
+  // Ack d=10 B=2000：holdout 实测 vs DDL 10/10、vs MRS 9/10（探针 10/9）
+  assert_true(
+    wins_vs(@lib.ackley_function, 10, 2000, 10, fn(b, d, bd, r, f) {
+      @lib.dds_lj_two_phase_search(@lib.make_ddl_default_config(b, d, bd), f, r)
+    }) >=
+    8,
+  )
+  assert_true(
+    wins_vs(@lib.ackley_function, 10, 2000, 10, fn(b, d, bd, r, f) {
+      @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(b, d, bd),
+        f,
+        r,
+      )
+    }) >=
+    7,
+  )
+  // Sph d=10 B=2000：holdout 实测 vs MRS 10/10、vs DDL 10/10（探针 10/10）
+  assert_true(
+    wins_vs(@lib.sphere_function, 10, 2000, 10, fn(b, d, bd, r, f) {
+      @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(b, d, bd),
+        f,
+        r,
+      )
+    }) >=
+    8,
+  )
+  assert_true(
+    wins_vs(@lib.sphere_function, 10, 2000, 10, fn(b, d, bd, r, f) {
+      @lib.dds_lj_two_phase_search(@lib.make_ddl_default_config(b, d, bd), f, r)
+    }) >=
+    8,
+  )
+  // Sph d=10 B=200 低预算：holdout 实测 vs MRS 10/10、vs LJ 10/10（探针 6.5/5.9 倍）
+  assert_true(
+    wins_vs(@lib.sphere_function, 10, 200, 10, fn(b, d, bd, r, f) {
+      @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(b, d, bd),
+        f,
+        r,
+      )
+    }) >=
+    8,
+  )
+  assert_true(
+    wins_vs(@lib.sphere_function, 10, 200, 10, fn(b, d, bd, r, f) {
+      @lib.luus_jaakola_search(@lib.make_lj_default_config(b, d, bd), f, r)
+    }) >=
+    8,
+  )
+  // Sph d=20 / Ack d=20：holdout 实测 8/10、9/10
+  assert_true(
+    wins_vs(@lib.sphere_function, 20, 4000, 10, fn(b, d, bd, r, f) {
+      @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(b, d, bd),
+        f,
+        r,
+      )
+    }) >=
+    7,
+  )
+  assert_true(
+    wins_vs(@lib.ackley_function, 20, 4000, 10, fn(b, d, bd, r, f) {
+      @lib.multi_resolution_shrinking_search(
+        @lib.make_mrs_default_config(b, d, bd),
+        f,
+        r,
+      )
+    }) >=
+    7,
+  )
+}
+
+///|
+test "WCG: L6 boundaries (credit-equilibrium degradation is a real baseline tie, wide-domain limit)" {
+  // 边界 1（信用均衡的轮转退化）：Ras d=10 上三档信用统计不可分，WCG 与
+  // MRS 逐位几乎相同（探针相对差 ~1e-15）——固化"退化保底"行为，
+  // 防止未来把 Ras 上的平局误读为 WCG 优势。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let rw = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(2000, 10, bounds),
+    @lib.rastrigin_function,
+    @lib.make_rng(5.0),
+  )
+  let rm = @lib.multi_resolution_shrinking_search(
+    @lib.make_mrs_default_config(2000, 10, bounds),
+    @lib.rastrigin_function,
+    @lib.make_rng(5.0),
+  )
+  let rel_diff = (rw.best_value - rm.best_value).abs() /
+    (rm.best_value.abs() + 1.0e-12)
+  assert_true(rel_diff < 0.01)
+  // 边界 2（大域 Ackley 是 MRS/DDL/WCG 收缩族的共同极限）：AckStd d=10
+  // WCG ≈ MRS ≈ 19.4（逐位几乎相同），大域 Ackley 用 ATP/TSD（探针
+  // ATP 2.10）——固化"WCG 不解决大域起点缺陷"，防止误宣称。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let aw = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(2000, 10, wide),
+    @lib.ackley_function,
+    @lib.make_rng(6.0),
+  )
+  assert_true(aw.best_value > 5.0)
+}
+
+///|
+test "WCG: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.width_credit_multi_resolution_search(
+    @lib.make_wcg_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
 }

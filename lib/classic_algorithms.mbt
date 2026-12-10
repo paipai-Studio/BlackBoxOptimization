@@ -10147,3 +10147,246 @@ pub fn fig_wasp_symbiotic_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Width-Credit Multi-Resolution (WCG: credit-guided resolution
+// selection) =====
+//
+// WCG keeps the MRS skeleton (DDS exploration phase, then synchronous
+// three-width shrinking) but replaces the FIXED resolution rotation
+// (`k = draw_index % 3`) with UCB credit selection over the three width
+// TIERS. Each tier accumulates the width-normalized improvement rate of its
+// draws (gain / current width, i.e. efficiency per unit of width, signed so
+// a stalled tier loses credit); a draw's tier is chosen by
+//   score_k = mean_gain_k + coef * sqrt(ln(total_draws + 1) / (pulls_k + 1))
+// with a pull-once cold start for unseen tiers.
+//
+// Why the combination (build.md 0.2 clause 2 + mechanism closure): CGS moved
+// UCB credit into the DIMENSION space and failed - with d arms the
+// high-credit dimensions monopolize the budget and the neglected dimensions
+// are never re-probed (the credit-monopoly dimension neglect). WCG moves the
+// same credit machinery into the WIDTH-TIER space: only 3 arms, every draw
+// is full-dimensional (no dimension can be neglected), so a monopolizing
+// tier is exactly the desired bandit convergence - lock onto the most
+// efficient scale. The credit signal is width-normalized so the coarse tier
+// does not win by absolute step size alone; the expectation is coarse-tier
+// dominance early (cross-basin efficiency) and fine-tier dominance late
+// (precision efficiency), i.e. an ADAPTIVE version of MRS's fixed rotation.
+//
+// The known risk, recorded up front: the strong-signal-drowns-scheduling
+// family (ZOOM/PINCUS/SSS/CGS) may apply again - if the normalized signal is
+// dominated by one tier at every stage, coef sweeps will be near-identical
+// and WCG degenerates toward a single-tier walk.
+//
+// Numerical guard: the widths shrink geometrically and would underflow to 0
+// on very long runs (0.95^20000 < 1e-448), which would divide the credit
+// signal by zero. Widths are floored at span*1e-300 - a purely mathematical
+// safeguard that stays below every reachable width (0.95^3750 ~ 1e-84), so
+// the floor never alters search behavior. (A larger floor was probed and
+// REJECTED: span*1e-15 capped the Sph d=10 B=20000 precision at ~1e-29,
+// 136 orders of magnitude above the unfloored MRS - the floor itself became
+// the precision ceiling.)
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): credit-selected draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once (DDS's single draw is also the returned best).
+
+///|
+pub struct WcgConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round, applied to ALL resolutions.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// UCB exploration coefficient for the tier credit scores.
+  credit_coef : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25 (the DDL probe's uniformly best
+/// value), dds_step_size <= 0 -> 1.0, shrink_rate outside (0,1) -> 0.95,
+/// batch_size <= 0 -> 4 (MRS's registry default), credit_coef <= 0 -> 1.0
+/// (UCB1's classic exploration weight). The exploration budget is clamped
+/// to [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_wcg_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  credit_coef : Double,
+) -> WcgConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_coef = if credit_coef > 0.0 { credit_coef } else { 1.0 }
+  WcgConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    credit_coef: safe_coef,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): MRS's verified defaults (0.25 / 1.0 / 0.95 / 4) plus UCB
+/// coefficient 1.0 (UCB1's classic exploration weight).
+pub fn make_wcg_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> WcgConfig {
+  make_wcg_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 1.0)
+}
+
+///|
+/// Width-Credit Multi-Resolution search: a full-budget-share DDS exploration
+/// phase (delegated to the verified `dds` implementation) followed by a
+/// three-resolution refinement phase whose resolution is chosen per draw by
+/// UCB credit over the width tiers (width-normalized improvement rates),
+/// purely greedy acceptance, synchronous width shrinkage with a tiny floor.
+/// The global best spans both phases.
+pub fn width_credit_multi_resolution_search(
+  config : WcgConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let coef = config.credit_coef
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: credit-selected three-resolution shrinkage ----
+  let full_width = (bounds.max - bounds.min).abs()
+  // Numerical floor: prevents width underflow -> division by zero in the
+  // credit normalization on very long runs (see the header comment). For a
+  // degenerate domain (max == min) the floor is an absolute constant, so the
+  // widths never reach zero - a zero width would turn the credit update into
+  // 0/0 = NaN and poison every UCB score (k would stay -1 and the draw would
+  // index out of bounds).
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  let widths : Array[Double] = [base_width, base_width / 3.0, base_width / 9.0]
+  let sum_gain : Array[Double] = [0.0, 0.0, 0.0]
+  let pulls : Array[Int32] = [0, 0, 0]
+  let mut total_draws = 0
+  while evaluations < max_evals {
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      // Tier selection: pull-once cold start for unseen tiers, then UCB
+      // over the width-normalized improvement rates (signed means).
+      let mut k = -1
+      for t in 0..<3 {
+        if pulls[t] == 0 {
+          k = t
+          break
+        }
+      }
+      if k < 0 {
+        let ln_total = @math.ln(total_draws.to_double() + 1.0)
+        let mut best_score = 1.0e308 * -1.0
+        for t in 0..<3 {
+          let mean = sum_gain[t] / pulls[t].to_double()
+          let bonus = coef * (ln_total / (pulls[t].to_double() + 1.0)).sqrt()
+          let score = mean + bonus
+          if score > best_score {
+            best_score = score
+            k = t
+          }
+        }
+      }
+      let candidate : Array[Double] = []
+      for i in 0..<dim {
+        let r = RNG::next(rng)
+        let offset : Double = (r * 2.0 - 1.0) * widths[k] / 2.0
+        candidate.push(bounds.clamp(current[i] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      total_draws = total_draws + 1
+      // Width-normalized signed improvement rate feeds the tier credit.
+      let gain = current_value - v
+      sum_gain[k] = sum_gain[k] + gain / widths[k]
+      pulls[k] = pulls[k] + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // All three resolutions shrink synchronously (with the underflow floor),
+    // preserving the 3x relative spacing between them.
+    for t in 0..<3 {
+      let w = widths[t] * shrink
+      widths[t] = if w < width_floor { width_floor } else { w }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
