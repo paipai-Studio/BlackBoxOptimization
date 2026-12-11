@@ -12163,3 +12163,226 @@ pub fn bombardier_spray_optimizer_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Archerfish Hunting Optimizer (AHO: prey-directed shooting x
+// jumping relocation x swimming drift) =====
+//
+// AHO is adapted from the arxiv abstract "The Archerfish Hunting Optimizer:
+// a novel metaheuristic algorithm for global optimization" (2021-02-03):
+// the archerfish hunts aerial insects by shooting water jets and jumping.
+// The registry-level adaptation maps the two behaviors onto a three-channel
+// swarm (the paper's formulas are not in the abstract):
+//   1. SHOOTING (prob shoot_prob): aim at a RANDOMLY SELECTED swarm member
+//      (the prey) and move a random fraction v of the way, plus a small
+//      splash perturbation (jet_spread) - shooting at varied prey keeps the
+//      pull multi-target instead of single-leader;
+//   2. JUMPING (prob jump_prob): wholesale relocation to a fresh random
+//      point - jump out of the water to re-observe the whole domain
+//      (combination source: the fixed jumping probability exists in
+//      recent_algorithms_5 - registered as prior art);
+//   3. SWIMMING: small uniform drift (swim_ratio) around the current
+//      position - fine-grained local search.
+//
+// Mechanism positioning (build.md 0.5): AHO is the DIRECT control for the
+// BSO probe's mechanism #16 "direction vacuum" - BSO sprayed AWAY from the
+// worst (pure repulsion, 3.4e15x disaster) while AHO shoots TOWARD randomly
+// chosen prey (multi-target attraction). PCIA's single-leader pull
+// collapsed diversity (6.7e7x disaster on Ack); BSO's pure repulsion lost
+// all convergence guidance; the multi-target attraction hypothesis predicts
+// AHO lands BETWEEN the two - with the same no-shrinking-width precision
+// floor risk as PCIA/BSO (mechanism #15) and the same clustering-break
+// value from the jumping global-sampling channel (ALT/TSD/PCIA family).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (channels): every draw is guarded by `evaluations < max_evaluations`.
+// The global best spans the initial population and all channels.
+
+///|
+pub struct AhoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Probability of the shooting channel per draw.
+  shoot_prob : Double
+  /// Probability of the jumping channel per draw.
+  jump_prob : Double
+  /// Swimming drift amplitude as a fraction of the domain width.
+  swim_ratio : Double
+  /// Splash perturbation amplitude of a successful shot, as a fraction of
+  /// the domain width.
+  jet_spread : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, shoot_prob outside [0,1] -> 0.4, jump_prob
+/// outside [0,1] -> 0.1, swim_ratio outside (0,1] -> 0.05, jet_spread
+/// outside (0,1] -> 0.1. The initial-population budget is clamped to
+/// [1, max_evaluations].
+pub fn make_aho_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  shoot_prob : Double,
+  jump_prob : Double,
+  swim_ratio : Double,
+  jet_spread : Double,
+) -> AhoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_shoot = if shoot_prob >= 0.0 && shoot_prob <= 1.0 {
+    shoot_prob
+  } else {
+    0.4
+  }
+  let safe_jump = if jump_prob >= 0.0 && jump_prob <= 1.0 {
+    jump_prob
+  } else {
+    0.1
+  }
+  let safe_swim = if swim_ratio > 0.0 && swim_ratio <= 1.0 {
+    swim_ratio
+  } else {
+    0.05
+  }
+  let safe_spread = if jet_spread > 0.0 && jet_spread <= 1.0 {
+    jet_spread
+  } else {
+    0.1
+  }
+  AhoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    shoot_prob: safe_shoot,
+    jump_prob: safe_jump,
+    swim_ratio: safe_swim,
+    jet_spread: safe_spread,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), shoot 0.4 / jump 0.1 / swim 0.05 /
+/// splash 0.1 - shooting is the majority channel (the archerfish's primary
+/// hunting behavior), jumping is the rare global reset.
+pub fn make_aho_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AhoConfig {
+  make_aho_config(max_evaluations, dimension, bounds, 25, 0.4, 0.1, 0.05, 0.1)
+}
+
+///|
+/// Archerfish Hunting Optimizer search: a swarm where each draw picks a
+/// channel - shooting at a randomly selected prey (multi-target pull with
+/// splash perturbation), wholesale jumping relocation, or small swimming
+/// drift. Purely greedy acceptance per particle; the global best spans all
+/// channels.
+pub fn archerfish_hunting_optimizer_search(
+  config : AhoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let shoot_prob = config.shoot_prob
+  let jump_prob = config.jump_prob
+  let swim_ratio = config.swim_ratio
+  let jet_spread = config.jet_spread
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated archerfish per particle ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Channels: shooting / jumping / swimming ----
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let r = RNG::next(rng)
+      let candidate : Array[Double] = []
+      if r < shoot_prob {
+        // SHOOTING: aim at a randomly selected prey (NOT always the leader
+        // - multi-target pull keeps diversity), move a random fraction v
+        // of the way, plus a splash perturbation at the landing point.
+        let mut prey = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if prey >= n_pop {
+          prey = n_pop - 1
+        }
+        let v = RNG::next(rng)
+        for d in 0..<dim {
+          let splash = (RNG::next(rng) * 2.0 - 1.0) *
+            full_width *
+            jet_spread /
+            2.0
+          let landed = pop_x[j][d] + v * (pop_x[prey][d] - pop_x[j][d]) + splash
+          candidate.push(bounds.clamp(landed))
+        }
+      } else if r < shoot_prob + jump_prob {
+        // JUMPING: wholesale relocation to a fresh random point.
+        for _d in 0..<dim {
+          let rr = RNG::next(rng)
+          let lo = bounds.min
+          candidate.push(bounds.clamp(lo + rr * full_width))
+        }
+      } else {
+        // SWIMMING: small uniform drift around the current position.
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) * full_width * swim_ratio / 2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

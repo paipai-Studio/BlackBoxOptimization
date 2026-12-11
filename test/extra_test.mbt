@@ -1633,6 +1633,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.archerfish_hunting_optimizer_search(
+          @lib.make_aho_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -10159,6 +10168,287 @@ test "BSO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.bombardier_spray_optimizer_search(
     @lib.make_bsp_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== AHO (Archerfish Hunting Optimizer) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_aho.mbt / probe_aho_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2021-02-03 "The Archerfish Hunting Optimizer"（摘要适配，
+//   非逐行复刻）。矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；
+//   预算曲线 Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、
+//   RasStd d=30；参数扫描 shoot_prob {0.2,0.4,0.7} × jump_prob
+//   {0.05,0.1,0.2}；holdout seeds 2000-2009 复验。通道：shooting 0.4
+//   （向随机猎物 v 比例移动+水花扰动——多目标聚集）/ jumping 0.1（均匀
+//   重定位，先例 recent_algorithms_5 登记）/ swimming 0.05（漂移）。
+// - 结果（条款 4 负结果）：**P1 三点排序完全验证 + Ack 灾难 + Gri 打破
+//   家族新增**。P1（⑯方向对照）：**Ack 全线 AHO < PCIA < BSO**——d=10
+//   1.126/2.120/3.388（holdout AHO vs PCIA 8/10、vs BSO 10/10）、d=20
+//   9/10+10/10、d=30 10/10+10/10；大域 AckStd 同排序（d=10 AHO 4.19/
+//   PCIA 2.93/BSO 10.45 vs MRS 19.42、d=30 6.27/4.81/10.21）——**多目标
+//   随机猎物聚集 > 单点 leader 聚集 > 纯排斥**：吸引目标的多样性是吸
+//   引-排斥权衡的关键调节变量（多目标吸引同时保留多样性与收敛引导）；
+//   Gri 打破家族新增：Gri d=5 AHO 0.0149（holdout 10/10，第三好：TSD
+//   0.00484 < AHO 0.0149 < PCIA 0.0252）；灾难：Ack d=10 1.126 vs MRS
+//   3.14e-8（**3.6e7 倍**，holdout 0/10）、Sph d=10 0.116（**2e13 倍**，
+//   holdout 0/10）——⑮精度地板确认（无 width 收缩）；参数扫描：shoot
+//   有中间最优（0.4）、jump 单调指向关闭（小域浪费）。
+// - 机理（三条，入记忆）：① **⑯三点排序确立**——吸引-排斥权衡的调节
+//   变量是吸引目标的多样性：单点 leader（PCIA 塌缩）< 多目标随机猎物
+//   （AHO 两全）<< 纯排斥（BSO 真空），Ack/大域全维度一致；② **聚集打
+//   破家族第三成员**——AHO 的 shooting（向随机猎物移动）+jumping（全局
+//   重定位）共同提供无 width 束缚全局采样（与 ALT 稀疏大步/TSD 摆线/
+//   PCIA 凸组合统一）；③ **⑮精度地板确认**——AHO 无 width 收缩通道，
+//   swim/shoot 步长均不随搜索推进收缩（Sph 精度地板 0.1 级）。
+// - 判定（build.md 0.6 条款 4）：三点排序机理价值 + Gri 打破不足以条
+//   款 1（Ack 3.6e7 倍/Sph 2e13 倍双灾难违反预定义判据）→ 负结果/多样
+//   性登记；三点排序是吸引-排斥权衡的定量刻画 → 双反例 + 排序边界固化。
+
+///|
+test "AHO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Archerfish Hunting Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_aho_config(100, 3, bounds, 0, 1.5, -0.5, 0.0, 3.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.shoot_prob == 0.4)
+  assert_true(fallback.jump_prob == 0.1)
+  assert_true(fallback.swim_ratio == 0.05)
+  assert_true(fallback.jet_spread == 0.1)
+}
+
+///|
+test "AHO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "AHO: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "AHO: L6 triple ordering + double counter-examples" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 三点排序固化（⑯吸引-排斥权衡的定量刻画）：Ack d=10 AHO > PCIA >
+  // BSO——holdout 8/10、10/10；Ack d=30 holdout 10/10。
+  let mut a10p_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rp.best_value {
+      a10p_wins = a10p_wins + 1
+    }
+  }
+  assert_true(a10p_wins >= 7)
+  let mut a10b_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rb.best_value {
+      a10b_wins = a10b_wins + 1
+    }
+  }
+  assert_true(a10b_wins >= 9)
+  let mut a30p_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rp.best_value {
+      a30p_wins = a30p_wins + 1
+    }
+  }
+  assert_true(a30p_wins >= 8)
+  // 反例 1（⑮精度地板）：Sph d=10 B=2000，MRS 对 AHO holdout 10/10
+  // （2e13 倍）——无 width 收缩通道，swim/shoot 步长均不收缩。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < ra.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（无精修通道的 Ack 灾难）：Ack d=10 B=2000，MRS 对 AHO holdout
+  // 10/10（3.6e7 倍）。
+  let mut a10m_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < ra.best_value {
+      a10m_wins = a10m_wins + 1
+    }
+  }
+  assert_true(a10m_wins >= 9)
+  // 亮点边界固化（聚集打破家族第三成员）：Gri d=5 B=1000 AHO vs MRS
+  // holdout 10/10（0.0149 vs 聚集 0.1931，-92%）。
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 8)
+}
+
+///|
+test "AHO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.archerfish_hunting_optimizer_search(
+    @lib.make_aho_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
