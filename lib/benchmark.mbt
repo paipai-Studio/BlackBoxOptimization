@@ -2916,6 +2916,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "ZIVARI Grouped TLBO",
+    run: (e, d, b, r, f) => {
+      zivari_grouped_tlbo_search(make_zivari_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Cognitive Memory-Driven Optimization",
     run: (e, d, b, r, f) => {
       cognitive_memory_optimization_search(

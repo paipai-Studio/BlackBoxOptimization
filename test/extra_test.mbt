@@ -1678,6 +1678,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.zivari_grouped_tlbo_search(
+          @lib.make_zivari_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -11516,6 +11525,336 @@ test "BRS: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.brownian_repulsion_search(
     @lib.make_brs_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== ZIVARI (Grouped TLBO) — 条款 1 正面结果（附 Ack d=5 低维边界）=====
+//
+// Phase 3 探针口径与结论（test/probe_zivari.mbt / probe_zivari_hold.mbt /
+// probe_zivari_wide.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2026-06-12 "ZIVARI-TLBO"（摘要适配；population-state
+//   controller 未移植，仅保留分组+接力核心）。矩阵：5 函数 × d=5,10,20,30
+//   × B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri d=10
+//   B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描
+//   n_groups {2,3,6} × relay_interval {5,10,20}；holdout seeds 2000-2009
+//   复验。机制：分组 TLBO（3 组独立教师/学生两阶段，组内
+//   teacher/mean/partner）+ 固定环零成本精英接力（每 10 轮，精英复制解+
+//   存储适应度替换接收组最差学习者，无预算开销）。
+// - 结果（条款 1 正面结果，**三十三轮第二个正面结果，四大王座易主**）：
+//   vs MRS 12 cell ≥7/10——**四大新纪录**：①Sph d=30 **1.54e-29**（MRS
+//   0.00486，Sph 高维王座易主，holdout 10/10）；②Ack d=30 **4.00e-15**
+//   （WCG 8.09e-9，5 个数量级新高，holdout 10/10）；③Gri d=10 **4.39e-9
+//   succ 10/10**（TSD 0.00484，Gri 王座易主，holdout 9/10）；④**AckStd
+//   d=30 med 1.47e-14（succ 5/5）**（TLBO 1.52e-11，3 个数量级增强，
+//   holdout vs TLBO 5/5）。**接力全面增强确定性收敛（P2 成立）**：vs
+//   TLBO Sph 全线 10/10（d=10 holdout 10/10）、Ack 全线 10/10、Ras
+//   d=20/30 10/10+9/10——**Ras d=30 完全突破（succ 10/10，holdout 7/10；
+//   RasStd d=30 mean 0 succ 5/5）**；**大域能力保持且增强（P1 成立）**：
+//   AckStd d=10 ZIVARI 2.11e-4 vs TLBO 4.58e-3（**22 倍**，holdout 5/5）、
+//   AckStd d=30 3 个数量级（holdout 5/5）。灾难边界：Ack d=5 0.0177 vs
+//   MRS 8.95e-5（**198 倍**，holdout 0/10）、Ras d=5 2.3 倍——低维单
+//   cell 边界。参数扫描：**组数单调递增价值**（Gri d=10 groups=6 2.73e-12
+//   < 3 6.27e-9 < 2 1.34e-8——6 组比 3 组优 4 个数量级）、relay 不敏感。
+// - 机理（三条，入记忆）：① **⑲"零成本接力的组间多样性+收敛引导两全"**
+//   （新机理）：分组保持组间多样性（3 组独立探索），接力零成本传递精英
+//   （收敛引导跨组传播无预算开销）——**分组接力 > 单群体**（探索/收敛
+//   权衡的第三个解：组间分层——PCIA 全探索无精修 ↔ width 族全精修无
+//   全局 ↔ ZIVARI 组间分层两全）；② **确定性教师移动的组间扩展保持大
+//   域能力**（TLBO 大域突破的机理确认——分组不破坏确定性收敛，接力反
+//   而增强：AckStd d=30 3 个数量级）；③ **组数单调递增价值**（参数扫描
+//   佐证：组间独立性越强越好——更多组=更多独立探索+接力网络更密）。
+// - 判定（build.md 0.6 条款 1）：vs MRS 12 cell ≥7/10、四大王座易主新
+//   纪录、vs TLBO 全面增强（无灾难）、大域保持且增强 → **正面结果登记**
+//   （附 Ack d=5 低维 198 倍边界——判据"无 >2 倍灾难劣化"的单 cell 违
+//   反，按 WCG 先例登记为边界而非排除）。
+
+///|
+test "ZIVARI: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "ZIVARI Grouped TLBO" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_zivari_config(100, 3, bounds, 0, -2, 0)
+  assert_true(fallback.population_size == 30)
+  assert_true(fallback.n_groups == 3)
+  assert_true(fallback.relay_interval == 10)
+}
+
+///|
+test "ZIVARI: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "ZIVARI: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "ZIVARI: L5 positive assertions (four throne changes, relay enhancement)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 正面固化 1（Sph d=30 王座易主）：ZIVARI vs MRS holdout 10/10
+  // （1.54e-29 vs MRS 0.00486）——分组接力在 Sph 高维超越 width 族。
+  let mut s30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(6000, 30, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rm.best_value {
+      s30_wins = s30_wins + 1
+    }
+  }
+  assert_true(s30_wins >= 9)
+  // 正面固化 2（Ack d=30 精度新高）：ZIVARI vs MRS holdout 10/10
+  // （4.00e-15 vs WCG 8.09e-9 量级——5 个数量级新高）。
+  let mut a30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rm.best_value {
+      a30_wins = a30_wins + 1
+    }
+  }
+  assert_true(a30_wins >= 9)
+  // 正面固化 3（Gri d=10 王座易主）：ZIVARI vs MRS holdout 9/10
+  // （4.39e-9 succ 10/10 vs TSD 0.00484 量级）——Gri 聚集完全打破。
+  let mut g10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rm.best_value {
+      g10_wins = g10_wins + 1
+    }
+  }
+  assert_true(g10_wins >= 8)
+  // 正面固化 4（接力增强确定性收敛）：Sph d=10 ZIVARI vs TLBO holdout
+  // 10/10（5.24e-9 vs TLBO 1.85e-7）——零成本接力全面增强 TLBO。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, bounds, 30),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rt.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+}
+
+///|
+test "ZIVARI: L6 wide-domain records + Ack d=5 boundary" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 大域新纪录固化（AckStd d=30 3 个数量级增强）：ZIVARI vs TLBO holdout
+  // 5/5（ZIVARI 1.47e-14 succ 5/5 vs TLBO 1.52e-11 succ 5/5）——确定性
+  // 教师移动的组间扩展保持且增强大域能力。
+  let mut w30_wins = 0
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(6000, 30, wide, 30),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rt.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 4)
+  // 大域增强固化 2：AckStd d=10（ZIVARI 2.11e-4 vs TLBO 4.58e-3，22 倍）。
+  let mut w10_wins = 0
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, wide, 30),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rz.best_value < rt.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 4)
+  // RasStd d=30 完全突破固化：ZIVARI mean 0（succ 5/5）——med < 1e-10。
+  let rvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(6000, 30, wide),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    rvals.push(rz.best_value)
+  }
+  let rsorted = rvals.copy()
+  rsorted.sort()
+  assert_true(rsorted[2] < 1.0e-10)
+  // 反例固化（Ack d=5 低维灾难边界）：MRS 对 ZIVARI holdout 10/10
+  // （0.0177 vs 8.95e-5，198 倍）——低维上分组稀释了教师移动的收敛压力
+  // （每组仅 10 人，教师质量低于 TLBO 全局 30 人的教师）。
+  let mut a5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rz = @lib.zivari_grouped_tlbo_search(
+      @lib.make_zivari_default_config(1000, 5, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rz.best_value {
+      a5_wins = a5_wins + 1
+    }
+  }
+  assert_true(a5_wins >= 9)
+}
+
+///|
+test "ZIVARI: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.zivari_grouped_tlbo_search(
+    @lib.make_zivari_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

@@ -13492,3 +13492,294 @@ pub fn brownian_repulsion_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== ZIVARI Grouped TLBO (ZIVARI: multi-group TLBO x fixed-ring zero-cost
+// inter-group elite relay) =====
+//
+// ZIVARI is adapted from the arxiv abstract "ZIVARI-TLBO: A Zero-Cost
+// Inter-Group Evaluated-Elite Relay Mechanism for Teaching-Learning-Based
+// Optimization" (2026-06-12): a grouped TLBO where every group offers its
+// already evaluated elite to the next group in a FIXED RING; the elite
+// replaces the receiver's worst eligible learner only when its stored
+// objective value is better; because the relay copies an already evaluated
+// solution with its stored fitness, it costs ZERO extra objective calls.
+//
+// Registry-level adaptation (the paper's population-state controller is NOT
+// ported - only the grouping + relay core, registered as an adaptation
+// difference):
+//   1. GROUPING: the swarm splits into n_groups independent classes, each
+//      running the verified TLBO two-phase schedule internally (teacher
+//      phase x_i + r*(teacher - tf*mean) with tf in {1,2}, learner phase
+//      vs a random intra-group partner, greedy acceptance) - grouping
+//      prior art: gas-type grouping and round-robin hen grouping
+//      (recent_algorithms_2/4, registered as combination sources);
+//   2. ZERO-COST ELITE RELAY: every relay_interval rounds, group g hands
+//      its elite (best solution + STORED fitness) to group (g+1) mod
+//      n_groups; the elite replaces the receiver's worst learner ONLY when
+//      the stored fitness is better - no additional objective calls.
+//
+// Mechanism positioning (build.md 0.5): the TLBO deterministic teacher
+// move is the registry's strongest wide-domain mechanism (mechanism #16
+// family, AVLA probe discovery: AckStd d=30 med 1.5e-11); ZIVARI tests
+// whether grouping + relay EXTENDS that wide-domain ability while the
+// relay's one-way fixed ring tests mechanism #13 (signal blindness) on a
+// zero-cost information channel (versus FWSC's pollination and EOSA's
+// infection, which pay budget for their information flow).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop students is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (teacher/learner phases): every draw is guarded by
+//       `evaluations < max_evaluations`.
+//   E3 (relay): ZERO COST - copies stored solutions and fitness, no
+//       objective calls.
+// The global best spans all groups and relays.
+
+///|
+pub struct ZivariConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Total swarm size across all groups.
+  population_size : Int32
+  /// Number of independent groups.
+  n_groups : Int32
+  /// Rounds between consecutive elite relay events.
+  relay_interval : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 30 (the TLBO registry default), n_groups <= 0
+/// or > population_size -> 3, relay_interval <= 0 -> 10. n_groups is
+/// further clamped to [1, population_size]. The initial-population budget
+/// is clamped to [1, max_evaluations].
+pub fn make_zivari_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  n_groups : Int32,
+  relay_interval : Int32,
+) -> ZivariConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 30 }
+  let mut safe_groups = if n_groups > 0 { n_groups } else { 3 }
+  if safe_groups > safe_pop {
+    safe_groups = safe_pop
+  }
+  let safe_relay = if relay_interval > 0 { relay_interval } else { 10 }
+  ZivariConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    n_groups: safe_groups,
+    relay_interval: safe_relay,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): TLBO's registry population 30, three groups, relay every 10
+/// rounds (the paper's scheduled-event cadence).
+pub fn make_zivari_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> ZivariConfig {
+  make_zivari_config(max_evaluations, dimension, bounds, 30, 3, 10)
+}
+
+///|
+/// ZIVARI Grouped TLBO search: the swarm splits into independent classes
+/// each running the TLBO teacher/learner schedule; every relay_interval
+/// rounds a fixed-ring relay hands each group's elite (solution + stored
+/// fitness) to the next group, replacing its worst learner only when
+/// better - zero cost, no objective calls. The global best spans all
+/// groups and relays.
+pub fn zivari_grouped_tlbo_search(
+  config : ZivariConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let n_groups = config.n_groups
+  let relay_interval = config.relay_interval
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let n = if pop < max_evals { pop } else { max_evals }
+  // Group boundaries: group g owns students [g*base, (g+1)*base) with the
+  // first (n mod k) groups taking one extra member.
+  let base = n / n_groups
+  let extra = n % n_groups
+  let group_start = fn(g : Int32) -> Int32 {
+    g * base + (if g < extra { g } else { extra })
+  }
+  let group_size = fn(g : Int32) -> Int32 {
+    let end = group_start(g + 1)
+    end - group_start(g)
+  }
+
+  // ---- Initialization: one evaluated student per particle ----
+  let students : Array[Array[Double]] = []
+  let values : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _i in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    students.push(x0)
+    values.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Grouped TLBO rounds with scheduled zero-cost relays ----
+  let mut round_index = 0
+  while evaluations < max_evals {
+    // Zero-cost elite relay: every relay_interval rounds, fixed ring g ->
+    // (g+1) mod k; the elite replaces the receiver's worst learner only
+    // when the STORED fitness is better (no objective calls).
+    if round_index % relay_interval == 0 && round_index > 0 && n_groups > 1 {
+      for g in 0..<n_groups {
+        let donor_start = group_start(g)
+        let donor_size = group_size(g)
+        if donor_size <= 0 {
+          continue
+        }
+        // Donor's elite (best in group g).
+        let mut donor_elite_idx = donor_start
+        for i in (donor_start + 1)..<(donor_start + donor_size) {
+          if values[i] < values[donor_elite_idx] {
+            donor_elite_idx = i
+          }
+        }
+        // Receiver group (g+1) mod k: find its worst learner.
+        let recv = (g + 1) % n_groups
+        let recv_start = group_start(recv)
+        let recv_size = group_size(recv)
+        if recv_size <= 0 {
+          continue
+        }
+        let mut recv_worst_idx = recv_start
+        for i in (recv_start + 1)..<(recv_start + recv_size) {
+          if values[i] > values[recv_worst_idx] {
+            recv_worst_idx = i
+          }
+        }
+        // Replace only when the stored fitness is strictly better.
+        if values[donor_elite_idx] < values[recv_worst_idx] {
+          students[recv_worst_idx] = students[donor_elite_idx].copy()
+          values[recv_worst_idx] = values[donor_elite_idx]
+        }
+      }
+    }
+    // Per-group TLBO: teacher phase + learner phase (intra-group
+    // teacher/mean/partner selection).
+    for g in 0..<n_groups {
+      let gstart = group_start(g)
+      let gsize = group_size(g)
+      if gsize <= 0 {
+        continue
+      }
+      // Group g's teacher (its own best) and mean.
+      let mut teacher_idx = gstart
+      for i in (gstart + 1)..<(gstart + gsize) {
+        if values[i] < values[teacher_idx] {
+          teacher_idx = i
+        }
+      }
+      let teacher = students[teacher_idx]
+      let mean : Array[Double] = []
+      for d in 0..<dim {
+        let mut sum = 0.0
+        for i in gstart..<(gstart + gsize) {
+          sum = sum + students[i][d]
+        }
+        mean.push(sum / gsize.to_double())
+      }
+      // Teacher phase (intra-group, greedy).
+      for i in gstart..<(gstart + gsize) {
+        if evaluations >= max_evals {
+          break
+        }
+        if i == teacher_idx {
+          continue
+        }
+        let tf_val = RNG::next(rng)
+        let tf = 1.0 + (if tf_val < 0.5 { 0.0 } else { 1.0 })
+        let r1 = RNG::next(rng)
+        let new_pos : Array[Double] = []
+        for d in 0..<dim {
+          let pos = students[i][d] + r1 * (teacher[d] - tf * mean[d])
+          new_pos.push(bounds.clamp(pos))
+        }
+        let new_val = evaluate(f, new_pos)
+        evaluations = evaluations + 1
+        if new_val < values[i] {
+          students[i] = new_pos
+          values[i] = new_val
+        }
+        if new_val < best_value {
+          best_value = new_val
+          best = new_pos
+        }
+      }
+      // Learner phase (intra-group partner, greedy).
+      for i in gstart..<(gstart + gsize) {
+        if evaluations >= max_evals {
+          break
+        }
+        let partner_r = RNG::next(rng)
+        let partner = (partner_r * gsize.to_double()).floor().to_int() % gsize
+        let partner_idx = gstart +
+          (if partner < 0 { partner + gsize } else { partner })
+        let r1 = RNG::next(rng)
+        let new_pos : Array[Double] = []
+        if values[i] < values[partner_idx] {
+          for d in 0..<dim {
+            let pos = students[i][d] +
+              r1 * (students[i][d] - students[partner_idx][d])
+            new_pos.push(bounds.clamp(pos))
+          }
+        } else {
+          for d in 0..<dim {
+            let pos = students[i][d] +
+              r1 * (students[partner_idx][d] - students[i][d])
+            new_pos.push(bounds.clamp(pos))
+          }
+        }
+        let new_val = evaluate(f, new_pos)
+        evaluations = evaluations + 1
+        if new_val < values[i] {
+          students[i] = new_pos
+          values[i] = new_val
+        }
+        if new_val < best_value {
+          best_value = new_val
+          best = new_pos
+        }
+      }
+    }
+    round_index = round_index + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
