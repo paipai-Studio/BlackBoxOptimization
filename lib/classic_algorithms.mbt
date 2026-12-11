@@ -12386,3 +12386,293 @@ pub fn archerfish_hunting_optimizer_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Ebola Optimization Search Algorithm (EOSA: epidemic state-machine
+// scheduling - SIRD states with transition probabilities) =====
+//
+// EOSA is adapted from the arxiv abstract "Ebola Optimization Search
+// Algorithm (EOSA): A new metaheuristic algorithm based on the propagation
+// model" (2021-06-02): the Ebola virus moves individuals around susceptible
+// / infected / quarantined / hospitalized / recovered / dead sub-
+// populations (a first-order differential-equation propagation model). The
+// registry-level adaptation DISCRETIZES the model into a four-state
+// epidemic state machine per particle (the paper's ODEs are not suitable
+// for a black-box value-only interface, so the transition structure is
+// kept and the continuous dynamics replaced by per-draw rules):
+//   S (susceptible)  - local random walk (small uniform drift);
+//   I (infected)     - pulled toward the swarm best (infected by the best
+//                      host) with a random fraction v;
+//   R (recovered)    - conservative fine steps (immune-protected refining);
+//   D (death)        - respawn as a uniformly random point (state returns
+//                      to S) - triggered by infect-state stall (death_stall
+//                      draws without improvement while infected).
+//   Transitions per draw: S -> I with p_infect; I -> R with p_recover;
+//   I -> D on stall >= death_stall; R -> S with p_wane.
+//
+// Mechanism positioning (build.md 0.5): EOSA is the registry's FIRST
+// STATE-MACHINE scheduler - the channel is chosen by the particle's
+// PERSISTENT state (a particle stays in its channel for many draws) versus
+// the memoryless dice of PCIA/AHO/BSO (each draw re-rolls its channel).
+// The memory hypothesis predicts steadier convergence pressure on Ack
+// (infected particles keep pulling toward best) while the death-respawn
+// channel adds another global-sampling member to the clustering-break
+// family (ALT/TSD/PCIA/AHO). The no-shrinking-width precision floor
+// (mechanism #15) applies as in PCIA/AHO/BSO.
+//
+// Combination sources registered per build.md 0.2: state-machine scheduling
+// is new to the registry; the toward-best pull and random respawn channels
+// exist in PCIA/AHO/BSO lines (registered as combination sources).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (state channels): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and all channels.
+
+///|
+pub struct EosaConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Transition probability S -> I per draw.
+  p_infect : Double
+  /// Transition probability I -> R per draw.
+  p_recover : Double
+  /// Transition probability R -> S per draw (immunity waning).
+  p_wane : Double
+  /// Infected-state stall draws before death & respawn.
+  death_stall : Int32
+  /// Infected-state pull fraction cap toward the best.
+  infect_step : Double
+  /// Susceptible drift amplitude as a fraction of the domain width.
+  local_ratio : Double
+  /// Recovered fine-step amplitude as a fraction of the domain width.
+  recover_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, p_infect outside [0,1] -> 0.3, p_recover
+/// outside [0,1] -> 0.2, p_wane outside [0,1] -> 0.1, death_stall <= 0 ->
+/// 3, infect_step outside (0,1] -> 0.5, local_ratio outside (0,1] -> 0.05,
+/// recover_ratio outside (0,1] -> 0.02. The initial-population budget is
+/// clamped to [1, max_evaluations].
+pub fn make_eosa_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  p_infect : Double,
+  p_recover : Double,
+  p_wane : Double,
+  death_stall : Int32,
+  infect_step : Double,
+  local_ratio : Double,
+  recover_ratio : Double,
+) -> EosaConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_infect = if p_infect >= 0.0 && p_infect <= 1.0 {
+    p_infect
+  } else {
+    0.3
+  }
+  let safe_recover = if p_recover >= 0.0 && p_recover <= 1.0 {
+    p_recover
+  } else {
+    0.2
+  }
+  let safe_wane = if p_wane >= 0.0 && p_wane <= 1.0 { p_wane } else { 0.1 }
+  let safe_stall = if death_stall > 0 { death_stall } else { 3 }
+  let safe_istep = if infect_step > 0.0 && infect_step <= 1.0 {
+    infect_step
+  } else {
+    0.5
+  }
+  let safe_local = if local_ratio > 0.0 && local_ratio <= 1.0 {
+    local_ratio
+  } else {
+    0.05
+  }
+  let safe_rec = if recover_ratio > 0.0 && recover_ratio <= 1.0 {
+    recover_ratio
+  } else {
+    0.02
+  }
+  EosaConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    p_infect: safe_infect,
+    p_recover: safe_recover,
+    p_wane: safe_wane,
+    death_stall: safe_stall,
+    infect_step: safe_istep,
+    local_ratio: safe_local,
+    recover_ratio: safe_rec,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), transitions 0.3/0.2/0.1, death
+/// after 3 infected stalls, infected pull 0.5, local 0.05 / recovered
+/// 0.02 (recovered steps are finer than susceptible ones - immune
+/// protection means conservative moves).
+pub fn make_eosa_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> EosaConfig {
+  make_eosa_config(
+    max_evaluations, dimension, bounds, 25, 0.3, 0.2, 0.1, 3, 0.5, 0.05, 0.02,
+  )
+}
+
+///|
+/// Ebola Optimization Search Algorithm: a swarm where each particle carries
+/// a persistent epidemic state (S/I/R) that decides its movement channel -
+/// the registry's first state-machine scheduler (memory-based channel
+/// selection versus the memoryless dice of PCIA/AHO/BSO). Infected-stall
+/// particles die and respawn as fresh random points (state back to S).
+/// Purely greedy acceptance per particle; the global best spans all
+/// channels.
+pub fn ebola_optimization_search(
+  config : EosaConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let p_infect = config.p_infect
+  let p_recover = config.p_recover
+  let p_wane = config.p_wane
+  let death_stall = config.death_stall
+  let infect_step = config.infect_step
+  let local_ratio = config.local_ratio
+  let recover_ratio = config.recover_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated host per particle (state = S) ----
+  // States: 0 = susceptible, 1 = infected, 2 = recovered.
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let pop_state : Array[Int32] = []
+  let pop_stall : Array[Int32] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    pop_state.push(0)
+    pop_stall.push(0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- State-machine channels: S / I / R with D respawns ----
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      let state = pop_state[j]
+      if state == 1 && pop_stall[j] >= death_stall {
+        // DEATH: infected-stalled host respawns as a fresh random point
+        // (the virus kills the stuck host; state returns to susceptible).
+        for _d in 0..<dim {
+          let rr = RNG::next(rng)
+          let lo = bounds.min
+          candidate.push(bounds.clamp(lo + rr * full_width))
+        }
+        pop_state[j] = 0
+        pop_stall[j] = 0
+      } else if state == 1 {
+        // INFECTED: pulled toward the swarm best (infected by the best
+        // host) with a random fraction v up to infect_step.
+        let v = RNG::next(rng) * infect_step
+        for d in 0..<dim {
+          let moved = pop_x[j][d] + v * (best[d] - pop_x[j][d])
+          candidate.push(bounds.clamp(moved))
+        }
+        // Transitions out of I: recover with p_recover, else stall.
+        let tr = RNG::next(rng)
+        if tr < p_recover {
+          pop_state[j] = 2
+          pop_stall[j] = 0
+        } else {
+          pop_stall[j] = pop_stall[j] + 1
+        }
+      } else if state == 2 {
+        // RECOVERED: immune-protected conservative fine steps.
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) *
+            full_width *
+            recover_ratio /
+            2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+        // Immunity wanes: R -> S with p_wane.
+        let tr = RNG::next(rng)
+        if tr < p_wane {
+          pop_state[j] = 0
+        }
+      } else {
+        // SUSCEPTIBLE: local random walk.
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) *
+            full_width *
+            local_ratio /
+            2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+        // Infection: S -> I with p_infect.
+        let tr = RNG::next(rng)
+        if tr < p_infect {
+          pop_state[j] = 1
+          pop_stall[j] = 0
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        pop_stall[j] = 0
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

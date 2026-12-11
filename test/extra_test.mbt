@@ -1642,6 +1642,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.ebola_optimization_search(
+          @lib.make_eosa_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -10449,6 +10458,280 @@ test "AHO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.archerfish_hunting_optimizer_search(
     @lib.make_aho_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== EOSA (Ebola Optimization Search Algorithm) — 条款 4 负结果/多样性
+// 登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_eosa.mbt / probe_eosa_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2021-06-02 "Ebola Optimization Search Algorithm"（摘要离
+//   散化适配：SIQHRD 微分方程模型 → SIRD 四状态状态机，非逐行复刻）。
+//   矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   参数扫描 p_infect {0.15,0.3,0.6} × death_stall {2,3,6}；holdout
+//   seeds 2000-2009 复验。状态机调度（注册表首个，记忆性通道选择）：
+//   S 易感（局部漂移 0.05）/ I 感染（向 best 拉动 ≤0.5）/ R 康复（保守
+//   精修 0.02）/ D 死亡（I 停滞 ≥3 重生）；转移 S→I 0.3 / I→R 0.2 /
+//   R→S 0.1。
+// - 结果（条款 4 负结果）：**群体隐喻家族内部全面最优 + Ros/Gri 高维
+//   打败 MRS + AckStd d=30 新纪录 + Sph/Ack 灾难**。家族排序更新：
+//   **EOSA（状态机记忆）> AHO（多目标无记忆）> PCIA（单点无记忆）>
+//   BSO（排斥）**——Sph d=10-30 vs AHO/PCIA 全线 10/10+10/10 或 9/10
+//   （holdout 10/10、9/10）、Ras d=20/30 10/10+9/10、Ros d=20/30 8-9/10；
+//   **Ros d=30 打败 MRS**（68.3 vs 106.6 -36%，holdout **10/10**）、
+//   Ros d=20 -62%；**Gri d=30 打破聚集且优于 MRS 聚集**（0.0187 vs
+//   0.0318，holdout vs AHO 10/10）；**AckStd d=30 med 3.25（holdout）
+//   新纪录**（PCIA 4.76 → EOSA 3.25，-83% vs MRS 19.48）；AckStd d=10
+//   与 PCIA 打平 med 更优（2.76 vs 3.06）。灾难：Sph d=10 0.013 vs MRS
+//   5.60e-16（**2.3e13 倍**，holdout 0/10）、Ack d=10 1.10（3.5e7 倍）
+//   ——⑮精度地板确认但绝对值低一个量级（R 康复态 0.02 最细步长）。
+//   参数扫描：p_infect 单调越高越好（0.6 最优——记忆性收敛通道占比上
+//   升）、stall=3 最优（默认合理）。
+// - 机理（三条，入记忆）：① **⑰"状态机记忆性调度的价值"**（新机理）：
+//   感染态的持续收敛（多轮连续向 best）产生稳定下降轨迹，优于无记忆掷
+//   骰子（PCIA/AHO 每轮重掷通道、收敛压力中断）——**通道记忆性 > 通道
+//   多样性（收敛引导维度）**；群体隐喻家族排序：EOSA > AHO > PCIA >
+//   BSO。② **⑮细化："精度地板高度 = 最细通道步长"**——EOSA 的 R 康复
+//   态 recover_ratio=0.02 是全家族最细步长 → Sph 地板 0.013（PCIA
+//   0.05→0.042、AHO→0.116）——地板由最细通道的步长决定。③ 死亡重生
+//   通道的停滞触发聚集打破（Gri d=30，与 PCIA 概率重生同源但触发条件
+//   是停滞而非概率）——重生通道家族（death_stall/p_jump/close_limit）
+//   的三种触发形态。
+// - 判定（build.md 0.6 条款 4）：家族内部最优 + Ros/Gri 打败 MRS +
+//   AckStd 新纪录不足以条款 1（Sph 2.3e13 倍/Ack 3.5e7 倍双灾难违反
+//   预定义判据）→ 负结果/多样性登记；机理教学价值（状态机记忆性 +
+//   地板高度细化）→ 双反例 + 家族排序/新纪录固化。
+
+///|
+test "EOSA: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Ebola Optimization Search Algorithm" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_eosa_config(
+    100, 3, bounds, 0, 1.5, -0.5, 2.0, 0, 1.5, -0.1, 3.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.p_infect == 0.3)
+  assert_true(fallback.p_recover == 0.2)
+  assert_true(fallback.p_wane == 0.1)
+  assert_true(fallback.death_stall == 3)
+  assert_true(fallback.infect_step == 0.5)
+  assert_true(fallback.local_ratio == 0.05)
+  assert_true(fallback.recover_ratio == 0.02)
+}
+
+///|
+test "EOSA: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "EOSA: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "EOSA: L6 family ordering + double counter-examples" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 家族排序固化（⑰状态机记忆性）：Sph d=10 EOSA > AHO/PCIA——holdout
+  // 10/10、9/10（EOSA 0.013 vs AHO 0.116/PCIA 0.042）。
+  let mut s10a_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if re.best_value < ra.best_value {
+      s10a_wins = s10a_wins + 1
+    }
+  }
+  assert_true(s10a_wins >= 9)
+  let mut s10p_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if re.best_value < rp.best_value {
+      s10p_wins = s10p_wins + 1
+    }
+  }
+  assert_true(s10p_wins >= 8)
+  // 亮点边界固化 1（Ros d=30 打败 MRS）：holdout 10/10（EOSA 68.3 vs
+  // MRS 106.6，-36%）——状态机多样性在高维 Ros 上超过 width 收缩。
+  let mut r30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if re.best_value < rm.best_value {
+      r30_wins = r30_wins + 1
+    }
+  }
+  assert_true(r30_wins >= 8)
+  // 亮点边界固化 2（AckStd d=30 大域新纪录）：holdout med 3.25（vs PCIA
+  // 4.76/MRS 19.48）——死亡重生+感染拉动的全局采样价值。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let evals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    evals.push(re.best_value)
+  }
+  let esorted = evals.copy()
+  esorted.sort()
+  let eosa_med = esorted[2]
+  assert_true(eosa_med < 8.0)
+  // 反例（⑮精度地板）：Sph d=10 B=2000，MRS 对 EOSA holdout 10/10
+  // （2.3e13 倍）——R 康复态 0.02 是全家族最细步长但地板仍恒定。
+  let mut s10m_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < re.best_value {
+      s10m_wins = s10m_wins + 1
+    }
+  }
+  assert_true(s10m_wins >= 9)
+}
+
+///|
+test "EOSA: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.ebola_optimization_search(
+    @lib.make_eosa_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
