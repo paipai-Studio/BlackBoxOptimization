@@ -2922,6 +2922,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Hypergraph-assisted PSO",
+    run: (e, d, b, r, f) => {
+      hypergraph_pso_search(make_hgps_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Cognitive Memory-Driven Optimization",
     run: (e, d, b, r, f) => {
       cognitive_memory_optimization_search(

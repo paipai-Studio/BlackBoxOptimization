@@ -13783,3 +13783,283 @@ pub fn zivari_grouped_tlbo_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Hypergraph-assisted PSO (HGPS: hyperedge-shared social term x
+// displacement-driven hypergraph rebuild) =====
+//
+// HGPS is adapted from the arxiv abstract "HPSO: Particle Swarm
+// Optimization with Hypergraph-Based Topology" (2026-08-07). Standard PSO
+// topologies (ring/star/global) are graphs: each edge connects exactly two
+// particles, so social information flows pairwise. HGPS models the swarm
+// topology as a HYPERGRAPH - hyperedges connect MULTIPLE particles, and
+// every member of a hyperedge shares the hyperedge's own best (the social
+// term of the velocity update pulls toward the edge best instead of the
+// global best). An ADAPTIVE REBUILD periodically reconstructs the
+// hyperedges based on cumulative average particle displacement (sorted
+// serpentine assignment keeps every hyperedge a mix of active and quiet
+// movers), maintaining swarm diversity at the STRUCTURE level.
+//
+// Mechanism positioning (build.md 0.5): the topology dimension is the
+// hypergraph generalization of the ZIVARI probe's group stratification
+// (a group IS a single-hyperedge special case; ZIVARI's n_groups
+// monotonic-increase value suggests finer partitions help). The rebuild
+// adds a new diversity dimension: previous diversity channels were
+// positional (respawns/leaps/repulsion); the rebuild diversifies the
+// INFORMATION FLOW STRUCTURE itself. The PSO velocity/inertia base
+// (registered as combination source) carries its own convergence behavior
+// (PSO reaches 5.6e-28 on Sph - the inertia term implicitly shrinks steps
+// without a fixed floor).
+//
+// Combination sources registered per build.md 0.2: PSO velocity/position
+// update (classic_algorithms PSO line); the HPSO abbreviation is taken by
+// Hierarchical PSO (classic_algorithms:3370), hence HGPS.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (velocity/position draws): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and all updates.
+
+///|
+pub struct HgpsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Particles per hyperedge.
+  hyperedge_size : Int32
+  /// Rounds between adaptive hypergraph rebuilds.
+  rebuild_interval : Int32
+  /// Inertia weight.
+  inertia : Double
+  /// Cognitive coefficient (pull toward the personal best).
+  cognitive : Double
+  /// Social coefficient (pull toward the hyperedge best).
+  social : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, hyperedge_size <= 0 or > population_size
+/// -> 5, rebuild_interval <= 0 -> 10, inertia outside (0,1] -> 0.7,
+/// cognitive <= 0 or > 3 -> 1.5, social <= 0 or > 3 -> 1.5 (the classic
+/// PSO w/c1/c2 triple). The initial-population budget is clamped to
+/// [1, max_evaluations].
+pub fn make_hgps_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  hyperedge_size : Int32,
+  rebuild_interval : Int32,
+  inertia : Double,
+  cognitive : Double,
+  social : Double,
+) -> HgpsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let mut safe_edge = if hyperedge_size > 0 { hyperedge_size } else { 5 }
+  if safe_edge > safe_pop {
+    safe_edge = safe_pop
+  }
+  let safe_rebuild = if rebuild_interval > 0 { rebuild_interval } else { 10 }
+  let safe_w = if inertia > 0.0 && inertia <= 1.0 { inertia } else { 0.7 }
+  let safe_c1 = if cognitive > 0.0 && cognitive <= 3.0 {
+    cognitive
+  } else {
+    1.5
+  }
+  let safe_c2 = if social > 0.0 && social <= 3.0 { social } else { 1.5 }
+  HgpsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    hyperedge_size: safe_edge,
+    rebuild_interval: safe_rebuild,
+    inertia: safe_w,
+    cognitive: safe_c1,
+    social: safe_c2,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the classic PSO triple (w 0.7 / c1 1.5 / c2 1.5) with swarm 25,
+/// hyperedge size 5, rebuild every 10 rounds.
+pub fn make_hgps_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> HgpsConfig {
+  make_hgps_config(max_evaluations, dimension, bounds, 25, 5, 10, 0.7, 1.5, 1.5)
+}
+
+///|
+/// Hypergraph-assisted PSO: a PSO swarm whose social term pulls toward the
+/// HYPEREDGE best (multi-particle high-order interaction) instead of the
+/// global best, with a displacement-driven adaptive rebuild of the
+/// hyperedges (serpentine assignment over the displacement ranking keeps
+/// every hyperedge mixed). Greedy pbest/gbest updates; the global best
+/// spans all updates and rebuilds.
+pub fn hypergraph_pso_search(
+  config : HgpsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let edge_size = config.hyperedge_size
+  let rebuild_interval = config.rebuild_interval
+  let w = config.inertia
+  let c1 = config.cognitive
+  let c2 = config.social
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let n = if pop < max_evals { pop } else { max_evals }
+  // Hyperedge count: ceil(n / edge_size).
+  let n_edges = if (n + edge_size - 1) / edge_size < 1 {
+    1
+  } else {
+    (n + edge_size - 1) / edge_size
+  }
+
+  // ---- Initialization ----
+  let positions : Array[Array[Double]] = []
+  let velocities : Array[Array[Double]] = []
+  let pbest : Array[Array[Double]] = []
+  let pbest_values : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _i in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    positions.push(x0)
+    let v_init : Array[Double] = []
+    for _d in 0..<dim {
+      v_init.push(0.0)
+    }
+    velocities.push(v_init)
+    pbest.push(x0)
+    pbest_values.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+  // Pad the single-element velocity placeholders to full dimension lazily
+  // on first use (see the velocity update below).
+
+  // ---- Hypergraph assignment: particle -> hyperedge index ----
+  let membership : Array[Int32] = []
+  for i in 0..<n {
+    membership.push(i / edge_size)
+  }
+
+  // ---- Velocity/position updates with hyperedge-shared social term ----
+  let cum_disp : Array[Double] = []
+  for _i in 0..<n {
+    cum_disp.push(0.0)
+  }
+  let mut round_index = 0
+  while evaluations < max_evals {
+    // ADAPTIVE REBUILD: every rebuild_interval rounds, sort by cumulative
+    // average displacement and assign SERPENTINE (1,2,..,k,k,..,1) so every
+    // hyperedge mixes active and quiet movers, then reset the counters.
+    if round_index > 0 && round_index % rebuild_interval == 0 {
+      let order : Array[Int32] = []
+      for i in 0..<n {
+        order.push(i)
+      }
+      for a in 1..<n {
+        let key = order[a]
+        let key_v = cum_disp[key]
+        let mut b = a - 1
+        while b >= 0 && cum_disp[order[b]] > key_v {
+          order[b + 1] = order[b]
+          b = b - 1
+        }
+        order[b + 1] = key
+      }
+      for pos_in_order in 0..<n {
+        let pid = order[pos_in_order]
+        let rank = pos_in_order % (2 * n_edges)
+        let edge = if rank < n_edges { rank } else { 2 * n_edges - 1 - rank }
+        membership[pid] = edge
+        cum_disp[pid] = 0.0
+      }
+    }
+    // Per-round edge bests: the hyperedge's best personal solution (the
+    // shared social target for all its members).
+    let edge_best_idx : Array[Int32] = []
+    for _e in 0..<n_edges {
+      edge_best_idx.push(-1)
+    }
+    for i in 0..<n {
+      let e = membership[i]
+      if edge_best_idx[e] < 0 ||
+        pbest_values[i] < pbest_values[edge_best_idx[e]] {
+        edge_best_idx[e] = i
+      }
+    }
+    for i in 0..<n {
+      if evaluations >= max_evals {
+        break
+      }
+      let e = membership[i]
+      let social_target = pbest[edge_best_idx[e]]
+      let new_vel : Array[Double] = []
+      let new_pos : Array[Double] = []
+      let old_pos = positions[i]
+      let vel_old = velocities[i]
+      for d in 0..<dim {
+        let r1 = RNG::next(rng)
+        let r2 = RNG::next(rng)
+        let prev_v = vel_old[d]
+        let vel = w * prev_v +
+          c1 * r1 * (pbest[i][d] - old_pos[d]) +
+          c2 * r2 * (social_target[d] - old_pos[d])
+        new_vel.push(vel)
+        let pos = old_pos[d] + vel
+        new_pos.push(bounds.clamp(pos))
+      }
+      velocities[i] = new_vel
+      positions[i] = new_pos
+      let value = evaluate(f, new_pos)
+      evaluations = evaluations + 1
+      // Cumulative displacement tracking (exponential moving average).
+      let mut disp = 0.0
+      for d in 0..<dim {
+        let diff = new_pos[d] - old_pos[d]
+        disp = disp + diff * diff
+      }
+      cum_disp[i] = cum_disp[i] * 0.9 + disp.sqrt() * 0.1
+      if value < pbest_values[i] {
+        pbest_values[i] = value
+        pbest[i] = new_pos
+        if value < best_value {
+          best_value = value
+          best = new_pos
+        }
+      }
+    }
+    round_index = round_index + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

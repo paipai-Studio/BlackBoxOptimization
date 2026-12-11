@@ -1687,6 +1687,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.hypergraph_pso_search(
+          @lib.make_hgps_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -11855,6 +11864,278 @@ test "ZIVARI: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.zivari_grouped_tlbo_search(
     @lib.make_zivari_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== HGPS (Hypergraph-assisted PSO) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_hgps.mbt / probe_hgps_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2026-08-07 "HPSO: Particle Swarm Optimization with
+//   Hypergraph-Based Topology"（摘要适配；HPSO 缩写被 Hierarchical PSO 占
+//   用 → HGPS）。矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；
+//   预算曲线 Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、
+//   RasStd d=30；参数扫描 hyperedge_size {3,5,10} × rebuild_interval
+//   {5,10,20}；holdout seeds 2000-2009 复验。机制：PSO 基底（w/c1/c2）+
+//   超图拓扑（社会项拉向超边最优——超边内多粒子共享社会信息）+ 自适应
+//   超图重建（每 10 轮按累计平均位移蛇形重分配——结构级多样性保持）。
+// - 结果（条款 4 负结果）：**超边社会项双面性 + Sph 全线劣化 + 对 ZIVARI
+//   全面劣势**。亮点：Ack d=30 HGPS 0.187 vs PSO 1.162（**7/10 holdout
+//   9/10，-84%**——超边社会项在高维多峰显著优于全局 best）、Gri d=5
+//   0.0222 vs 聚集 0.1931（**holdout 10/10**——聚集打破微弱但稳定）、
+//   AckStd d=30 2.30/2.19 vs PSO 6.30/5.63（**-63%，holdout 4/5**）；
+//   灾难：Sph 全线 0-1/10 vs PSO（0.0076-0.0159 vs PSO 0.0020-0.0047，
+//   holdout 0/10——超边最优信息质量低于全局 best）、AckStd d=10 HGPS
+//   2.12 vs PSO 0.76（holdout 4/5 反向）；vs ZIVARI 全线 0-6/10（ZIVARI
+//   全面占优）。参数扫描：**Ack/Ras edge_size 单调递增价值**（Ack edge=10
+//   0.146 < 5 0.198 < 3 0.559——大超边信息质量高）、rebuild 中等频率最优。
+// - 机理（三条，入记忆）：① **"超边社会项的双面性"**（拓扑维度确认）：
+//   超边最优（低信息质量高多样性）vs 全局 best（高信息质量低多样性）的
+//   trade-off 随问题维度与多峰性变化——高维多峰（Ack d=30）超边优、单峰
+//   /大域低维全局优；**与 ZIVARI 组数单调递增的矛盾**——ZIVARI 的确定
+//   性教师移动不受此 trade-off 影响（确定性收敛压倒信息质量）。② **"结
+//   构级多样性的新维度"**：自适应超图重建在信息流结构层面保持多样性
+//   （此前多样性通道都是位置级：重生/斥力/跳跃——拓扑重建是首个结构级
+//   通道）。③ **vs ZIVARI 全面劣势**：组间分层的确定性教师移动 > 超边
+//   社会项的 PSO 惯性——结构创新不敌收敛机制（TLBO 确定性收敛是关键差
+//   异——ZIVARI 继承了它而 HGPS 的 PSO 基底没有）。
+// - 判定（build.md 0.6 条款 4）：Ack d=30 亮点不足以条款 1（Sph 全线劣
+//   化 PSO + AckStd d=10 反向 + 对 ZIVARI 全面劣势）→ 负结果/多样性登
+//   记；机理教学价值（超边双面性 + 结构级多样性维度）→ 双反例 + 亮点
+//   边界固化。
+
+///|
+test "HGPS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Hypergraph-assisted PSO" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_hgps_config(100, 3, bounds, 0, 0, 0, 1.5, -0.5, 4.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.hyperedge_size == 5)
+  assert_true(fallback.rebuild_interval == 10)
+  assert_true(fallback.inertia == 0.7)
+  assert_true(fallback.cognitive == 1.5)
+  assert_true(fallback.social == 1.5)
+}
+
+///|
+test "HGPS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "HGPS: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "HGPS: L6 hyperedge duality counter-examples + positive boundaries" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 反例 1（超边最优信息质量劣化）：Sph d=10 B=2000，PSO 对 HGPS holdout
+  // 10/10（0.0012 vs 0.0122）——单峰上超边最优的社会信息质量低于全局
+  // best，收敛慢。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.pso(
+      @lib.make_pso_config(2000, 10, bounds, 30, 0.7, 1.5, 1.5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rh = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rh.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（大域低维反向）：AckStd d=10 B=2000，PSO 对 HGPS holdout 4/5
+  // （0.758 vs 2.124）——大域低维同样需要全局 best 引导。
+  let mut w10_wins = 0
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.pso(
+      @lib.make_pso_config(2000, 10, wide, 30, 0.7, 1.5, 1.5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rh = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rh.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 3)
+  // 亮点边界固化 1（超边社会项的高维多峰价值）：Ack d=30 B=6000 HGPS vs
+  // PSO holdout 9/10（0.187 vs 1.162，-84%）——高维多峰上超边最优的多
+  // 样性保持价值。
+  let mut a30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rh = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.pso(
+      @lib.make_pso_config(6000, 30, bounds, 30, 0.7, 1.5, 1.5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rh.best_value < rp.best_value {
+      a30_wins = a30_wins + 1
+    }
+  }
+  assert_true(a30_wins >= 8)
+  // 亮点边界固化 2（Gri d=5 聚集打破）：HGPS vs MRS holdout 10/10
+  // （0.0222 vs 聚集 0.1931）——超边社会项+重建的多样性价值。
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rh = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rh.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 9)
+  // 亮点边界固化 3（AckStd d=30 大域亮点）：HGPS vs PSO holdout 4/5
+  // （2.30 vs 6.30，-63%）——高维大域上超边社会项优势重现。
+  let mut w30_wins = 0
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rh = @lib.hypergraph_pso_search(
+      @lib.make_hgps_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.pso(
+      @lib.make_pso_config(6000, 30, wide, 30, 0.7, 1.5, 1.5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rh.best_value < rp.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 3)
+}
+
+///|
+test "HGPS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.hypergraph_pso_search(
+    @lib.make_hgps_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
