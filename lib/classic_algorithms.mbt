@@ -11888,3 +11888,278 @@ pub fn path_construction_imitation_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Bombardier Spray Optimizer (BSO: threat-driven spray defense x
+// distance-aware escape x differential foraging) =====
+//
+// BSO is adapted from the arxiv abstract "Bombardier Beetle Optimizer: A
+// Novel Bio-Inspired Algorithm for Global Optimization" (2025-10-19): the
+// bombardier beetle defends by spraying hot irritant chemicals when
+// threatened (a regulated reaction chamber) and escapes by measuring its
+// distance to the predator and flying away. The registry-level adaptation
+// maps the abstract onto three channels per draw (the paper's formulas are
+// not in the abstract, so this is a mechanism-level adaptation):
+//   1. ESCAPE (priority channel): when the particle is within
+//      escape_radius_ratio * span of the THREAT SOURCE - the swarm WORST
+//      solution, the proxy of a trapped basin - it flies away with a large
+//      step (escape_ratio * span) along the away-from-threat direction;
+//   2. SPRAY DEFENSE: with probability spray_prob the particle performs a
+//      directional burst AWAY from the threat (amplitude spray_ratio * span
+//      times a random attenuation u in [0,1)) - the chemical spray;
+//   3. DIFFERENTIAL FORAGING: otherwise a differential move
+//      x_i + F * (x_a - x_b) with two random peers (the DE-style social
+//      learning channel; combination source registered per build.md 0.2).
+//
+// The THREAT SOURCE being the WORST solution (not the best) is the key
+// design inversion versus leader-pull swarms (PCIA's popular channel
+// collapsed diversity onto a single leader - mechanism family "leader
+// collapse"): repelling from the worst keeps particles out of the trapped
+// basin without funneling them onto one point.
+//
+// Combination sources registered per build.md 0.2: the beetle metaphor
+// exists as BAS (Beetle Antennae Search - a single-point dual-antennae
+// gradient probe, mechanically unrelated, registered as prior art); the
+// differential move exists in DE/SADE lines (registered as combination
+// source). BBO is taken by Biogeography-Based Optimization, hence the
+// display name "Bombardier Spray Optimizer" (BSO).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (channels): every draw is guarded by `evaluations < max_evaluations`.
+// The global best spans the initial population and all channels.
+
+///|
+pub struct BspConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Probability of the spray-defense channel per draw.
+  spray_prob : Double
+  /// Spray burst amplitude as a fraction of the domain width.
+  spray_ratio : Double
+  /// Distance to the threat below which the escape channel fires,
+  /// as a fraction of the domain width.
+  escape_radius_ratio : Double
+  /// Escape flight amplitude as a fraction of the domain width.
+  escape_ratio : Double
+  /// Differential foraging step weight.
+  diff_weight : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, spray_prob outside [0,1] -> 0.3,
+/// spray_ratio outside (0,1] -> 0.15, escape_radius_ratio outside (0,1]
+/// -> 0.25, escape_ratio outside (0,1] -> 0.5, diff_weight <= 0 or > 2
+/// -> 0.7. The initial-population budget is clamped to [1, max_evaluations].
+pub fn make_bsp_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  spray_prob : Double,
+  spray_ratio : Double,
+  escape_radius_ratio : Double,
+  escape_ratio : Double,
+  diff_weight : Double,
+) -> BspConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_spray_prob = if spray_prob >= 0.0 && spray_prob <= 1.0 {
+    spray_prob
+  } else {
+    0.3
+  }
+  let safe_spray = if spray_ratio > 0.0 && spray_ratio <= 1.0 {
+    spray_ratio
+  } else {
+    0.15
+  }
+  let safe_radius = if escape_radius_ratio > 0.0 && escape_radius_ratio <= 1.0 {
+    escape_radius_ratio
+  } else {
+    0.25
+  }
+  let safe_escape = if escape_ratio > 0.0 && escape_ratio <= 1.0 {
+    escape_ratio
+  } else {
+    0.5
+  }
+  let safe_diff = if diff_weight > 0.0 && diff_weight <= 2.0 {
+    diff_weight
+  } else {
+    0.7
+  }
+  BspConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    spray_prob: safe_spray_prob,
+    spray_ratio: safe_spray,
+    escape_radius_ratio: safe_radius,
+    escape_ratio: safe_escape,
+    diff_weight: safe_diff,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), spray 0.3 / 0.15, escape radius
+/// 0.25 / flight 0.5, differential weight 0.7 (DE's classic value).
+pub fn make_bsp_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> BspConfig {
+  make_bsp_config(
+    max_evaluations, dimension, bounds, 25, 0.3, 0.15, 0.25, 0.5, 0.7,
+  )
+}
+
+///|
+/// Bombardier Spray Optimizer search: a swarm whose threat source is the
+/// swarm WORST solution. Each draw picks a channel - escape flight when
+/// within the escape radius of the threat, directional spray burst away
+/// from the threat, or differential foraging with two random peers.
+/// Purely greedy acceptance per particle; the global best spans all
+/// channels.
+pub fn bombardier_spray_optimizer_search(
+  config : BspConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let spray_prob = config.spray_prob
+  let spray_ratio = config.spray_ratio
+  let escape_radius_ratio = config.escape_radius_ratio
+  let escape_ratio = config.escape_ratio
+  let diff_weight = config.diff_weight
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated beetle per particle ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut worst_index = 0
+  let mut worst_value = -1.0e308
+  let mut evaluations = 0
+  for j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+    if v0 > worst_value {
+      worst_value = v0
+      worst_index = j
+    }
+  }
+
+  // ---- Channels: escape / spray defense / differential foraging ----
+  while evaluations < max_evals {
+    // The threat source tracks the CURRENT worst solution each sweep.
+    let threat : Array[Double] = pop_x[worst_index].copy()
+    let escape_radius = full_width * escape_radius_ratio
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      // Away-from-threat direction (normalized) and Euclidean distance.
+      let mut dist = 0.0
+      for d in 0..<dim {
+        let diff = pop_x[j][d] - threat[d]
+        dist = dist + diff * diff
+      }
+      let dist = dist.sqrt()
+      let candidate : Array[Double] = []
+      if dist > 0.0 && dist < escape_radius {
+        // ESCAPE: large flight away from the threat.
+        for d in 0..<dim {
+          let away = (pop_x[j][d] - threat[d]) / dist
+          let flight = away * full_width * escape_ratio
+          candidate.push(bounds.clamp(pop_x[j][d] + flight))
+        }
+      } else {
+        let r = RNG::next(rng)
+        if r < spray_prob && dist > 0.0 {
+          // SPRAY DEFENSE: directional burst away from the threat with a
+          // random attenuation (the chemical spray).
+          let u = RNG::next(rng)
+          for d in 0..<dim {
+            let away = (pop_x[j][d] - threat[d]) / dist
+            let burst = away * full_width * spray_ratio * u
+            candidate.push(bounds.clamp(pop_x[j][d] + burst))
+          }
+        } else {
+          // DIFFERENTIAL FORAGING: x_i + F * (x_a - x_b) with two random
+          // peers (the DE-style social learning channel).
+          let mut a = (RNG::next(rng) * n_pop.to_double()).to_int()
+          if a >= n_pop {
+            a = n_pop - 1
+          }
+          let mut b = (RNG::next(rng) * n_pop.to_double()).to_int()
+          if b >= n_pop {
+            b = n_pop - 1
+          }
+          for d in 0..<dim {
+            let diff_move = pop_x[j][d] +
+              diff_weight * (pop_x[a][d] - pop_x[b][d])
+            candidate.push(bounds.clamp(diff_move))
+          }
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        if v < best_value {
+          best_value = v
+          best = candidate
+        }
+      }
+      // The worst index may have changed (the drawn particle improved or
+      // another particle is now the worst) - rescan cheaply each draw.
+      if j == worst_index && v < worst_value {
+        // The previous worst improved; find the new worst among the swarm.
+        worst_value = -1.0e308
+        for t in 0..<n_pop {
+          if pop_v[t] > worst_value {
+            worst_value = pop_v[t]
+            worst_index = t
+          }
+        }
+      }
+      if v > worst_value {
+        worst_value = v
+        worst_index = j
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

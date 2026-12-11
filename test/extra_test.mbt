@@ -1624,6 +1624,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.bombardier_spray_optimizer_search(
+          @lib.make_bsp_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -9895,6 +9904,261 @@ test "PCIA: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.path_construction_imitation_search(
     @lib.make_pcia_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== BSO (Bombardier Spray Optimizer) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_bso.mbt / probe_bso_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2025-10-19 "Bombardier Beetle Optimizer"（摘要适配，非逐
+//   行复刻）。矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；
+//   预算曲线 Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、
+//   RasStd d=30；参数扫描 spray_prob {0.15,0.3,0.6} ×
+//   escape_radius_ratio {0.15,0.25,0.4}；holdout seeds 2000-2009 复验。
+//   通道：escape（威胁半径 0.25 span 内大步 0.5 span 飞离）/ spray 0.3
+//   （远离威胁 0.15 span 爆发扰动）/ differential 0.7（差分觅食）；威胁
+//   源 = 群体最差解（反 leader 聚集设计）。查重事故：BBO 与 BSO 缩写均
+//   被占用（BBO=Biogeography-Based Optimization、BSO=注册表 Brain Storm
+//   Optimization 显示名——查重只查了 BBO 漏了 BSO，编译期 make_bso_config
+//   重名冲突才暴露），换显示名 "Bombardier Spray Optimizer"（BSP config）。
+// - 结果（条款 4 负结果，**二十七轮最差**）：**全部 20 cell 无一正**，
+//   对 PCIA 全 0/10、对 MRS/DDL 几乎全 0/10（仅 Ros d=20/Gri d=5/10 各
+//   1-5/10）。灾难：Sph d=10 1.88 vs MRS 5.60e-16（**3.4e15 倍**，holdout
+//   0/10）、Ack d=10 3.39（**1.1e8 倍**，holdout 0/10）、Ros d=10 37 倍、
+//   Ras d=10 5.4 倍；PCIA 对照全胜（Sph d=10 45 倍劣化 PCIA）。唯一非
+//   灾难区 AckStd d=10 med 11.75（holdout）vs MRS 19.44（**-40%**）。
+//   参数扫描单调指向关闭全部防御通道：Ack spray=0.15 < 0.3 < 0.6、Gri
+//   radius=0.15 < 0.25 < 0.4。
+// - 机理（三条，入记忆）：① **⑯"远离差解 ≠ 逼近好解——威胁驱动的方向
+//   真空"**（新机理）：喷射/逃逸的远离威胁方向与最优方向正交无关——多
+//   样性保持（远离 worst）不等于收敛引导（向 best），纯排斥设计无收敛
+//   动力；**PCIA leader 塌缩（单点吸引失败）vs BSO threat 排斥（纯排斥
+//   失败）——吸引-排斥平衡是群体调度的第三根本权衡**（与探索-精修配比
+//   并列）。② **⑮扩展确认："差分步长的群体间距依赖"**——差分移动步
+//   长 = F×粒子间距，群体间距不收缩（喷射/逃逸持续扰动）→ 步长恒定 →
+//   精度地板（Sph 3.4e15 倍）——精度需要显式收缩调度（PCIA local_ratio/
+//   BSO 差分间距/FHZ step_max 三例统一）。③ **防御通道双负贡献**——
+//   spray/radius 参数单调指向关闭两通道，远离 worst 的预算全部浪费。
+// - 判定（build.md 0.6 条款 4）：全面灾难违反一切正面判据 → 负结果/
+//   多样性登记；机理教学价值（威胁驱动方向真空 + 吸引-排斥权衡 + 差分
+//   间距精度地板）→ 三反例固化 + AckStd 大域微亮边界固化。
+
+///|
+test "BSO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Bombardier Spray Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_bsp_config(
+    100, 3, bounds, 0, 1.5, -0.5, 0.0, 3.0, -0.7,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.spray_prob == 0.3)
+  assert_true(fallback.spray_ratio == 0.15)
+  assert_true(fallback.escape_radius_ratio == 0.25)
+  assert_true(fallback.escape_ratio == 0.5)
+  assert_true(fallback.diff_weight == 0.7)
+}
+
+///|
+test "BSO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "BSO: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "BSO: L6 triple counter-examples (precision floor, direction vacuum, threat worse than leader)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（差分间距精度地板）：Sph d=10 B=2000，MRS 对 BSO holdout
+  // 10/10（3.4e15 倍）——差分步长 = F×粒子间距，群体间距不收缩（喷射/
+  // 逃逸持续扰动）→ 步长恒定（⑮家族：精度需要显式收缩调度）。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rb.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（threat 排斥无收敛引导）：Ack d=10 B=2000，MRS 对 BSO holdout
+  // 10/10（1.1e8 倍）。
+  let mut a10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rb.best_value {
+      a10_wins = a10_wins + 1
+    }
+  }
+  assert_true(a10_wins >= 9)
+  // 反例 3（threat 反转比 leader 聚集更差）：Sph d=10 B=2000，PCIA 对
+  // BSO holdout 10/10（45 倍）——吸引-排斥权衡的 BSO 端点证据。
+  let mut p10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rb.best_value {
+      p10_wins = p10_wins + 1
+    }
+  }
+  assert_true(p10_wins >= 9)
+}
+
+///|
+test "BSO: positive boundary fixed (AckStd wide-domain repulsion value)" {
+  // 唯一非灾难区（大域排斥的粗粒度多样性价值）：AckStd d=10 B=2000，
+  // BSO med 11.75（holdout）vs MRS med 19.44（-40%）——远离 worst 把粒
+  // 子推离聚集区，但远差于 PCIA 全局采样（3.06）——排斥的多样性价值
+  // 有但无收敛引导放大不了。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let bvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.bombardier_spray_optimizer_search(
+      @lib.make_bsp_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    bvals.push(rb.best_value)
+  }
+  let bsorted = bvals.copy()
+  bsorted.sort()
+  let bso_med = bsorted[2]
+  assert_true(bso_med < 15.0)
+}
+
+///|
+test "BSO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.bombardier_spray_optimizer_search(
+    @lib.make_bsp_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
