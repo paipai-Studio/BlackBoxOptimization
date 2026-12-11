@@ -12676,3 +12676,259 @@ pub fn ebola_optimization_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Cognitive Memory-Driven Optimization (CMDO: three search recipes
+// selected by a recent-experience window with positive AND negative
+// evidence) =====
+//
+// CMDO is adapted from the arxiv abstract "CMDO: A Cognitive Memory-Driven
+// Optimization Algorithm for Adaptive Population-Based Search" (2026-09-28).
+// The paper's three-tier cognitive memory (working / episodic / consolidated)
+// with similarity retrieval is DISCRETIZED for a black-box value-only
+// interface into a sliding-window experience archive over three search
+// recipes (the paper's exploratory / directed / local behaviors):
+//   1. EXPLORATORY - wholesale respawn at a fresh random point;
+//   2. DIRECTED    - pull toward the swarm best with a random fraction v
+//      up to directed_pull;
+//   3. LOCAL       - small uniform drift (local_ratio).
+// After every draw the outcome is archived as (recipe, normalized gain
+// gain/span, SIGNED - failures store negative evidence). A recipe is chosen
+// by the mean archived gain over the last memory_capacity experiences
+// (window mean = the episodic memory; the capacity bound = forgetting, the
+// simplified stand-in for consolidation). Untried recipes are pulled once
+// (cold start), and a mean of exactly zero (no evidence in the window)
+// ranks below any positive mean but above negative ones.
+//
+// Mechanism positioning (build.md 0.5): CMDO is the literature-level
+// systematization of the EOSA probe's mechanism #17 "state-machine memory"
+// - the memory-architecture complexity gradient runs EOSA (single
+// persistent state) -> CMDO (windowed experience archive with signed
+// evidence). The negative-evidence channel (storing failures) is new to
+// the registry. The no-shrinking-width precision floor (mechanism #15)
+// and the clustering-break global-sampling family (mechanism #16)
+// hypotheses apply as in PCIA/AHO/EOSA.
+//
+// Combination sources registered per build.md 0.2: recipe selection by
+// windowed signed means is a WCG-line credit variant (width tiers ->
+// recipes); the toward-best pull and random respawn channels exist in
+// PCIA/AHO/EOSA lines (registered as combination sources).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (recipe draws): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and all recipes.
+
+///|
+pub struct CmdoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Experience window length (episodic memory capacity).
+  memory_capacity : Int32
+  /// Local recipe drift amplitude as a fraction of the domain width.
+  local_ratio : Double
+  /// Directed recipe pull fraction cap toward the swarm best.
+  directed_pull : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, memory_capacity <= 0 -> 20, local_ratio
+/// outside (0,1] -> 0.05, directed_pull outside (0,1] -> 1.0. The
+/// initial-population budget is clamped to [1, max_evaluations].
+pub fn make_cmdo_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  memory_capacity : Int32,
+  local_ratio : Double,
+  directed_pull : Double,
+) -> CmdoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_cap = if memory_capacity > 0 { memory_capacity } else { 20 }
+  let safe_local = if local_ratio > 0.0 && local_ratio <= 1.0 {
+    local_ratio
+  } else {
+    0.05
+  }
+  let safe_pull = if directed_pull > 0.0 && directed_pull <= 1.0 {
+    directed_pull
+  } else {
+    1.0
+  }
+  CmdoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    memory_capacity: safe_cap,
+    local_ratio: safe_local,
+    directed_pull: safe_pull,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), window 20 (episodic memory), local
+/// 0.05, directed pull 1.0 (the full way to the best is reachable).
+pub fn make_cmdo_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> CmdoConfig {
+  make_cmdo_config(max_evaluations, dimension, bounds, 25, 20, 0.05, 1.0)
+}
+
+///|
+/// Cognitive Memory-Driven Optimization: a swarm where every draw's recipe
+/// (exploratory respawn / directed pull / local drift) is chosen by the
+/// mean SIGNED gain archived over the last memory_capacity experiences -
+/// positive and negative evidence alike, old evidence forgotten. Purely
+/// greedy acceptance per particle; the global best spans all recipes.
+pub fn cognitive_memory_optimization_search(
+  config : CmdoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let capacity = config.memory_capacity
+  let local_ratio = config.local_ratio
+  let directed_pull = config.directed_pull
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated particle each ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Episodic memory: FIFO list of (recipe, signed normalized gain) ----
+  // Three recipes: 0 = exploratory, 1 = directed, 2 = local. The list holds
+  // at most `capacity` individual experiences; retrieval walks the list to
+  // compute each recipe's mean SIGNED gain (failures drag their recipe's
+  // mean down - negative evidence suppresses the recipe).
+  let mem_recipe : Array[Int32] = []
+  let mem_gains : Array[Double] = []
+
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      // Recipe retrieval: cold-start pull-once for unseen recipes, then
+      // argmax of the windowed mean SIGNED gain over the archived list.
+      let mut recipe = -1
+      for t in 0..<3 {
+        let mut seen = false
+        for e in mem_recipe {
+          if e == t {
+            seen = true
+            break
+          }
+        }
+        if !seen {
+          recipe = t
+          break
+        }
+      }
+      if recipe < 0 {
+        let mut best_score = 1.0e308 * -1.0
+        for t in 0..<3 {
+          let mut sum = 0.0
+          let mut cnt = 0
+          for e in 0..<mem_recipe.length() {
+            if mem_recipe[e] == t {
+              sum = sum + mem_gains[e]
+              cnt = cnt + 1
+            }
+          }
+          let mean = sum / cnt.to_double()
+          if mean > best_score {
+            best_score = mean
+            recipe = t
+          }
+        }
+      }
+      let candidate : Array[Double] = []
+      if recipe == 0 {
+        // EXPLORATORY: wholesale respawn at a fresh random point.
+        for _d in 0..<dim {
+          let rr = RNG::next(rng)
+          let lo = bounds.min
+          candidate.push(bounds.clamp(lo + rr * full_width))
+        }
+      } else if recipe == 1 {
+        // DIRECTED: pull toward the swarm best with a random fraction v.
+        let v = RNG::next(rng) * directed_pull
+        for d in 0..<dim {
+          let moved = pop_x[j][d] + v * (best[d] - pop_x[j][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      } else {
+        // LOCAL: small uniform drift around the current position.
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) *
+            full_width *
+            local_ratio /
+            2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      // Archive the SIGNED normalized outcome into the episodic window
+      // (forgetting: evict the oldest experience when the buffer is full).
+      let gain = (pop_v[j] - v) / (full_width + 1.0e-300)
+      if mem_recipe.length() >= capacity {
+        let _ = mem_recipe.remove(0)
+        let _ = mem_gains.remove(0)
+      }
+      mem_recipe.push(recipe)
+      mem_gains.push(gain)
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

@@ -1651,6 +1651,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.cognitive_memory_optimization_search(
+          @lib.make_cmdo_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -10732,6 +10741,263 @@ test "EOSA: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.ebola_optimization_search(
     @lib.make_eosa_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== CMDO (Cognitive Memory-Driven Optimization) — 条款 4 负结果/多样性
+// 登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_cmdo.mbt / probe_cmdo_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2026-09-28 "CMDO: A Cognitive Memory-Driven Optimization
+//   Algorithm"（摘要离散化适配：三层认知记忆 → 近期窗口经验存档 + 正负
+//   证据，非逐行复刻）。矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds
+//   （[-5,5]）；预算曲线 Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd
+//   d=10/30、RasStd d=30；参数扫描 memory_capacity {10,20,40} ×
+//   local_ratio {0.02,0.05,0.1}；holdout seeds 2000-2009 复验。通道（配
+//   方检索，窗口 SIGNED 均值 argmax）：exploratory（均匀重生）/ directed
+//   （向 best 拉动 ≤1.0）/ local（漂移 0.05）；窗口 20 条遗忘。
+// - 结果（条款 4 负结果）：**对 EOSA 全面劣势（⑧粒子绑定反例）+ Gri 打
+//   破微亮**。CMDO vs EOSA：Sph d=10-30 0/10、0/10、0/10（EOSA 优 9-10
+//   倍，holdout 10/10）、Ros d=20/30 0/10、Ras d=20/30 0/10、Ack 全线
+//   0/10、0/10、1/10（holdout 9/10）、Gri d=20/30 1/10、0/10——**仅
+//   Sph d=5 2/10 与 Gri d=5 7/10（holdout 9/10）两 cell 达标**；大域
+//   AckStd CMDO 8.85/7.30 vs EOSA 2.89/4.26（holdout EOSA 5/5）——**家
+//   族排序全维度确认：EOSA > PCIA > AHO > CMDO（> BSO）**，CMDO 是群体
+//   隐喻家族第二弱（仅强于 BSO）；亮点：Gri d=5/10 vs MRS 7/10（聚集
+//   打破家族第七成员，exploratory 重生通道）；vs AHO 混合（3-8/10）。
+//   参数扫描：**Gri cap 单调递减**（cap=10 0.0162 < 20 0.0428 < 40
+//   0.0626——窗口越长跨粒子混合越多越差）。
+// - 机理（三条，入记忆）：① **⑱"记忆的粒子绑定效应"**（新机理，⑰深
+//   化）：经验记忆的价值在于**按粒子个体存储**（EOSA 每粒子状态保留个
+//   体收敛轨迹），全局混合（CMDO 窗口把所有粒子经验平均）把异质个体经
+//   验稀释为噪声（粒子 A 在好区域的 directed 成功 + 粒子 B 在差区域的
+//   directed 失败 → 抵消）——**记忆架构的粒子绑定 > 全局统计**；cap 单
+//   调递减是关键佐证（窗口越长混合越多越差）；机理⑰家族排序修正：
+//   EOSA > PCIA > AHO > CMDO > BSO（记忆架构复杂度梯度逆转——三层认
+//   知记忆 < 单状态持久）。② **负证据窗口在跨粒子混合下失效**——正负
+//   证据同窗平均时异质个体经验正负抵消（CMDO 的"正负证据都用"设计在
+//   全局混合下退化为噪声源）。③ CMDO exploratory 重生提供 Gri 聚集打
+//   破（d=5/10 7/10）——重生通道家族第七成员（与 PCIA random/AHO
+//   jumping/EOSA death 同源：无 width 束缚全局采样）。
+// - 判定（build.md 0.6 条款 4）：对 EOSA 全面劣势违反一切正面判据 →
+//   负结果/多样性登记；机理教学价值（⑱粒子绑定 + 负证据失效条件）→
+//   双反例 + 亮点边界固化。
+
+///|
+test "CMDO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Cognitive Memory-Driven Optimization" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_cmdo_config(100, 3, bounds, 0, 0, -0.5, 3.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.memory_capacity == 20)
+  assert_true(fallback.local_ratio == 0.05)
+  assert_true(fallback.directed_pull == 1.0)
+}
+
+///|
+test "CMDO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "CMDO: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.cognitive_memory_optimization_search(
+      @lib.make_cmdo_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "CMDO: L6 particle-binding counter-examples + precision floor" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（⑧粒子绑定效应）：Sph d=10 B=2000，EOSA 对 CMDO holdout
+  // 10/10（EOSA 0.013 vs CMDO 0.118，9 倍）——每粒子状态记忆优于全局
+  // 混合窗口（异质个体经验平均为噪声）。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.cognitive_memory_optimization_search(
+      @lib.make_cmdo_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if re.best_value < rc.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（多峰上同样成立）：Ack d=10 B=2000，EOSA 对 CMDO holdout
+  // 9/10。
+  let mut a10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let re = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.cognitive_memory_optimization_search(
+      @lib.make_cmdo_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if re.best_value < rc.best_value {
+      a10_wins = a10_wins + 1
+    }
+  }
+  assert_true(a10_wins >= 8)
+  // 反例 3（⑮精度地板）：Sph d=10 B=2000，MRS 对 CMDO holdout 10/10
+  // （local_ratio 0.05 固定小步 → 精度恒定）。
+  let mut s10m_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.cognitive_memory_optimization_search(
+      @lib.make_cmdo_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      s10m_wins = s10m_wins + 1
+    }
+  }
+  assert_true(s10m_wins >= 9)
+}
+
+///|
+test "CMDO: positive boundary fixed (Gri clustering break via exploratory)" {
+  // 亮点边界（聚集打破家族第七成员）：Gri d=5 B=1000 CMDO vs MRS 探针
+  // 7/10、holdout 9/10（0.0704 vs 聚集 0.1931）——exploratory 重生通道
+  // 的全局采样价值（与 PCIA random/AHO jumping/EOSA death 同源）。
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.cognitive_memory_optimization_search(
+      @lib.make_cmdo_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 8)
+}
+
+///|
+test "CMDO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.cognitive_memory_optimization_search(
+    @lib.make_cmdo_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
