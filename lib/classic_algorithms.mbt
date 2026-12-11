@@ -10665,3 +10665,253 @@ pub fn block_credit_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Decoupled-Width Credit Blocks (DCB: BCG with per-block widths) =====
+//
+// DCB is the DIRECT countermeasure test for the BCG probe's mechanism
+// discovery #11 "shared-schedule freeze mismatch": in BCG all blocks share
+// one width that keeps shrinking while a block is frozen by credit
+// monopolization, so when a frozen block is finally revisited its step size
+// has already collapsed below usefulness (the Sph B=20000 precision stuck
+// at 4.27e-4 - the frozen dimensions' finite error dominated the objective).
+// DCB gives each block its OWN width that shrinks ONLY when that block is
+// drawn, so a frozen block's step size stays valid on release.
+//
+// Mechanism predictions recorded BEFORE the probe (build.md 0.5):
+//   P1 (fix #11): Sph d=10 B=20000 should break BCG's 4.27e-4 ceiling -
+//       the frozen-block release draw becomes useful again. If DCB also
+//       reaches exponential precision, the freeze mismatch was the ONLY
+//       thing separating BCG from WCG on single-peak refinement.
+//   P2 (#10 unchanged): monopolizing a NECESSARY resource is still a
+//       disaster - each draw moves only dim/k dimensions, so DCB is
+//       expected to stay WORSE than WCG (full-dimensional draws) on Sph;
+//       the plausible landing zone is between BCG and WCG.
+//   P3 (new risk - normalization drift): with per-block widths the credit
+//       signal gain/width_b loses comparability across blocks (frequently
+//       drawn blocks shrink their width, amplifying their normalized credit
+//       -> positive feedback on monopolization). If P3 dominates P1, DCB
+//       degrades FURTHER than BCG - itself a mechanism finding.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): credit-selected block draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once. Block count derivation and the width floor
+// (span*1e-300, mechanism family #3) are shared with BCG.
+
+///|
+pub struct DcbConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 shrink rate per round, applied to the DRAWN block only.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// UCB exploration coefficient for the block credit scores.
+  credit_coef : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25, dds_step_size <= 0 -> 1.0,
+/// shrink_rate outside (0,1) -> 0.95, batch_size <= 0 -> 4,
+/// credit_coef <= 0 -> 1.0. The exploration budget is clamped to
+/// [1, max_evaluations] so budget=1 evaluates exactly once.
+pub fn make_dcb_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  credit_coef : Double,
+) -> DcbConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_coef = if credit_coef > 0.0 { credit_coef } else { 1.0 }
+  DcbConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    credit_coef: safe_coef,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the BCG/WCG-verified defaults (0.25 / 1.0 / 0.95 / 4 / 1.0).
+/// Block count is derived, not configured: k = clamp(round(sqrt(d)), 2, 5).
+pub fn make_dcb_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> DcbConfig {
+  make_dcb_config(max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 1.0)
+}
+
+///|
+/// Decoupled-Width Credit Blocks search: a full-budget-share DDS exploration
+/// phase (delegated to the verified `dds` implementation) followed by a
+/// refinement phase whose draws perturb ONE UCB-selected contiguous block -
+/// with PER-BLOCK widths that shrink only when their own block is drawn, so
+/// a credit-frozen block keeps a valid step size on release (the direct
+/// countermeasure to BCG's freeze mismatch). Purely greedy acceptance; the
+/// global best spans both phases.
+pub fn decoupled_width_credit_blocks_search(
+  config : DcbConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let coef = config.credit_coef
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: credit-selected block draws with PER-BLOCK widths ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  // Fixed contiguous block partition (shared with BCG).
+  let k = bcg_block_count(dim)
+  let base_size = dim / k
+  let remainder = dim % k
+  let block_starts : Array[Int32] = []
+  let block_ends : Array[Int32] = []
+  let mut cursor = 0
+  for b in 0..<k {
+    let size = if b < remainder { base_size + 1 } else { base_size }
+    block_starts.push(cursor)
+    block_ends.push(cursor + size)
+    cursor = cursor + size
+  }
+  // THE decoupling: one width per block, shrunk only when its own block is
+  // drawn - a frozen block keeps its step size valid on release (fix for
+  // the BCG freeze mismatch).
+  let widths : Array[Double] = []
+  let sum_gain : Array[Double] = []
+  let pulls : Array[Int32] = []
+  for _b in 0..<k {
+    widths.push(base_width)
+    sum_gain.push(0.0)
+    pulls.push(0)
+  }
+  let mut total_draws = 0
+  while evaluations < max_evals {
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      // Block selection: pull-once cold start for unseen blocks, then UCB
+      // over the width-normalized improvement rates (signed means). With
+      // per-block widths the normalization baseline drifts apart (the P3
+      // risk recorded in the header).
+      let mut sel = -1
+      for t in 0..<k {
+        if pulls[t] == 0 {
+          sel = t
+          break
+        }
+      }
+      if sel < 0 {
+        let ln_total = @math.ln(total_draws.to_double() + 1.0)
+        let mut best_score = 1.0e308 * -1.0
+        for t in 0..<k {
+          let mean = sum_gain[t] / pulls[t].to_double()
+          let bonus = coef * (ln_total / (pulls[t].to_double() + 1.0)).sqrt()
+          let score = mean + bonus
+          if score > best_score {
+            best_score = score
+            sel = t
+          }
+        }
+      }
+      // Perturb ONLY the selected block's dimensions (its OWN width / 2
+      // support, per-dimension independent offsets).
+      let candidate = current.copy()
+      for i in block_starts[sel]..<block_ends[sel] {
+        let r = RNG::next(rng)
+        candidate[i] = bounds.clamp(
+          current[i] + (r * 2.0 - 1.0) * widths[sel] / 2.0,
+        )
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      total_draws = total_draws + 1
+      // Width-normalized signed improvement rate feeds the block credit.
+      let gain = current_value - v
+      sum_gain[sel] = sum_gain[sel] + gain / widths[sel]
+      pulls[sel] = pulls[sel] + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+      // Decoupled shrinkage: only the DRAWN block's width shrinks (with the
+      // underflow floor); frozen blocks keep their step size.
+      let w = widths[sel] * shrink
+      widths[sel] = if w < width_floor { width_floor } else { w }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

@@ -1579,6 +1579,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.decoupled_width_credit_blocks_search(
+          @lib.make_dcb_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -8474,6 +8483,266 @@ test "BCG: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.block_credit_shrinking_search(
     @lib.make_bcg_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== DCB (Decoupled-Width Credit Blocks) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_dcb.mbt / probe_dcb_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   coef 扫描 {0.5,1,2}；holdout seeds 2000-2009 复验。
+// - 结果（条款 4 负结果）：**Gri 微幅新纪录 + Sph/Ack 灾难与 BCG 同级 +
+//   BCG 大域亮点丢失**。新纪录：Gri d=20 0.156026（vs BCG 0.156230/
+//   WCG 0.156326/MRS 0.156426，DCB vs WCG holdout **10/10**）、Gri d=30
+//   0.030278（holdout 9/10）——弱耦合多峰上独立 width 释放了块分解收益。
+//   灾难：Sph d=10 0.057 劣化 WCG 10^15 倍（与 BCG 同级）、Ack d=10
+//   0.366 vs MRS 3.14e-8、Sph B=20000 4.09e-4 **未突破** BCG 4.27e-4
+//   天花板（P1 证伪）；AckStd d=10 BCG 亮点 med 1.71 被 DCB 抹掉
+//   （**19.50**，P3 归一化漂移实锤）。
+// - 机理（两条，信用家族四轮 WCG/CGS/BCG/DCB 的统一理论收口）：①
+//   **⑪修正——"垄断解除条件决定错配显性"**：冻结错配的前提是垄断会
+//   解除。Sph 单峰永续改进 → UCB mean 项压倒 bonus 项 → 垄断永不解除
+//   → 危害 = 冻结维度误差恒定（非步长失配）→ 独立 width 完全无效
+//   （DCB 与 BCG 逐位相同，holdout rel_diff=3.5e-16 机器精度级，Sph
+//   B=20000 天花板同在）；Gri 多峰欺骗 → 垄断块困住信用转负 → 垄断
+//   解除 → 释放时步长有效性决定成败 → 独立 width 修复有效（Gri 新
+//   纪录）。② **⑫"归一化漂移的垄断加固"**（新机理）：独立 width 下
+//   gain/width 归一化基准随块分化 → 高频块 width 小 → 同样 gain 得到
+//   更高信用 → 正反馈加固垄断 → 探索更少（AckStd d=10 BCG 亮点被抹掉
+//   的根源）。
+// - 判定（build.md 0.6 条款 4）：Gri 微幅新纪录不足以条款 1（Sph/Ack
+//   系统性灾难与 BCG 同级、AckStd 亮点丢失）→ 负结果/多样性登记；
+//   机理教学价值（垄断解除条件是信用家族的统一解释 + 归一化漂移是
+//   独立调度的新风险）→ 双反例 + 新纪录边界固化如下。
+
+///|
+test "DCB: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Decoupled-Width Credit Blocks" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法 credit_coef 落回默认 1.0
+  let fallback = @lib.make_dcb_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, -3.0,
+  )
+  assert_true(fallback.credit_coef == 1.0)
+}
+
+///|
+test "DCB: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width floor 防除零信用污染，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "DCB: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.decoupled_width_credit_blocks_search(
+      @lib.make_dcb_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "DCB: L6 double counter-examples and the freeze-mismatch boundary" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1：Sph d=10 B=2000，WCG（3 臂全维）对 DCB holdout 10/10——
+  // 每轮只动 1/3 维度的协同限制与 BCG 同级（⑩必要性分界不变）。
+  let mut wcg_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rw = @lib.width_credit_multi_resolution_search(
+      @lib.make_wcg_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rd = @lib.decoupled_width_credit_blocks_search(
+      @lib.make_dcb_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rw.best_value < rd.best_value {
+      wcg_wins = wcg_wins + 1
+    }
+  }
+  assert_true(wcg_wins >= 9)
+  // 反例 2：Ack d=10 B=2000，MRS（轮转保底）对 DCB holdout 10/10。
+  let mut mrs_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rd = @lib.decoupled_width_credit_blocks_search(
+      @lib.make_dcb_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rd.best_value {
+      mrs_wins = mrs_wins + 1
+    }
+  }
+  assert_true(mrs_wins >= 9)
+  // ⑪修正固化（垄断解除条件）：Sph d=10 单峰永续改进 → 垄断永不解除 →
+  // 独立 width 不改变任何绘制（holdout rel_diff=3.5e-16 机器精度级）——
+  // DCB 与 BCG 在单峰上行为一致，证明"冻结错配"只在垄断解除场景显性。
+  let rd = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(2000, 10, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(5.0),
+  )
+  let rb = @lib.block_credit_shrinking_search(
+    @lib.make_bcg_default_config(2000, 10, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(5.0),
+  )
+  let rel_diff = (rd.best_value - rb.best_value).abs() /
+    (rb.best_value.abs() + 1.0e-12)
+  assert_true(rel_diff < 1.0e-9)
+}
+
+///|
+test "DCB: positive boundary fixed (Gri new registry records)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 新纪录边界：Gri d=20 B=4000 DCB vs WCG 探针 9/10、holdout 10/10
+  // （mean 0.156026 vs WCG 0.156326）——弱耦合多峰上垄断解除场景中
+  // 独立 width 释放块分解收益的固化。
+  let mut g20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rd = @lib.decoupled_width_credit_blocks_search(
+      @lib.make_dcb_default_config(4000, 20, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rw = @lib.width_credit_multi_resolution_search(
+      @lib.make_wcg_default_config(4000, 20, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rd.best_value < rw.best_value {
+      g20_wins = g20_wins + 1
+    }
+  }
+  assert_true(g20_wins >= 8)
+  // Gri d=30 B=6000：holdout 9/10
+  let mut g30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rd = @lib.decoupled_width_credit_blocks_search(
+      @lib.make_dcb_default_config(6000, 30, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rw = @lib.width_credit_multi_resolution_search(
+      @lib.make_wcg_default_config(6000, 30, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rd.best_value < rw.best_value {
+      g30_wins = g30_wins + 1
+    }
+  }
+  assert_true(g30_wins >= 7)
+}
+
+///|
+test "DCB: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.decoupled_width_credit_blocks_search(
+    @lib.make_dcb_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
