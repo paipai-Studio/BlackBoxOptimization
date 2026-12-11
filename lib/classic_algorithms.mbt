@@ -11650,3 +11650,241 @@ pub fn stagnation_cycloidal_escape_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Path Construction Imitation (PCIA: popular-route preference x path-
+// closure remixing x random exploration) =====
+//
+// PCIA is adapted from the arxiv abstract "PCIA: A Path Construction
+// Imitation Algorithm for Global Optimization" (2025-12-18): humans prefer
+// popular transportation routes, rebuild new routes by intelligently mixing
+// existing paths when a route closes, and pick random pathways to reach
+// unknown destinations. Each particle IS a path; the registry-level
+// adaptation keeps the three channels and the closure trigger:
+//   1. POPULAR ROUTE - with probability popular_prob the particle moves
+//      toward the current leader (the swarm best) by a random fraction
+//      u in [0,1): x_i + u * (leader - x_i) — pure exploitation pull;
+//   2. RANDOM ROUTE - with probability random_prob the particle respawns
+//      as a uniformly random point in the domain — exploration of unknown
+//      destinations;
+//   3. LOCAL drift - otherwise a small uniform perturbation (span *
+//      local_ratio) — fine-grained local search around the current path;
+//   4. PATH CLOSURE - when a particle has stalled for close_limit draws
+//      without improving its own value, its route is "closed": it is
+//      REMIXED as a full-dimensional convex combination of two other
+//      particles' paths, child = a * x_a + (1-a) * x_b with a ~ U(0,1)
+//      (the "intelligently mixing existing paths" mechanism). Unlike DE's
+//      difference vector or GA's segment crossover, the remix blends
+//      COMPLETE paths - a registry-first full-path recombination channel.
+//
+// Combination sources registered per build.md 0.2: the imitation sub-
+// operation exists as a social-learning sub-op in recent_algorithms_3
+// (learn-from-peer / imitate-a-peer), but a path-closure remix trigger
+// with full-path convex recombination is new to the registry.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (channels): every draw is guarded by `evaluations < max_evaluations`.
+// The leader spans both the initial population and every channel.
+
+///|
+pub struct PciaConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size (one particle per path).
+  population_size : Int32
+  /// Probability of the popular-route channel per draw.
+  popular_prob : Double
+  /// Probability of the random-route channel per draw.
+  random_prob : Double
+  /// Local drift amplitude as a fraction of the domain width.
+  local_ratio : Double
+  /// Stalled draws before a particle's route is closed and remixed.
+  close_limit : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, popular_prob outside [0,1) -> 0.5,
+/// random_prob outside [0,1) -> 0.1, local_ratio outside (0,1] -> 0.05,
+/// close_limit <= 0 -> 5. The initial-population budget is clamped to
+/// [1, max_evaluations].
+pub fn make_pcia_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  popular_prob : Double,
+  random_prob : Double,
+  local_ratio : Double,
+  close_limit : Int32,
+) -> PciaConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_popular = if popular_prob >= 0.0 && popular_prob < 1.0 {
+    popular_prob
+  } else {
+    0.5
+  }
+  let safe_random = if random_prob >= 0.0 && random_prob < 1.0 {
+    random_prob
+  } else {
+    0.1
+  }
+  let safe_local = if local_ratio > 0.0 && local_ratio <= 1.0 {
+    local_ratio
+  } else {
+    0.05
+  }
+  let safe_close = if close_limit > 0 { close_limit } else { 5 }
+  PciaConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    popular_prob: safe_popular,
+    random_prob: safe_random,
+    local_ratio: safe_local,
+    close_limit: safe_close,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), popular 0.5 / random 0.1 / local
+/// 0.05 (the abstract's emphasis on popular routes over random ones),
+/// closure after 5 stalled draws.
+pub fn make_pcia_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> PciaConfig {
+  make_pcia_config(max_evaluations, dimension, bounds, 25, 0.5, 0.1, 0.05, 5)
+}
+
+///|
+/// Path Construction Imitation search: a swarm where each particle is a
+/// path. Every draw picks a channel - popular-route pull toward the swarm
+/// leader, uniform random respawn, or local drift; a particle that stalled
+/// close_limit draws gets its route CLOSED and remixed as a full-dimensional
+/// convex combination of two other particles (the registry's first
+/// full-path recombination channel). Purely greedy acceptance per particle;
+/// the global best spans all channels.
+pub fn path_construction_imitation_search(
+  config : PciaConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let popular_prob = config.popular_prob
+  let random_prob = config.random_prob
+  let local_ratio = config.local_ratio
+  let close_limit = config.close_limit
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated path per particle ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let pop_stall : Array[Int32] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    pop_stall.push(0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Channels: popular route / random route / local drift / closure ----
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      if pop_stall[j] >= close_limit {
+        // PATH CLOSURE: remix as a convex combination of two other paths.
+        // a and b are drawn from the whole swarm (including the leader).
+        let mut a = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if a >= n_pop {
+          a = n_pop - 1
+        }
+        let mut b = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if b >= n_pop {
+          b = n_pop - 1
+        }
+        let alpha = RNG::next(rng)
+        for d in 0..<dim {
+          let mixed = alpha * pop_x[a][d] + (1.0 - alpha) * pop_x[b][d]
+          candidate.push(bounds.clamp(mixed))
+        }
+        pop_stall[j] = 0
+      } else {
+        let r = RNG::next(rng)
+        if r < popular_prob {
+          // POPULAR ROUTE: random-fraction pull toward the swarm leader.
+          let u = RNG::next(rng)
+          for d in 0..<dim {
+            let moved = pop_x[j][d] + u * (best[d] - pop_x[j][d])
+            candidate.push(bounds.clamp(moved))
+          }
+        } else if r < popular_prob + random_prob {
+          // RANDOM ROUTE: respawn as a uniformly random path.
+          for _d in 0..<dim {
+            let rr = RNG::next(rng)
+            let lo = bounds.min
+            candidate.push(bounds.clamp(lo + rr * full_width))
+          }
+        } else {
+          // LOCAL drift: small uniform perturbation of the current path.
+          for d in 0..<dim {
+            let rr = RNG::next(rng)
+            let offset : Double = (rr * 2.0 - 1.0) *
+              full_width *
+              local_ratio /
+              2.0
+            candidate.push(bounds.clamp(pop_x[j][d] + offset))
+          }
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        pop_stall[j] = 0
+      } else {
+        pop_stall[j] = pop_stall[j] + 1
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

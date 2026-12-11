@@ -1615,6 +1615,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.path_construction_imitation_search(
+          @lib.make_pcia_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -9608,6 +9617,284 @@ test "CST: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.stagnation_cycloidal_escape_search(
     @lib.make_cst_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== PCIA (Path Construction Imitation) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_pcia.mbt / probe_pcia_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2025-12-18 "PCIA: A Path Construction Imitation Algorithm
+//   for Global Optimization"（摘要适配实现，非逐行复刻）。矩阵：5 函数 ×
+//   d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri
+//   d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描
+//   popular_prob {0.3,0.5,0.7} × close_limit {3,5,10}；holdout seeds
+//   2000-2009 复验。通道：popular 0.5（leader 随机比例聚集）/ random
+//   0.1（均匀重生）/ local 0.05（小步漂移）+ 路径关闭混合重生（stall≥5
+//   → 两粒子全维凸组合，注册表首个全路径重组通道）。
+// - 结果（条款 4 负结果）：**Gri 聚集打破 + AckStd 大域新纪录 + Sph/Ack
+//   双灾难**。亮点：Gri d=5 0.0252 vs 四算法逐位聚集 0.1931（**-87%**，
+//   holdout 10/10）、Gri d=10 0.0178 vs 0.4221（**-96%**，holdout 8/10）、
+//   Gri d=20 -83%；**AckStd d=30 4.81/4.84（holdout）vs 全员 19.48**
+//   （**-75% 注册表新纪录**，超过 TSD 11.08）、AckStd d=10 2.93/3.06
+//   （-84%，仅次于 TSD 1.44）；Gri B=20000 0.0113 保持。灾难：Sph
+//   d=10 0.0419 vs MRS 5.60e-16（**7.5e13 倍**，holdout 0/10）——
+//   **精度地板恒定 0.03 级不随预算改进**（B=2000→20000 仅 0.0419→
+//   0.0258）；Ack d=10 2.12 vs MRS 3.14e-8（**6.7e7 倍**，holdout 0/10）
+//   ——leader 单点聚集多样性塌缩；RasStd d=30 3.9 倍。参数扫描：Ack/
+//   Sph popular 越小越好（单调）、popular=0.7 使 Gri 打破能力消失
+//   （0.0731）、close 不敏感。
+// - 机理（三条，入记忆）：① **"固定局部步长的群体精度地板"**（精度
+//   地板家族第五来源）——PCIA 无 width 收缩通道，local_ratio=0.05 固定
+//   小步 → Sph 精度恒定不随预算改进（FHZ"步长 schedule 缺失"的群体
+//   算法版——无收缩调度的普适代价在群体类同样成立）。② **"leader 单
+//   点聚集的多样性塌缩"**——popular_prob=0.5 全体向单一 leader 拉动 →
+//   多峰早熟困死（Ack 6.7e7 倍）——FWSC"共生信息瓶颈"的 leader 单点
+//   版：群体信息流动向单一终点时多样性归零。③ **"无 width 束缚的全局
+//   采样是聚集打破与大域价值的共同根源"**——随机重生+全维凸组合（无
+//   width 收缩压力）同时打破 Gri 聚集（-87%~-96%）与 AckStd 大域
+//   （-84%/-75%）；聚集打破家族（ALT 稀疏大步/TSD 摆线/PCIA 全局采样）
+//   统一解释强化——但同一机制正是 Sph/Ack 精度灾难的根源：**探索-精
+//   修通道配比是群体算法的根本权衡**（PCIA 全探索无精修 ↔ width 族全
+//   精修无全局）。
+// - 判定（build.md 0.6 条款 4）：Gri 打破 + AckStd 新纪录不足以条款 1
+//   （Sph 7.5e13 倍/Ack 6.7e7 倍双灾难违反预定义判据）→ 负结果/多样
+//   性登记；机理教学价值（精度地板第五来源 + leader 塌缩 + 全局采样
+//   统一解释）→ 双反例 + 亮点边界固化。
+
+///|
+test "PCIA: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Path Construction Imitation" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_pcia_config(100, 3, bounds, 0, 1.5, -0.5, 0.0, 0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.popular_prob == 0.5)
+  assert_true(fallback.random_prob == 0.1)
+  assert_true(fallback.local_ratio == 0.05)
+  assert_true(fallback.close_limit == 5)
+}
+
+///|
+test "PCIA: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "PCIA: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "PCIA: L6 double counter-examples (fixed-step floor, leader collapse)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（固定局部步长的群体精度地板）：Sph d=10 B=2000，MRS 对 PCIA
+  // holdout 10/10（7.5e13 倍）——无 width 收缩 → local_ratio 固定小步
+  // → 精度恒定不随预算改进（精度地板家族第五来源）。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rp.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（leader 单点聚集的多样性塌缩）：Ack d=10 B=2000，MRS 对 PCIA
+  // holdout 10/10（6.7e7 倍）——popular 0.5 全体向单一 leader 拉动 →
+  // 多峰早熟困死（FWSC 信息瓶颈的 leader 版）。
+  let mut a10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rp.best_value {
+      a10_wins = a10_wins + 1
+    }
+  }
+  assert_true(a10_wins >= 9)
+}
+
+///|
+test "PCIA: positive boundaries fixed (Gri clustering break, AckStd wide-domain records)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 正面边界 1（Gri 聚集打破）：Gri d=5 B=1000 PCIA vs MRS holdout
+  // 10/10（0.0252 vs 聚集 0.1931，-87%）——无 width 束缚的全局采样。
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 8)
+  // 正面边界 2：Gri d=10 B=2000 PCIA vs MRS holdout 8/10（0.0178 vs
+  // 0.4221，-96%）。
+  let mut g10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rm.best_value {
+      g10_wins = g10_wins + 1
+    }
+  }
+  assert_true(g10_wins >= 7)
+  // 正面边界 3（AckStd d=30 大域新纪录）：B=6000 PCIA med 4.84（holdout）
+  // vs MRS med 19.49（-75%，超过 TSD 11.08）——随机重生+全维凸组合的
+  // 大域全局采样价值。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let pvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    pvals.push(rp.best_value)
+  }
+  let psorted = pvals.copy()
+  psorted.sort()
+  let pcia_med = psorted[2]
+  assert_true(pcia_med < 10.0)
+}
+
+///|
+test "PCIA: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.path_construction_imitation_search(
+    @lib.make_pcia_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
