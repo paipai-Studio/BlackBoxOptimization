@@ -13238,3 +13238,257 @@ pub fn adaptive_various_learning_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Brownian Repulsion Search (BRS: Robbins-Monro main update x
+// Brownian repulsion anti-clustering) =====
+//
+// BRS is adapted from the arxiv abstract "Stochastic Approximation and
+// Brownian Repulsion based Evolutionary Search" (2024-12-15): an
+// evolutionary algorithm with two additive updates. The PRIMARY update is
+// stochastic approximation toward the optimum with DERIVATIVE-FREE
+// Robbins-Monro type gains (directional guidance); the SECONDARY update
+// leverages stochastic conditioning to perturb particles with a Brownian
+// repulsion that DISCOURAGES TWO OR MORE PARTICLES FROM CLUSTERING.
+//
+// Registry-level adaptation (the paper's measure-change formalism is
+// replaced by per-draw rules):
+//   1. RM MAIN UPDATE (prob 1 - p_repulsion):
+//        x_i + a_n * (best - x_i),  a_n = rm_gain0 / (draw_n + 1)^rm_alpha
+//      with rm_alpha in (0.5, 1] (the RM convergence condition). The gain
+//      DECAYS to zero - a mathematically grounded shrinking schedule with
+//      NO FIXED PRECISION FLOOR (the direct countermeasure to mechanism
+//      family #15: FHZ step_max / PCIA local_ratio / BSO differential gap
+//      all plateau, the RM gain provably vanishes).
+//   2. BROWNIAN REPULSION (prob p_repulsion): find the particle's NEAREST
+//      neighbor and push away from it (amplitude repulsion_ratio * span *
+//      U(0,1)) - a persistent anti-clustering pressure that does NOT decay
+//      (the decay would let clustering return). This is the mechanistic
+//      explanation channel of the clustering-break family (ALT sparse
+//      leaps / TSD trochoids / PCIA-AHO-EOSA-CMDO respawns all break the
+//      four-way bit-identical clustering; BRS makes the anti-clustering
+//      FORCE explicit).
+//
+// Mechanism positioning (build.md 0.5): BRS is the first registry member
+// whose step-size schedule has a convergence proof (RM), directly testing
+// mechanism #15 (the precision-floor family) and providing the mechanistic
+// explanation for mechanism #16's clustering-break observations.
+// Combination sources registered per build.md 0.2: SPSA (Simultaneous
+// Perturbation Stochastic Approximation, recent_algorithms_2) covers the
+// stochastic-approximation line for GRADIENT ESTIMATION - BRS uses the RM
+// gain for POSITION updates instead; the repulsion sub-operation exists in
+// the ion algorithm line (recent_algorithms_3, registered as prior art).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (RM/repulsion draws): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and both updates.
+
+///|
+pub struct BrsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Probability of the Brownian repulsion update per draw.
+  p_repulsion : Double
+  /// Repulsion amplitude as a fraction of the domain width.
+  repulsion_ratio : Double
+  /// Robbins-Monro initial gain a_0.
+  rm_gain0 : Double
+  /// Robbins-Monro decay exponent (must exceed 0.5 for convergence).
+  rm_alpha : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, p_repulsion outside [0,1] -> 0.3,
+/// repulsion_ratio outside (0,1] -> 0.1, rm_gain0 <= 0 or > 10 -> 1.0,
+/// rm_alpha outside (0.5,1] -> 0.6 (the RM convergence condition requires
+/// alpha > 0.5; values above 1 slow the gain too much). The
+/// initial-population budget is clamped to [1, max_evaluations].
+pub fn make_brs_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  p_repulsion : Double,
+  repulsion_ratio : Double,
+  rm_gain0 : Double,
+  rm_alpha : Double,
+) -> BrsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_prob = if p_repulsion >= 0.0 && p_repulsion <= 1.0 {
+    p_repulsion
+  } else {
+    0.3
+  }
+  let safe_ratio = if repulsion_ratio > 0.0 && repulsion_ratio <= 1.0 {
+    repulsion_ratio
+  } else {
+    0.1
+  }
+  let safe_gain = if rm_gain0 > 0.0 && rm_gain0 <= 10.0 {
+    rm_gain0
+  } else {
+    1.0
+  }
+  let safe_alpha = if rm_alpha > 0.5 && rm_alpha <= 1.0 {
+    rm_alpha
+  } else {
+    0.6
+  }
+  BrsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    p_repulsion: safe_prob,
+    repulsion_ratio: safe_ratio,
+    rm_gain0: safe_gain,
+    rm_alpha: safe_alpha,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), repulsion 0.3 / 0.1, RM gain
+/// a_0 = 1.0 with alpha 0.6 (inside the convergence window (0.5, 1]).
+pub fn make_brs_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> BrsConfig {
+  make_brs_config(max_evaluations, dimension, bounds, 25, 0.3, 0.1, 1.0, 0.6)
+}
+
+///|
+/// Brownian Repulsion Search: a swarm with two additive updates - the RM
+/// main update pulls particles toward the swarm best with a decaying gain
+/// (mathematically grounded shrinkage, no fixed precision floor), and the
+/// Brownian repulsion pushes particles away from their nearest neighbor
+/// (persistent anti-clustering pressure). Purely greedy acceptance per
+/// particle; the global best spans both updates.
+pub fn brownian_repulsion_search(
+  config : BrsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let p_repulsion = config.p_repulsion
+  let repulsion_ratio = config.repulsion_ratio
+  let rm_gain0 = config.rm_gain0
+  let rm_alpha = config.rm_alpha
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization: one evaluated particle each ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Two additive updates: RM main + Brownian repulsion ----
+  // draw_n counts RM draws (the gain index of the stochastic approximation).
+  let mut draw_n = 0
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let r = RNG::next(rng)
+      let candidate : Array[Double] = []
+      if r < p_repulsion {
+        // BROWNIAN REPULSION: push away from the NEAREST neighbor (a
+        // persistent anti-clustering pressure - it does NOT decay, or
+        // clustering would return).
+        let mut nearest = -1
+        let mut nearest_dist = 1.0e308
+        for t in 0..<n_pop {
+          if t == j {
+            continue
+          }
+          let mut dist = 0.0
+          for d in 0..<dim {
+            let diff = pop_x[j][d] - pop_x[t][d]
+            dist = dist + diff * diff
+          }
+          if dist < nearest_dist {
+            nearest_dist = dist
+            nearest = t
+          }
+        }
+        if nearest >= 0 && nearest_dist > 0.0 {
+          let nd = nearest_dist.sqrt()
+          let u = RNG::next(rng)
+          for d in 0..<dim {
+            let away = (pop_x[j][d] - pop_x[nearest][d]) / nd
+            let push = away * full_width * repulsion_ratio * u
+            candidate.push(bounds.clamp(pop_x[j][d] + push))
+          }
+        } else {
+          // Degenerate: all particles coincide - fall back to a random
+          // Brownian step.
+          for d in 0..<dim {
+            let rr = RNG::next(rng)
+            let offset : Double = (rr * 2.0 - 1.0) *
+              full_width *
+              repulsion_ratio /
+              2.0
+            candidate.push(bounds.clamp(pop_x[j][d] + offset))
+          }
+        }
+      } else {
+        // RM MAIN UPDATE: stochastic approximation toward the best with a
+        // Robbins-Monro decaying gain a_n = a_0 / (n+1)^alpha.
+        draw_n = draw_n + 1
+        let a_n = rm_gain0 / @math.pow(draw_n.to_double() + 1.0, rm_alpha)
+        for d in 0..<dim {
+          let moved = pop_x[j][d] + a_n * (best[d] - pop_x[j][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

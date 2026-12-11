@@ -2910,6 +2910,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Brownian Repulsion Search",
+    run: (e, d, b, r, f) => {
+      brownian_repulsion_search(make_brs_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Cognitive Memory-Driven Optimization",
     run: (e, d, b, r, f) => {
       cognitive_memory_optimization_search(

@@ -1669,6 +1669,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.brownian_repulsion_search(
+          @lib.make_brs_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -11260,6 +11269,253 @@ test "AVLA: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.adaptive_various_learning_search(
     @lib.make_avla_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== BRS (Brownian Repulsion Search) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_brs.mbt / probe_brs_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2024-12-15 "Stochastic Approximation and Brownian
+//   Repulsion based Evolutionary Search"（摘要适配；测度变换形式化替换
+//   为逐绘制规则，非逐行复刻）。矩阵：5 函数 × d=5,10,20,30 × B=200d ×
+//   10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri d=10 B=200/2000/20000；大域
+//   AckStd d=10/30、RasStd d=30；参数扫描 p_repulsion {0.15,0.3,0.6} ×
+//   rm_alpha {0.55,0.6,0.8}；holdout seeds 2000-2009 复验。双更新：RM 主
+//   更新（向 best 拉动，增益 a_n=a0/(n+1)^0.6 衰减）/ 布朗斥力（最近邻
+//   斥力 0.1 span 持续反聚集）。
+// - 结果（条款 4 负结果，**三十二轮最差**）：**全部 20 cell 无一正**（仅
+//   Ack d=5 1/10、Ras d=5 2/10、Gri d=5/10 4/10 vs MRS）——Sph d=10
+//   3.01 vs MRS 5.60e-16（**5.4e15 倍**，holdout 0/10）、Sph d=5 182 倍
+//   劣化 PCIA、Ros d=10 64 倍、Ack d=10 4.02（1.3e8 倍，holdout 0/10）、
+//   RasStd d=30 8 倍；Gri 斥力未打破聚集（d=5 0.346 vs 聚集 0.193，
+//   holdout MRS 4/10——斥力反而更差）；唯一微亮 AckStd d=10 med 16.01
+//   （-18% vs MRS，远差于 EOSA 2.76/PCIA 3.06）；参数**双单调指向自我
+//   关闭**：p_repulsion 越小越好（Ack 3.53<4.31<4.46、Sph 1.77<3.03<
+//   5.01）、rm_alpha 越小越好（Sph 1.73<3.03<13.2——衰减越慢越好）。
+// - 机理（四条，入记忆）：① **"对抗性双更新的净抵消"**（⑯家族新证据）：
+//   斥力（推离最近邻）与 RM（拉向 best）在同一群体上对抗——p_rep 单调
+//   指向 0（关闭斥力）证实净抵消——**更新方向必须一致**（TLBO 确定性教
+//   师移动单一方向收敛 vs BRS 双向对抗混乱）。② **"排斥设计全面失败定
+//   律"**：BRS 最近邻斥力 + BSO 威胁喷射——**所有"远离 X"设计全部失败**；
+//   "接近 Y"设计（TLBO 确定性 best/AHO 随机猎物/PCIA leader）部分成功
+//   ——**吸引是群体算法唯一有效的方向设计**（排斥只可用于多样性辅助，
+//   不可作为主更新）。③ **RM 增益的实践失效**：RM 理论收敛条件（alpha>
+//   0.5、Σa=∞、Σa²<∞）在群体+对抗更新下失效（alpha 单调指向 0.5 下限
+//   ——理论假设单点平稳目标，实际 best 移动+多粒子干扰+斥力对抗破坏前
+//   提）——理论收敛证明的适用边界。④ **"RM 衰减过快"**：alpha=0.6 时
+//   a_1400≈0.013——步长早期大步后过快冻结（无法跨越剩余距离）——RM 衰
+//   减调度在黑盒优化中即使满足理论条件也需极慢衰减。
+// - 判定（build.md 0.6 条款 4）：全面灾难违反一切正面判据 → 负结果/
+//   多样性登记；机理教学价值（对抗净抵消 + 排斥失败定律 + RM 实践边界）
+//   → 三反例 + 微亮边界固化。
+
+///|
+test "BRS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Brownian Repulsion Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_brs_config(100, 3, bounds, 0, 1.5, -0.5, -1.0, 0.3)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.p_repulsion == 0.3)
+  assert_true(fallback.repulsion_ratio == 0.1)
+  assert_true(fallback.rm_gain0 == 1.0)
+  assert_true(fallback.rm_alpha == 0.6)
+}
+
+///|
+test "BRS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "BRS: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.brownian_repulsion_search(
+      @lib.make_brs_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "BRS: L6 triple counter-examples (RM failure, repulsion failure, floor irony)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（RM 增益实践失效）：Sph d=10 B=2000，MRS 对 BRS holdout 10/10
+  // （5.4e15 倍）——RM 增益衰减过快（alpha=0.6 时 a_1400≈0.013）+ 群体
+  // 干扰破坏理论前提。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.brownian_repulsion_search(
+      @lib.make_brs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rb.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（固定地板反而更好——⑮家族反讽）：Sph d=10 B=2000，PCIA 对
+  // BRS holdout 10/10（0.0419 vs 3.01，72 倍）——"无地板"的 RM 调度实
+  // 践上劣于"有地板"的固定步长家族（RM 理论收敛 vs 实际过早冻结）。
+  let mut s10p_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rp = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.brownian_repulsion_search(
+      @lib.make_brs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rp.best_value < rb.best_value {
+      s10p_wins = s10p_wins + 1
+    }
+  }
+  assert_true(s10p_wins >= 9)
+  // 反例 3（斥力未打破聚集——反聚集机制失败）：Gri d=5 B=1000，MRS 聚
+  // 集值 0.193 vs BRS 0.346（holdout MRS 4/10）——最近邻斥力把粒子推离
+  // 彼此但方向与最优无关（⑯方向真空的斥力版），聚集未打破反而更差。
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.brownian_repulsion_search(
+      @lib.make_brs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rb.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 1)
+  // 斥力无效的 med 级固化：BRS med 劣于 MRS 聚集值。
+  let bvals : Array[Double] = []
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.brownian_repulsion_search(
+      @lib.make_brs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    bvals.push(rb.best_value)
+  }
+  let bsorted = bvals.copy()
+  bsorted.sort()
+  let brs_med = bsorted[5]
+  assert_true(brs_med > 0.193)
+}
+
+///|
+test "BRS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.brownian_repulsion_search(
+    @lib.make_brs_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
