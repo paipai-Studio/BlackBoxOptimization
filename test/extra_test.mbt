@@ -1606,6 +1606,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.stagnation_cycloidal_escape_search(
+          @lib.make_cst_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -9299,6 +9308,306 @@ test "SLT: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.stagnation_leap_shrinking_search(
     @lib.make_slt_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== CST (Stagnation-Cycloidal Escape) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_cst.mbt / probe_cst_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   stag_limit 扫描 {10,20,40} + amp_ratio 快扫 {0.15,0.3,0.6}；holdout
+//   seeds 2000-2009 复验。
+// - 结果（条款 4 负结果）：**P1 成立 + P2 证伪 + P3 成立（⑬跨内核确认）**
+//   + Ack 高维亮点。P1（TSD 固定 ratio 税修复）：Sph 全线 CST vs TSD
+//   10/10、10/10、9/10、10/10——Sph d=10 从 TSD 的 29000 倍劣化 MRS 修
+//   复至 4.4 倍；P2（AckStd 按需突破）**证伪**：CST mean 12.33/med
+//   19.44（holdout）vs **TSD 1.44/2.32**——大域精修改进频繁 → 停滞少
+//   触发 → 摆线段不足 → TSD 靠持续摆线（50% 预算）才有的 AckStd 突破
+//   被按需化完全丢失；P3（信号失明跨内核）**成立**：Gri d=5 CST med
+//   0.3914（holdout，= 聚集值）vs TSD med 0.0074（打破聚集）、Gri d=10
+//   CST 0.4221 聚集 vs TSD 0.00484（succ 8/10）——**条件触发逃逸无法
+//   打破聚集，无条件通道（TSD 固定 ratio / ALT 固定节奏）才行**（⑬从
+//   leap 内核推广到摆线内核）；Ack 高维亮点：Ack d=20 **10/10**（holdout
+//   8/10，0.001392 vs MRS 0.016323 **-91%**）且优于 SLT leap（mean
+//   -30%）——正弦相位摆动的方向结构性优于随机稀疏方向；灾难劣化：Sph
+//   d=5 22.6 倍、Ack d=5 5.6 倍（0/10 vs MRS）——违反预定义判据。
+// - 机理（三条）：① **"逃逸通道持续性与按需化的根本矛盾"**——需要逃
+//   逸的场景（大域 AckStd）恰好是停滞信号最少触发的场景（精修改进频
+//   繁），信号触发充分的场景（Ack [-5,5]）又不需要大尺度逃逸——按需
+//   调度无法同时兼顾两端的通道需求，TSD 的固定 ratio 是"持续税"换
+//   "持续逃逸"，CST 去税同时去逃逸。② **⑬跨内核推广确认**——微改进
+//   掩盖的聚集对 leap（SLT）/摆线（CST）两种逃逸内核同样成立，条件
+//   触发逃逸的设计空间关闭。③ **"摆线几何 > 随机稀疏方向"**（Ack d=20
+//   CST vs SLT mean -30%）——正弦相位摆动的维度间方向相关性是逃逸
+//   效率来源。附：TSD 的 Gri d=10 隐藏强表现（0.00484 succ 8/10，
+//   B=20000 仍 0.00574 vs 全员聚集 0.2711——TSD 轮未记录的固定 ratio
+//   摆线聚集打破能力）。
+// - 判定（build.md 0.6 条款 4）：Ack 高维亮点（1 cell）+ P1 税修复不
+//   足以条款 1（Sph d=5/Ack d=5 双灾难 + AckStd 突破丢失违反预定义
+//   判据）→ 负结果/多样性登记；机理教学价值（逃逸通道持续-按需矛盾 +
+//   ⑬跨内核收口）→ 双反例 + 正面边界固化。
+
+///|
+test "CST: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Stagnation-Cycloidal Escape" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法 stag_limit / amp_ratio 落回默认
+  let fallback = @lib.make_cst_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, 0, 2.0,
+  )
+  assert_true(fallback.stag_limit == 20)
+  assert_true(fallback.amp_ratio == 0.3)
+}
+
+///|
+test "CST: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width/amp floor 防除零，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "CST: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "CST: L6 counter-examples (residual tax, blindness cross-kernel, on-demand loss)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（残余摆线税）：Sph d=5 B=1000，MRS 对 CST holdout 10/10
+  // （22.6 倍劣化）——低维上摆线段触发过早且幅度相对过大。
+  let mut s5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      s5_wins = s5_wins + 1
+    }
+  }
+  assert_true(s5_wins >= 9)
+  // 反例 2（⑬跨内核确认——信号失明对摆线逃逸同样成立）：Gri d=5
+  // B=1000，CST 的摆线段被聚集陷阱内的微改进掩盖而永不触发 → med
+  // 停在聚集值（holdout 0.3914）；TSD 固定 ratio 的无条件摆线打破聚集
+  // （holdout med 0.0074）。固化：CST med 显著差于 TSD med（条件触发
+  // vs 无条件通道的分界证据链）。
+  let cvals : Array[Double] = []
+  let tvals : Array[Double] = []
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    cvals.push(rc.best_value)
+    tvals.push(rt.best_value)
+  }
+  let csorted = cvals.copy()
+  csorted.sort()
+  let cst_med = csorted[5]
+  let tsorted = tvals.copy()
+  tsorted.sort()
+  let tsd_med = tsorted[5]
+  assert_true(cst_med > tsd_med * 5.0)
+  // 大域按需化代价固化：AckStd d=10 B=2000 CST med ≈ 聚集值（holdout
+  // 19.44）——TSD 靠持续摆线才有的 AckStd 突破（med 2.32）被按需化
+  // 完全丢失。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let wvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    wvals.push(rc.best_value)
+  }
+  let wsorted = wvals.copy()
+  wsorted.sort()
+  let cst_wide_med = wsorted[2]
+  assert_true(cst_wide_med > 10.0)
+}
+
+///|
+test "CST: positive boundaries fixed (TSD tax repair, Ack high-d escape value)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 正面边界 1（P1 税修复）：Sph d=10 B=2000 CST vs TSD 探针 10/10、
+  // holdout 10/10（TSD 29000 倍劣化 MRS → CST 4.4 倍）——按需激活
+  // 修复 TSD 固定 ratio 的 Sph 灾难。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rt.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 正面边界 2（Ack 高维逃逸价值）：Ack d=20 B=4000 CST vs MRS 探针
+  // 10/10（-91%）、holdout 8/10——摆线逃逸在高维 Ack 上的跨盆地价值。
+  let mut a20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      a20_wins = a20_wins + 1
+    }
+  }
+  assert_true(a20_wins >= 7)
+  // 正面边界 3：Ras d=20 B=4000 CST vs MRS 探针 10/10。
+  let mut r20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.stagnation_cycloidal_escape_search(
+      @lib.make_cst_default_config(4000, 20, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      r20_wins = r20_wins + 1
+    }
+  }
+  assert_true(r20_wins >= 7)
+}
+
+///|
+test "CST: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.stagnation_cycloidal_escape_search(
+    @lib.make_cst_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

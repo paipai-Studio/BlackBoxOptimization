@@ -11404,3 +11404,249 @@ pub fn stagnation_leap_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Stagnation-Cycloidal Escape (CST: MRS refinement + stagnation-
+// triggered trochoid escape pulses) =====
+//
+// CST is the LAST self-developed combination axis and the FOURTH kernel
+// test point of the stagnation-scheduling family (ATP: SA kernel success;
+// ADL: DDS kernel failure; SLT: MRS kernel dilemma + signal blindness).
+// The escape kernel is TSD's trochoid rotation - the mechanism behind
+// TSD's AckStd wide-domain breakthrough (d=10 -88% vs DDL) - fired as a
+// PULSE from the SLT scheduler: MRS-style full-dimensional small-step
+// refinement runs until stagnation reaches stag_limit, then ONE batch of
+// trochoid escapes (rot = span * amp_ratio * sin(theta + d * 0.7), theta
+// advancing 0.5 per draw across batches) executes and control returns.
+//
+// The trochoid amplitude is DECOUPLED from the shrinking width on purpose:
+// it stays at span*amp_ratio (TSD's wide-domain parameter) at all times, so
+// the escape channel keeps a cross-basin scale no matter how far the
+// refinement width has collapsed - the on-demand version of TSD, whose
+// fixed 50%-budget Phase 1 taxed Sphere 550x (mechanism #5's scale-
+// dependence insight applied to scheduling: the escape channel must keep
+// its own scale, the refinement channel must keep its own).
+//
+// Mechanism predictions recorded BEFORE the probe (build.md 0.5):
+//   P1 (TSD's fixed-ratio tax fixed): Sph d=10 - TSD was 550x worse than
+//       MRS because half the budget went to trochoid draws; CST only pays
+//       trochoid draws when refinement stalls, so Sph should land near MRS;
+//   P2 (AckStd breakthrough preserved on demand): AckStd d=10 should
+//       improve over MRS/WCG (stalls are real there -> trochoid pulses
+//       fire) - the wide-domain escape channel provided exactly when the
+//       refinement gradient runs dry;
+//   P3 (signal blindness applies to trochoid escapes too, mechanism #13):
+//       Gri d=5's clustered incumbent keeps micro-improving -> stagnation
+//       resets -> the trochoid pulse never fires -> the clustering stays;
+//   P4 (kernel-dependency fourth test point): the stag dilemma reappears
+//       in a trochoid flavor (Sph wants fewer pulses, AckStd wants them,
+//       no global stag_limit).
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): refinement/escape draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once. Width floor span*1e-300 (mechanism family #3).
+
+///|
+pub struct CstConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// Stagnation draws (no incumbent improvement) before an escape pulse.
+  stag_limit : Int32
+  /// Trochoid amplitude as a fraction of the domain width (TSD's 0.3).
+  amp_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25, dds_step_size <= 0 -> 1.0,
+/// shrink_rate outside (0,1) -> 0.95, batch_size <= 0 -> 4, stag_limit
+/// <= 0 -> 20, amp_ratio outside (0,1] -> 0.3 (TSD's wide-domain
+/// parameter). The exploration budget is clamped to [1, max_evaluations]
+/// so budget=1 evaluates exactly once.
+pub fn make_cst_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  stag_limit : Int32,
+  amp_ratio : Double,
+) -> CstConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_stag = if stag_limit > 0 { stag_limit } else { 20 }
+  let safe_amp = if amp_ratio > 0.0 && amp_ratio <= 1.0 {
+    amp_ratio
+  } else {
+    0.3
+  }
+  CstConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    stag_limit: safe_stag,
+    amp_ratio: safe_amp,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the SLT-verified scheduler defaults (0.25 / 1.0 / 0.95 / 4 /
+/// stag 20) plus TSD's wide-domain amplitude ratio 0.3.
+pub fn make_cst_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> CstConfig {
+  make_cst_config(
+    max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 20, 0.3,
+  )
+}
+
+///|
+/// Stagnation-Cycloidal Escape search: a full-budget-share DDS exploration
+/// phase (delegated to the verified `dds` implementation) followed by MRS-
+/// style full-dimensional small-step refinement; a stagnation counter
+/// triggers ONE batch of trochoid escape pulses (TSD's rotation term at a
+/// width-decoupled amplitude, theta advancing 0.5 per draw across pulses),
+/// then control returns to refinement with the counter reset. Purely greedy
+/// acceptance; the global best spans both phases.
+pub fn stagnation_cycloidal_escape_search(
+  config : CstConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let stag_limit = config.stag_limit
+  let amp_ratio = config.amp_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: refinement with on-demand trochoid escape pulses ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  let mut width = base_width
+  // The escape amplitude is width-DECOUPLED (constant cross-basin scale);
+  // only a degenerate domain falls back to the width floor.
+  let amp = if full_width * amp_ratio > width_floor {
+    full_width * amp_ratio
+  } else {
+    width_floor
+  }
+  let mut stagnation = 0
+  let mut theta = 0.0
+  while evaluations < max_evals {
+    // On-demand channel switch: the whole batch is a trochoid escape batch
+    // iff refinement has stalled for stag_limit consecutive draws.
+    let is_escape_batch = stagnation >= stag_limit
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      if is_escape_batch {
+        // Trochoid escape: rotation term only (the incumbent IS the best,
+        // so TSD's toward-best translation has no meaning on a single
+        // point); theta advances 0.5 per draw across pulses.
+        theta = theta + 0.5
+        for d in 0..<dim {
+          let rot = amp * @math.sin(theta + d.to_double() * 0.7)
+          candidate.push(bounds.clamp(current[d] + rot))
+        }
+      } else {
+        // Full-dimensional small step (the MRS refinement channel).
+        for i in 0..<dim {
+          let r = RNG::next(rng)
+          let offset : Double = (r * 2.0 - 1.0) * width / 2.0
+          candidate.push(bounds.clamp(current[i] + offset))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+        stagnation = 0
+      } else {
+        stagnation = stagnation + 1
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    if is_escape_batch {
+      // Pulse semantics: one batch of escapes, then refinement gets a
+      // fresh stall budget regardless of the escape outcome.
+      stagnation = 0
+    }
+    let w = width * shrink
+    width = if w < width_floor { width_floor } else { w }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
