@@ -2860,6 +2860,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Stagnation-Leap Shrinking",
+    run: (e, d, b, r, f) => {
+      stagnation_leap_shrinking_search(make_slt_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Ecological Cycle Optimizer",
     run: (e, d, b, r, f) => {
       ecological_cycle_search(make_eco_default_config(e, d, b), f, r)

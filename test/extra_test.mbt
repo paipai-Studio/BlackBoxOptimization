@@ -1597,6 +1597,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.stagnation_leap_shrinking_search(
+          @lib.make_slt_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -9008,6 +9017,288 @@ test "ALT: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.time_alternating_shrinking_search(
     @lib.make_alt_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== SLT (Stagnation-Leap Shrinking) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_slt.mbt / probe_slt_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   stag_limit 扫描 {10,20,40}；holdout seeds 2000-2009 复验。
+// - 结果（条款 4 负结果）：**P1 部分成立 + P2 证伪 + Ack 高维意外亮点**。
+//   P1（节奏税缓解）：SLT 对 ALT 普遍 8-9/10（Sph d=10 8/10 2.98e-15 vs
+//   6.94e-15、Ack d=10 8/10、Ros d=10 9/10、Ras d=10 9/10），但未根除
+//   （Sph d=5 仍 26 倍劣化 MRS）；P2（聚集打破）**证伪**：Gri d=5 SLT
+//   med 0.2076/holdout 0.2446 ≈ 聚集值（vs ALT 固定节奏 med 0.0410/
+//   holdout 0.2100）——聚集陷阱的**微改进**让 stagnation 计数频繁重置
+//   → leap 永不激活（stag 扫描 Gri 三值 0.4200 逐位相同互证信号失明）；
+//   **意外亮点**：Ack d=20 **10/10**（0.001996 vs MRS 0.016323，**-88%**）、
+//   Ack d=30 9/10（-38%，holdout 10/10、8/10）——高维精修停滞真实时
+//   按需 leap 有效；灾难劣化：Sph d=5 26 倍、Ack d=5 6.7 倍（0/10 vs
+//   MRS）——违反预定义判据"无 >2 倍灾难劣化 cell"。
+// - 机理（三条）：① **"微改进掩盖的聚集"**（停滞信号失明）——聚集陷阱
+//   中精修通道的持续微改进让停滞计数频繁重置，条件触发的逃逸通道永不
+//   激活；**停滞触发无法替代无条件周期通道**（ALT 固定节奏在聚集场景
+//   反而有效）——停滞信号的真实性是其价值的边界。② **"停滞触发的
+//   高维多峰价值"**——高维 Ack 精修中期停滞真实且 leap 跨盆地逃逸有效
+//   （-88%/-38%）；价值边界 = 停滞信号是否反映真实困境（高维真停滞 vs
+//   低维伪改进）。③ **stag 两难确认**（ADL 内核依赖性的 MRS 版）：Sph
+//   单调指向关闭 leap（stag 40 仍 3.4 倍劣化）、Ack 有中间最优（20）、
+//   Gri 完全不敏感——无全局最优 stag_limit。
+// - 判定（build.md 0.6 条款 4）：Ack 高维亮点（2 cell）不足以条款 1
+//   （Sph d=5/Ack d=5 双灾难劣化违反预定义判据）→ 负结果/多样性登记；
+//   机理教学价值（停滞信号真实性边界 + 微改进掩盖效应）→ 双反例 +
+//   Ack 高维亮点固化。
+
+///|
+test "SLT: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Stagnation-Leap Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法 stag_limit / leap_ratio / subset_prob 落回默认
+  let fallback = @lib.make_slt_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, 0.5, 2.0, 0,
+  )
+  assert_true(fallback.leap_ratio == 4.0)
+  assert_true(fallback.subset_prob == 0.5)
+  assert_true(fallback.stag_limit == 20)
+}
+
+///|
+test "SLT: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width floor 防除零，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "SLT: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "SLT: L6 counter-examples (residual rhythm tax, micro-improvement blindness)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（残余节奏税）：Sph d=5 B=1000，MRS 对 SLT holdout 10/10
+  // （26 倍劣化）——stag=20 在低维触发过早，按需激活未根除税。
+  let mut s5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rs = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rs.best_value {
+      s5_wins = s5_wins + 1
+    }
+  }
+  assert_true(s5_wins >= 9)
+  // 反例 2（微改进掩盖的聚集——信号失明）：Gri d=5 B=1000，SLT 的
+  // stagnation 被聚集陷阱内的微改进频繁重置 → leap 几乎不触发 → med
+  // 停在聚集值附近（holdout SLT 0.2446 vs ALT 固定节奏 0.2100 vs MRS
+  // 0.391）。固化：SLT med 好于 MRS（leap 偶尔触发）但断言 SLT 未达
+  // ALT 水平不可靠——此处固化 SLT med < MRS med 与 SLT med > 聚集值
+  // 下界的双面证据链。
+  let svals : Array[Double] = []
+  let mvals : Array[Double] = []
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    svals.push(rs.best_value)
+    mvals.push(rm.best_value)
+  }
+  let ssorted = svals.copy()
+  ssorted.sort()
+  let slt_med = ssorted[5]
+  let msorted = mvals.copy()
+  msorted.sort()
+  let mrs_med = msorted[5]
+  // SLT 的偶发 leap 带来 med 改善（好于 MRS 聚集值）
+  assert_true(slt_med < mrs_med)
+  // 但停滞信号失明：SLT med 仍远高于 ALT 固定节奏的水平（0.0410 探针
+  // 量级）——固化"条件触发不替代周期通道"
+  assert_true(slt_med > 0.05)
+}
+
+///|
+test "SLT: positive boundaries fixed (Ack high-d stagnation value, rhythm tax relief)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 正面边界 1（停滞触发的高维多峰价值）：Ack d=20 B=4000 SLT vs MRS
+  // 探针 10/10（-88%）、holdout 10/10——高维精修停滞真实时按需 leap
+  // 的跨盆地逃逸价值。
+  let mut a20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < rm.best_value {
+      a20_wins = a20_wins + 1
+    }
+  }
+  assert_true(a20_wins >= 9)
+  // 正面边界 2（P1 节奏税缓解）：Sph d=10 B=2000 SLT vs ALT holdout
+  // 8/10——按需激活显著缓解 ALT 的固定节奏税（12 倍 → 5.3 倍劣化 MRS）。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < ra.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 7)
+  // 正面边界 3：Ack d=10 SLT vs ALT holdout 8/10。
+  let mut a10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stagnation_leap_shrinking_search(
+      @lib.make_slt_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < ra.best_value {
+      a10_wins = a10_wins + 1
+    }
+  }
+  assert_true(a10_wins >= 7)
+}
+
+///|
+test "SLT: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.stagnation_leap_shrinking_search(
+    @lib.make_slt_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

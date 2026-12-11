@@ -11155,3 +11155,252 @@ pub fn time_alternating_shrinking_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Stagnation-Leap Shrinking (SLT: MRS refinement + stagnation-triggered
+// sparse subset leaps) =====
+//
+// SLT integrates the TWO mechanisms discovered by the ALT probe into one
+// scheduler. ALT alternated full-dimensional refinement rounds with sparse
+// subset leaps ON A FIXED RHYTHM, and paid for it twice: the leap rounds'
+// rejection waste taxed low dimensions 33x (the "alternation rhythm tax"),
+// yet the same sparse leaps were the ONLY channel that broke the four-way
+// bit-identical clustering on Gri d=5 (0.0809 vs 0.1931 - the "clustering
+// break" channel). SLT keeps the channel and removes the tax: refinement
+// runs MRS-style full-dimensional small steps; a stagnation counter (draws
+// without improving the incumbent) triggers ONE leap batch when refinement
+// stalls, then hands control back. The leap channel is therefore provided
+// ON DEMAND - exactly when the precision gradient has run dry, which is
+// also the explicit signal of the credit family's "monopoly release
+// condition" (refinement credit exhausted).
+//
+// Mechanism predictions recorded BEFORE the probe (build.md 0.5):
+//   P1 (rhythm tax removed): Sph d=5/d=10 should land near MRS (ALT was
+//       33x/12x worse) - refinement is never interrupted while it improves;
+//   P2 (clustering break kept): Gri d=5 keeps the med-level improvement
+//       (a clustered incumbent stalls refinement -> leap fires -> escape);
+//   P3 (stag dilemma risk, ADL lesson): the stagnation trigger is
+//       kernel-dependent - MRS/LJ-style shrinking improves frequently, so
+//       a fixed stag_limit may fire too late on Ack (late switch better)
+//       and too early on Sph (early switch better), with no global optimum;
+//   P4 (leap waste remains when misfired): on functions where refinement
+//       stalls but leaps are rejected (Rosenbrock valleys), each trigger
+//       burns one batch with near-zero acceptance.
+//
+// The width shrinks every round uniformly (both channels share it), so the
+// precision gradient itself is never interrupted - only the perturbation
+// support switches for one batch at a time.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): refinement/leap draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once.
+
+///|
+pub struct SltConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// Leap amplitude multiplier over the current width.
+  leap_ratio : Double
+  /// Per-dimension inclusion probability of a leap subset.
+  subset_prob : Double
+  /// Stagnation draws (no incumbent improvement) before a leap batch fires.
+  stag_limit : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25, dds_step_size <= 0 -> 1.0,
+/// shrink_rate outside (0,1) -> 0.95, batch_size <= 0 -> 4, leap_ratio
+/// <= 1 -> 4.0, subset_prob outside (0,1) -> 0.5, stag_limit <= 0 -> 20
+/// (10 refinement rounds of stall - conservative against the ADL stag
+/// dilemma). The exploration budget is clamped to [1, max_evaluations]
+/// so budget=1 evaluates exactly once.
+pub fn make_slt_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  leap_ratio : Double,
+  subset_prob : Double,
+  stag_limit : Int32,
+) -> SltConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_leap = if leap_ratio > 1.0 { leap_ratio } else { 4.0 }
+  let safe_prob = if subset_prob > 0.0 && subset_prob < 1.0 {
+    subset_prob
+  } else {
+    0.5
+  }
+  let safe_stag = if stag_limit > 0 { stag_limit } else { 20 }
+  SltConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    leap_ratio: safe_leap,
+    subset_prob: safe_prob,
+    stag_limit: safe_stag,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the ALT-verified defaults (0.25 / 1.0 / 0.95 / 4 / 4.0 / 0.5)
+/// plus stag_limit 20.
+pub fn make_slt_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> SltConfig {
+  make_slt_config(
+    max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 4.0, 0.5, 20,
+  )
+}
+
+///|
+/// Stagnation-Leap Shrinking search: a full-budget-share DDS exploration
+/// phase (delegated to the verified `dds` implementation) followed by a
+/// refinement phase of MRS-style full-dimensional small steps; a stagnation
+/// counter triggers ONE sparse subset leap batch (leap_ratio x width) when
+/// refinement stalls, then control returns to refinement with the counter
+/// reset. Purely greedy acceptance; the global best spans both phases.
+pub fn stagnation_leap_shrinking_search(
+  config : SltConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let leap_ratio = config.leap_ratio
+  let subset_prob = config.subset_prob
+  let stag_limit = config.stag_limit
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: refinement with on-demand stagnation-triggered leaps ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  let mut width = base_width
+  let mut stagnation = 0
+  let mut round_index = 0
+  while evaluations < max_evals {
+    // On-demand channel switch: the whole batch is a leap batch iff
+    // refinement has stalled for stag_limit consecutive draws.
+    let is_leap_batch = stagnation >= stag_limit
+    let support = if is_leap_batch { width * leap_ratio } else { width }
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate = current.copy()
+      if is_leap_batch {
+        // Sparse subset leap at the amplified support.
+        for i in 0..<dim {
+          let pick = RNG::next(rng)
+          if pick < subset_prob {
+            let r = RNG::next(rng)
+            candidate[i] = bounds.clamp(
+              current[i] + (r * 2.0 - 1.0) * support / 2.0,
+            )
+          }
+        }
+      } else {
+        // Full-dimensional small step (the MRS refinement channel).
+        for i in 0..<dim {
+          let r = RNG::next(rng)
+          candidate[i] = bounds.clamp(
+            current[i] + (r * 2.0 - 1.0) * support / 2.0,
+          )
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+        stagnation = 0
+      } else {
+        stagnation = stagnation + 1
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    if is_leap_batch {
+      // Pulse semantics: one batch of leaps, then refinement gets a fresh
+      // stall budget regardless of the leap outcome (ATP switches phases
+      // permanently; SLT pulses and returns).
+      stagnation = 0
+    }
+    let w = width * shrink
+    width = if w < width_floor { width_floor } else { w }
+    round_index = round_index + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
