@@ -22,7 +22,7 @@ pub fn make_ica_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     imperialist_count: 3,
     assimilation_rate: 0.3,
     revolution_rate: 0.3,
@@ -122,7 +122,7 @@ pub fn imperialist_competitive_algorithm(
             r_assim *
             (imp_pos[d] - countries[col_idx][d]) +
             offset
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         countries[col_idx] = new_pos
@@ -207,7 +207,7 @@ pub fn make_sfs_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     discovery_iterations: 3,
     learning_iterations: 2,
   }
@@ -267,7 +267,7 @@ pub fn stochastic_fractal_search(
         let new_pos : Array[Double] = []
         for dd in 0..<dim {
           if dd == d {
-            new_pos.push(max(bounds.min, min(bounds.max, pos1)))
+            new_pos.push(bounds.clamp(pos1))
           } else {
             new_pos.push(points[i][dd])
           }
@@ -295,7 +295,7 @@ pub fn stochastic_fractal_search(
         let new_pos2 : Array[Double] = []
         for dd in 0..<dim {
           if dd == d {
-            new_pos2.push(max(bounds.min, min(bounds.max, pos2)))
+            new_pos2.push(bounds.clamp(pos2))
           } else {
             new_pos2.push(points[i][dd])
           }
@@ -345,7 +345,7 @@ pub fn stochastic_fractal_search(
         for d in 0..<dim {
           let pos = points[i][d] +
             r_learn * (points[better_idx][d] - points[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         points[i] = new_pos
         let new_val = evaluate(f, new_pos)
@@ -388,7 +388,7 @@ pub fn make_sos_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -443,7 +443,7 @@ pub fn symbiotic_organisms_search(
           let pos = organisms[i][d] +
             r1 * (best_pos[d] - mutual_d) +
             r2 * (mutual_d - organisms[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         let new_val = evaluate(f, new_pos)
         evaluations = evaluations + 1
@@ -461,7 +461,7 @@ pub fn symbiotic_organisms_search(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           let pos = organisms[i][d] + r1 * (best_pos[d] - organisms[j][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         let new_val = evaluate(f, new_pos)
         evaluations = evaluations + 1
@@ -479,7 +479,7 @@ pub fn symbiotic_organisms_search(
         for d in 0..<dim {
           let r1 = RNG::next(current_rng)
           let pos = organisms[j][d] + r1 * (organisms[j][d] - best_pos[d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         organisms[j] = new_pos
         values[j] = evaluate(f, new_pos)
@@ -522,7 +522,7 @@ pub fn make_bbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     mutation_rate: mut_rate,
   }
 }
@@ -641,7 +641,7 @@ pub fn biogeography_based_optimization(
           let r_rand = RNG::next(current_rng)
           final_hab.push(bounds.min + r_rand * (bounds.max - bounds.min))
         } else {
-          final_hab.push(max(bounds.min, min(bounds.max, new_hab[d])))
+          final_hab.push(bounds.clamp(new_hab[d]))
         }
       }
 
@@ -701,7 +701,7 @@ pub fn make_eho_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     clans: n_clans,
     alpha: a,
   }
@@ -772,7 +772,7 @@ pub fn elephant_herding_optimization(
           let r1 = RNG::next(current_rng)
           let pos = elephants[i][d] +
             alpha * r1 * (elephants[clan_best_idx][d] - elephants[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         elephants[i] = new_pos
         let new_val = evaluate(f, new_pos)
@@ -809,7 +809,7 @@ pub fn elephant_herding_optimization(
         let r3 = RNG::next(current_rng)
         let pos = best_pos[d] +
           r3 * (bounds.max - bounds.min) * 0.1 * (r2 - 0.5) * 2.0
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
       elephants[clan_worst_idx] = new_pos
       let new_val = evaluate(f, new_pos)
@@ -851,7 +851,7 @@ pub fn make_eo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -934,7 +934,7 @@ pub fn equilibrium_optimizer(
         let new_val_d = candidate +
           sign * (r1 * diff * exp_decay) +
           gauss * 0.1 * (r2 * (particles[i][d] - candidate))
-        new_pos.push(max(bounds.min, min(bounds.max, new_val_d)))
+        new_pos.push(bounds.clamp(new_val_d))
       }
 
       particles[i] = new_pos
@@ -992,7 +992,7 @@ pub fn make_wdo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1057,7 +1057,7 @@ pub fn wind_driven_optimization(
 
         velocities[i][d] = vel
         let pos = particles[i][d] + vel
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       particles[i] = new_pos
@@ -1100,7 +1100,7 @@ pub fn make_jaya_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1154,7 +1154,7 @@ pub fn jaya_optimization(
         let pos = cur_pos +
           r1 * (best_pos[d] - cur_pos) -
           r2 * (worst_pos[d] - cur_pos)
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1204,7 +1204,7 @@ pub fn make_slc_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1216,8 +1216,36 @@ pub fn soccer_league_competition(
 ) -> OptimizationResult {
   let dim = config.dimension
   let bounds = config.bounds
-  let n = config.population_size
-  let n_teams = 4
+  let mut n = config.population_size
+  // 保证至少 4 个个体才能组成 2 个 team × 2 人/team，
+  // 否则会出现 team_size=1 时 team_best_idx 独占、全部 continue 的死循环
+  if n < 4 {
+    n = min_int(4, config.max_evaluations)
+    if n < 4 {
+      // 预算真的不够初始化 4 个个体 —— 直接评估 n 个随机点返回最优
+      let mut best_pos : Array[Double] = []
+      let mut best_val = 1.0e308
+      let mut evaluations = 0
+      for _i in 0..<n {
+        let sol = random_solution(dim, bounds, rng)
+        let v = evaluate(f, sol)
+        evaluations = evaluations + 1
+        if v < best_val {
+          best_val = v
+          best_pos = sol
+        }
+      }
+      return OptimizationResult::{
+        best_solution: best_pos,
+        best_value: best_val,
+        evaluations,
+      }
+    }
+  }
+  let mut n_teams = min_int(4, n / 2)
+  if n_teams < 2 {
+    n_teams = 2
+  }
   let team_size = n / n_teams
 
   let current_rng = rng
@@ -1272,7 +1300,7 @@ pub fn soccer_league_competition(
           let pos = players[i][d] +
             r1 * (players[team_best_idx][d] - players[i][d]) +
             r2 * (best_pos[d] - players[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         players[i] = new_pos
@@ -1342,7 +1370,7 @@ pub fn make_gbpso_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1391,7 +1419,7 @@ pub fn gaussian_bare_bones_pso(
         let r1 = RNG::next(current_rng)
 
         let pos = gbest_pos[d] + gauss * (gbest_pos[d] - pbest[i][d]) * r1
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       particles[i] = new_pos

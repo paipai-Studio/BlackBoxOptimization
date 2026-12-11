@@ -25,7 +25,7 @@ pub fn make_firefly_config(
     max_evaluations,
     dimension,
     bounds,
-    population_size,
+    population_size: scaled_pop(max_evaluations, population_size),
     alpha,
     beta0,
     gamma,
@@ -99,7 +99,7 @@ pub fn firefly_algorithm(
             let moved = fireflies[i][d] +
               beta * (fireflies[j][d] - fireflies[i][d]) +
               step
-            new_pos.push(max(bounds.min, min(bounds.max, moved)))
+            new_pos.push(bounds.clamp(moved))
           }
 
           fireflies[i] = new_pos
@@ -175,7 +175,7 @@ pub fn make_aco_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    ant_count: ants,
+    ant_count: scaled_pop(max_evals, ants),
     evaporation_rate: evap,
     pheromone_weight: pher_w,
     heuristic_weight: heur_w,
@@ -212,7 +212,7 @@ pub fn aco(
         let r2 = RNG::next(current_rng)
         let gauss = box_muller(r1, r2)
         let new_val = best_solution[d] + sigma * gauss
-        pos.push(max(bounds.min, min(bounds.max, new_val)))
+        pos.push(bounds.clamp(new_val))
       }
 
       let val = evaluate(f, pos)
@@ -270,7 +270,7 @@ pub fn make_bee_colony_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    scout_bee_count: scouts,
+    scout_bee_count: scaled_pop(max_evals, scouts),
     max_trials: trials,
   }
 }
@@ -326,7 +326,7 @@ pub fn bee_colony(
         }
         let new_val = food_sources[i][d] +
           phi * (food_sources[i][d] - food_sources[k][d])
-        neighbor.push(max(bounds.min, min(bounds.max, new_val)))
+        neighbor.push(bounds.clamp(new_val))
       }
 
       let new_val = evaluate(f, neighbor)
@@ -376,7 +376,7 @@ pub fn bee_colony(
           }
           let new_val = food_sources[i][d] +
             phi * (food_sources[i][d] - food_sources[k][d])
-          neighbor.push(max(bounds.min, min(bounds.max, new_val)))
+          neighbor.push(bounds.clamp(new_val))
         }
 
         let new_val = evaluate(f, neighbor)
@@ -444,7 +444,7 @@ pub fn make_tabu_search_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    tabu_list_size: tabu_size,
+    tabu_list_size: scaled_pop(max_evals, tabu_size),
     neighborhood_size: neigh_size,
     step_size: step,
   }
@@ -482,7 +482,7 @@ pub fn tabu_search(
         let r = RNG::next(current_rng)
         let delta = (r * 2.0 - 1.0) * config.step_size
         let old_val = current_sol[d]
-        let new_val = max(bounds.min, min(bounds.max, old_val + delta))
+        let new_val = bounds.clamp(old_val + delta)
         neighbor.push(new_val)
         move_str = move_str + "\{d}:\{new_val};"
       }
@@ -555,7 +555,7 @@ pub fn make_local_search_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    neighborhood_size: neigh_size,
+    neighborhood_size: scaled_pop(max_evals, neigh_size),
     step_size: step,
     lambda: lambda_val,
   }
@@ -595,9 +595,7 @@ pub fn local_search(
       for d in 0..<dim {
         let r = RNG::next(current_rng)
         let delta = (r * 2.0 - 1.0) * step
-        neighbor.push(
-          max(bounds.min, min(bounds.max, best_solution[d] + delta)),
-        )
+        neighbor.push(bounds.clamp(best_solution[d] + delta))
       }
 
       let neighbor_val = evaluate(f, neighbor)
@@ -722,7 +720,7 @@ pub fn cma_es(
         let r2 = RNG::next(current_rng)
         let gauss = box_muller(r1, r2)
         let val = mean[d] + sigma * cov[d][d].sqrt() * gauss
-        individual.push(max(bounds.min, min(bounds.max, val)))
+        individual.push(bounds.clamp(val))
       }
 
       let val = evaluate(f, individual)
@@ -804,7 +802,7 @@ pub fn make_cem_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    sample_size: sample_sz,
+    sample_size: scaled_pop(max_evals, sample_sz),
     elite_fraction: elite_frac,
     smoothing: smooth,
   }
@@ -853,7 +851,7 @@ pub fn cross_entropy_method(
         let r2 = RNG::next(current_rng)
         let gauss = box_muller(r1, r2)
         let val = mean[d] + std[d] * gauss
-        sample.push(max(bounds.min, min(bounds.max, val)))
+        sample.push(bounds.clamp(val))
       }
       let val = evaluate(f, sample)
       evaluations = evaluations + 1
@@ -933,7 +931,7 @@ pub fn make_cuckoo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    nest_count: nests,
+    nest_count: scaled_pop(max_evals, nests),
     abandon_probability: abandon_prob,
     step_size: step,
   }
@@ -987,9 +985,7 @@ pub fn cuckoo_search(
         let levy = (1.0 / pow_approx(abs_val(gauss1), 2.0 / 3.0)).sqrt() *
           (r3 * 2.0 - 1.0)
         let step = config.step_size * bound_range * levy
-        new_nest.push(
-          max(bounds.min, min(bounds.max, nests[i][d] + step * gauss1)),
-        )
+        new_nest.push(bounds.clamp(nests[i][d] + step * gauss1))
       }
 
       let new_val = evaluate(f, new_nest)
@@ -1027,12 +1023,7 @@ pub fn cuckoo_search(
         let r1 = RNG::next(current_rng)
         let r2 = RNG::next(current_rng)
         let gauss = box_muller(r1, r2)
-        new_sol.push(
-          max(
-            bounds.min,
-            min(bounds.max, best_solution[d] + bound_range * 0.1 * gauss),
-          ),
-        )
+        new_sol.push(bounds.clamp(best_solution[d] + bound_range * 0.1 * gauss))
       }
       nests[worst_idx] = new_sol
       nest_values[worst_idx] = evaluate(f, new_sol)
@@ -1069,7 +1060,7 @@ pub fn make_gwo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    pack_size: pack_sz,
+    pack_size: scaled_pop(max_evals, pack_sz),
   }
 }
 
@@ -1100,6 +1091,26 @@ pub fn grey_wolf_optimizer(
   let mut beta_val = 1.0e308
   let mut delta_pos : Array[Double] = []
   let mut delta_val = 1.0e308
+
+  // 即使预算只够初始化、无法进入迭代，也要给出当前最优个体。
+  for i in 0..<n_wolves {
+    if wolf_values[i] < alpha_val {
+      delta_val = beta_val
+      delta_pos = beta_pos
+      beta_val = alpha_val
+      beta_pos = alpha_pos
+      alpha_val = wolf_values[i]
+      alpha_pos = wolves[i]
+    } else if wolf_values[i] < beta_val {
+      delta_val = beta_val
+      delta_pos = beta_pos
+      beta_val = wolf_values[i]
+      beta_pos = wolves[i]
+    } else if wolf_values[i] < delta_val {
+      delta_val = wolf_values[i]
+      delta_pos = wolves[i]
+    }
+  }
 
   while evaluations < config.max_evaluations {
     // Update alpha, beta, delta
@@ -1160,7 +1171,7 @@ pub fn grey_wolf_optimizer(
         let x3 = delta_pos[d] - a * r_c1 * d_delta
 
         let new_val = (x1 + x2 + x3) / 3.0
-        new_pos.push(max(bounds.min, min(bounds.max, new_val)))
+        new_pos.push(bounds.clamp(new_val))
       }
 
       wolves[i] = new_pos
@@ -1246,9 +1257,7 @@ pub fn hooke_jeeves(
       let trial1 : Array[Double] = []
       for d2 in 0..<dim {
         if d2 == d {
-          trial1.push(
-            max(bounds.min, min(bounds.max, current_point[d2] + step)),
-          )
+          trial1.push(bounds.clamp(current_point[d2] + step))
         } else {
           trial1.push(current_point[d2])
         }
@@ -1260,14 +1269,12 @@ pub fn hooke_jeeves(
         current_point = trial1
         current_val = val1
         improved = true
-      } else {
-        // Try negative direction
+      } else if evaluations < config.max_evaluations {
+        // Try negative direction only if budget remains.
         let trial2 : Array[Double] = []
         for d2 in 0..<dim {
           if d2 == d {
-            trial2.push(
-              max(bounds.min, min(bounds.max, current_point[d2] - step)),
-            )
+            trial2.push(bounds.clamp(current_point[d2] - step))
           } else {
             trial2.push(current_point[d2])
           }
@@ -1297,13 +1304,7 @@ pub fn hooke_jeeves(
       let pattern_point : Array[Double] = []
       for d in 0..<dim {
         pattern_point.push(
-          max(
-            bounds.min,
-            min(
-              bounds.max,
-              current_point[d] + (current_point[d] - base_point[d]),
-            ),
-          ),
+          bounds.clamp(current_point[d] + (current_point[d] - base_point[d])),
         )
       }
 
@@ -1354,7 +1355,7 @@ pub fn make_woa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     spiral_coeff: spiral,
   }
 }
@@ -1424,7 +1425,7 @@ pub fn whale_optimization(
             let _r_d2 = rd2 * 2.0 - 1.0
             let d_leader = abs_val(whales[r_idx][d] - whales[i][d])
             let pos = whales[r_idx][d] - a2 * r_d1 * d_leader
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         } else {
           // Encircling prey (exploitation)
@@ -1435,7 +1436,7 @@ pub fn whale_optimization(
             let _r_d2 = rd2 * 2.0 - 1.0
             let d_prey = abs_val(best_pos[d] - whales[i][d])
             let pos = best_pos[d] - a * r_d1 * d_prey
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
         }
       } else {
@@ -1450,7 +1451,7 @@ pub fn whale_optimization(
           let spiral = exp_approx(b * angle) *
             cos_approx(2.0 * 3.14159265358979323846 * r_d2)
           let pos = d_prey * spiral + best_pos[d]
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -1502,7 +1503,7 @@ pub fn make_bat_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     f_min: fmin,
     f_max: fmax,
     pulse_rate: pr,
@@ -1581,9 +1582,7 @@ pub fn bat_algorithm(
       // Update position
       let new_pos : Array[Double] = []
       for d in 0..<dim {
-        new_pos.push(
-          max(bounds.min, min(bounds.max, bats[i][d] + velocities[i][d])),
-        )
+        new_pos.push(bounds.clamp(bats[i][d] + velocities[i][d]))
       }
 
       // Local search
@@ -1592,7 +1591,7 @@ pub fn bat_algorithm(
         for d in 0..<dim {
           let r_step = RNG::next(current_rng)
           let step = loudness * (r_step * 2.0 - 1.0)
-          new_pos[d] = max(bounds.min, min(bounds.max, best_pos[d] + step))
+          new_pos[d] = bounds.clamp(best_pos[d] + step)
         }
       }
 
@@ -1651,7 +1650,7 @@ pub fn make_hs_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    harmony_memory_size: hms,
+    harmony_memory_size: scaled_pop(max_evals, hms),
     hmcr: hmcr_val,
     par: par_val,
     bw: bw_val,
@@ -1719,7 +1718,7 @@ pub fn harmony_search(
         if r3 < par {
           let r4 = RNG::next(current_rng)
           let delta = (r4 * 2.0 - 1.0) * bw * bound_range
-          new_harmony.push(max(bounds.min, min(bounds.max, val + delta)))
+          new_harmony.push(bounds.clamp(val + delta))
         } else {
           new_harmony.push(val)
         }
@@ -1784,7 +1783,7 @@ pub fn make_sca_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1846,7 +1845,7 @@ pub fn sine_cosine_algorithm(
         } else {
           population[i][d] + r1_update * cos_approx(r2) * dist
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       population[i] = new_pos
@@ -1893,7 +1892,7 @@ pub fn make_mfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     spiral_constant: spiral,
   }
 }
@@ -1994,7 +1993,7 @@ pub fn moth_flame_optimization(
           cos_approx(2.0 * PI * t) *
           (1.0 - 0.5 * iter) +
           flame_pos
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       moths[moth_idx] = new_pos
@@ -2045,7 +2044,7 @@ pub fn make_alo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    ant_count: ants,
+    ant_count: scaled_pop(max_evals, ants),
   }
 }
 
@@ -2133,7 +2132,7 @@ pub fn antlion_optimizer(
         let antlion_d = selected_antlion[d]
         let dist = abs_val(antlion_d - ants[i][d])
         let pos = ants[i][d] + walk_val * dist
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       ants[i] = new_pos
@@ -2219,7 +2218,7 @@ pub fn make_ssa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     discoverer_ratio: 0.2,
     warning_threshold: 0.8,
   }
@@ -2303,13 +2302,13 @@ pub fn sparrow_search_algorithm(
         for _d in 0..<dim {
           let r_step = RNG::next(current_rng)
           let step = r_step * (bounds.max - bounds.min) + bounds.min
-          new_pos.push(max(bounds.min, min(bounds.max, step)))
+          new_pos.push(bounds.clamp(step))
         }
       } else {
         for d in 0..<dim {
           let r_foll = RNG::next(current_rng)
           let step = best_pos[d] + r_foll * (population[idx][d] - best_pos[d])
-          new_pos.push(max(bounds.min, min(bounds.max, step)))
+          new_pos.push(bounds.clamp(step))
         }
       }
 
@@ -2338,7 +2337,7 @@ pub fn sparrow_search_algorithm(
         let new_pos : Array[Double] = []
         for d in 0..<dim {
           let pos = best_pos[d] + r_fly * (population[idx][d] - best_pos[d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         population[idx] = new_pos
@@ -2356,7 +2355,7 @@ pub fn sparrow_search_algorithm(
         let new_pos : Array[Double] = []
         for d in 0..<dim {
           let pos = r_rand * (worst_pos[d] - population[idx][d]) + worst_pos[d]
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         population[idx] = new_pos

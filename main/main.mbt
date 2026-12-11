@@ -1,11 +1,10 @@
-// Black-Box Optimization Framework - 主入口
-
 ///|
 struct FuncConfig {
   f : (Array[Double]) -> Double
   name : String
   bounds : @lib.Bounds
   optimal : Double
+  base_seed : Double
 }
 
 ///|
@@ -16,183 +15,76 @@ fn make_func_configs() -> Array[FuncConfig] {
       name: "Sphere",
       bounds: @lib.make_bounds(-5.0, 5.0),
       optimal: 0.0,
+      base_seed: 100.0,
     },
     FuncConfig::{
       f: @lib.rastrigin_function,
       name: "Rastrigin",
       bounds: @lib.make_bounds(-5.12, 5.12),
       optimal: 0.0,
+      base_seed: 200.0,
     },
     FuncConfig::{
       f: @lib.rosenbrock_function,
       name: "Rosenbrock",
       bounds: @lib.make_bounds(-5.0, 5.0),
       optimal: 0.0,
+      base_seed: 300.0,
     },
     FuncConfig::{
       f: @lib.ackley_function,
       name: "Ackley",
       bounds: @lib.make_bounds(-32.768, 32.768),
       optimal: 0.0,
+      base_seed: 400.0,
     },
     FuncConfig::{
       f: @lib.griewank_function,
       name: "Griewank",
       bounds: @lib.make_bounds(-600.0, 600.0),
       optimal: 0.0,
+      base_seed: 500.0,
     },
     FuncConfig::{
       f: @lib.schwefel_function,
       name: "Schwefel",
       bounds: @lib.make_bounds(-500.0, 500.0),
       optimal: 0.0,
-    },
-    FuncConfig::{
-      f: @lib.levy_function,
-      name: "Levy",
-      bounds: @lib.make_bounds(-10.0, 10.0),
-      optimal: 0.0,
-    },
-    FuncConfig::{
-      f: @lib.michalewicz_function,
-      name: "Michalewicz",
-      bounds: @lib.make_bounds(0.0, 3.141592653589793),
-      optimal: -4.687658,
-    },
-    FuncConfig::{
-      f: @lib.zakharov_function,
-      name: "Zakharov",
-      bounds: @lib.make_bounds(-10.0, 10.0),
-      optimal: 0.0,
-    },
-    FuncConfig::{
-      f: @lib.booth_function,
-      name: "Booth",
-      bounds: @lib.make_bounds(-10.0, 10.0),
-      optimal: 0.0,
-    },
-    FuncConfig::{
-      f: @lib.matyas_function,
-      name: "Matyas",
-      bounds: @lib.make_bounds(-10.0, 10.0),
-      optimal: 0.0,
+      base_seed: 600.0,
     },
   ]
 }
 
 ///|
 fn main {
-  println(
-    "╔══════════════════════════════════════════════════════════╗",
-  )
-  println(
-    "║      黑盒优化算法 - 基准测试与准确率对比                ║",
-  )
-  println(
-    "╚══════════════════════════════════════════════════════════╝",
-  )
-  println("")
+  // ===== Markdown 基准表生成 =====
+  // 生成所有 registry 算法在经典基准函数上的 Markdown 对比表，
+  // 直接输出到 stdout，可重定向到 README 或单独文件。
+  //
+  // 口径与 README 现有基准表一致：
+  //   维度 = 5, 预算 = 10000, trials = 20
+  //   seed = base_seed + trial * 1000（每函数一个 base_seed）
+  //   同一 trial 内每个算法从相同的随机流起点独立 fork，
+  //   结果与注册表顺序无关、可单独复现。
 
   let dim = 5
+  let budget = 10000
+  let trials = 20
   let funcs = make_func_configs()
 
-  // ===== 第一部分：数学函数验证 =====
-  println(
-    "┌──────────────────────────────────────────────────────────┐",
-  )
-  println(
-    "│ 第一部分：数学函数验证                                    │",
-  )
-  println(
-    "└──────────────────────────────────────────────────────────┘",
-  )
-  println("")
-
-  println("  cos(0)     = \{@lib.cos_approx(0.0)} (expected: 1.0)")
-  println("  cos(pi)    = \{@lib.cos_approx(@lib.PI)} (expected: -1.0)")
-  println("  cos(pi/2)  = \{@lib.cos_approx(@lib.PI / 2.0)} (expected: 0.0)")
-  println("  cos(3pi)   = \{@lib.cos_approx(3.0 * @lib.PI)} (expected: -1.0)")
-  println("")
-
-  let zeros : Array[Double] = [0.0, 0.0, 0.0, 0.0, 0.0]
+  let cfgs : Array[@lib.BenchFuncCfg] = []
   for i in 0..<funcs.length() {
-    let cfg = funcs[i]
-    println(
-      "  \{cfg.name} at zeros = \{(cfg.f)(zeros)} (known optimum: \{cfg.optimal})",
-    )
-  }
-  println("")
-
-  // ===== 第二部分：评估次数对比 =====
-  println(
-    "┌──────────────────────────────────────────────────────────┐",
-  )
-  println(
-    "│ 第二部分：不同评估次数的性能对比                          │",
-  )
-  println(
-    "└──────────────────────────────────────────────────────────┘",
-  )
-  println("")
-
-  let base_rng = @lib.make_rng(42.0)
-  for i in 0..<funcs.length() {
-    let cfg = funcs[i]
-    println(
-      "──────────────────────────────────────────────────────────",
-    )
-    @lib.run_evals_comparison(
-      cfg.f,
-      cfg.name,
-      dim,
-      cfg.bounds,
-      cfg.optimal,
-      base_rng,
+    let f = funcs[i]
+    cfgs.push(
+      @lib.make_bench_func_cfg(f.f, f.name, f.bounds, f.optimal, f.base_seed),
     )
   }
 
-  // ===== 第三部分：多次运行统计 =====
-  println(
-    "┌──────────────────────────────────────────────────────────┐",
-  )
-  println(
-    "│ 第三部分：多次运行统计 (n=20, eval_budget=10000)          │",
-  )
-  println(
-    "└──────────────────────────────────────────────────────────┘",
-  )
+  println("=== Markdown 基准表 ===")
+  println("维度: \{dim}, 预算: \{budget}, trials: \{trials}")
+  println("算法数: \{@lib.default_algorithms().length()}")
   println("")
 
-  let num_trials = 20
-  let eval_budget = 10000
-
-  // Keep the multi-trial statistics to the three classical functions used
-  // by the README benchmark table to bound the total run time.
-  let stat_seeds : Array[Double] = [100.0, 200.0, 300.0]
-  for i in 0..<3 {
-    let cfg = funcs[i]
-    println("=== \{cfg.name} Function ===")
-    @lib.run_multiple_trials(
-      cfg.f,
-      cfg.name,
-      dim,
-      cfg.bounds,
-      cfg.optimal,
-      eval_budget,
-      num_trials,
-      stat_seeds[i],
-    )
-    println("")
-  }
-
-  println("")
-  println(
-    "╔══════════════════════════════════════════════════════════╗",
-  )
-  println(
-    "║                    测试完成                              ║",
-  )
-  println(
-    "╚══════════════════════════════════════════════════════════╝",
-  )
+  let md = @lib.generate_markdown_benchmark(cfgs, dim, budget, trials)
+  println(md)
 }

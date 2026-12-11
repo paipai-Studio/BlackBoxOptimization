@@ -19,7 +19,7 @@ pub fn make_hho_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -75,13 +75,13 @@ pub fn harris_hawks_optimization(
           let new_pos : Array[Double] = []
           for _d in 0..<dim {
             let pos = bounds.min + r_rand * (bounds.max - bounds.min)
-            new_pos.push(max(bounds.min, min(bounds.max, pos)))
+            new_pos.push(bounds.clamp(pos))
           }
           let _r_sub = RNG::next(current_rng)
           let final_pos : Array[Double] = []
           for d in 0..<dim {
             let pos = new_pos[d] + r_leader * abs_val(new_pos[d] - hawks[i][d])
-            final_pos.push(max(bounds.min, min(bounds.max, pos)))
+            final_pos.push(bounds.clamp(pos))
           }
           hawks[i] = final_pos
         } else {
@@ -100,7 +100,7 @@ pub fn harris_hawks_optimization(
           let final_pos : Array[Double] = []
           for d in 0..<dim {
             let pos = r_ld1 * best_pos[d] - r_ld2 * avg_pos[d]
-            final_pos.push(max(bounds.min, min(bounds.max, pos)))
+            final_pos.push(bounds.clamp(pos))
           }
           hawks[i] = final_pos
         }
@@ -115,7 +115,7 @@ pub fn harris_hawks_optimization(
           for d in 0..<dim {
             let pos = best_pos[d] +
               abs_val(best_pos[d] - hawks[i][d]) * e0 * r_cf
-            final_pos.push(max(bounds.min, min(bounds.max, pos)))
+            final_pos.push(bounds.clamp(pos))
           }
           hawks[i] = final_pos
         } else {
@@ -125,7 +125,7 @@ pub fn harris_hawks_optimization(
           let final_pos : Array[Double] = []
           for d in 0..<dim {
             let pos = best_pos[d] * (r_cf1 * e0 - r_cf2)
-            final_pos.push(max(bounds.min, min(bounds.max, pos)))
+            final_pos.push(bounds.clamp(pos))
           }
           hawks[i] = final_pos
         }
@@ -171,7 +171,7 @@ pub fn make_fpa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     switch_probability: 0.8,
   }
 }
@@ -224,7 +224,7 @@ pub fn flower_pollination_algorithm(
         for d in 0..<dim {
           let levy_step = abs_val(r_levy1 * (best_pos[d] - flowers[i][d]))
           let pos = flowers[i][d] + levy_step * (r_levy2 - 0.5) * 2.0
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Local pollination
@@ -240,7 +240,7 @@ pub fn flower_pollination_algorithm(
         for d in 0..<dim {
           let pos = flowers[i][d] +
             r_local * (flowers[j_idx][d] - flowers[k_idx][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -287,7 +287,7 @@ pub fn make_da_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     separation_weight: 1.0,
     alignment_weight: 1.0,
     cohesion_weight: 1.0,
@@ -391,7 +391,7 @@ pub fn dragonfly_algorithm(
 
         velocities[i][d] = vel
         let pos = dragonflies[i][d] + vel
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       dragonflies[i] = new_pos
@@ -436,7 +436,7 @@ pub fn make_csa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     flight_length: 2.0,
     awareness_probability: 0.1,
   }
@@ -499,14 +499,14 @@ pub fn crow_search_algorithm(
             config.flight_length *
             r_flight *
             (memory[target_idx][d] - crows[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Random search
         let r_rand = RNG::next(current_rng)
         for _d in 0..<dim {
           let pos = r_rand * (bounds.max - bounds.min) + bounds.min
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -556,7 +556,7 @@ pub fn make_salp_sa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -617,14 +617,14 @@ pub fn salp_swarm_algorithm(
           } else {
             best_pos[d] - c1 * ((bounds.max - bounds.min) * r_c2 + bounds.min)
           }
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Follower salp
         let prev = new_salps[i - 1]
         for d in 0..<dim {
           let pos = (prev[d] + salps[i][d]) / 2.0
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -678,7 +678,7 @@ pub fn make_mbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     migration_ratio: 0.5,
     perturbation: 0.3,
   }
@@ -746,13 +746,13 @@ pub fn monarch_butterfly_optimization(
         for d in 0..<dim {
           let r_levy = RNG::next(current_rng)
           let pos = best_pos[d] + r_levy * (butterflies1[i][d] - best_pos[d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         let r_rand = RNG::next(current_rng)
         for _d in 0..<dim {
           let pos = r_rand * (bounds.max - bounds.min) + bounds.min
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -781,7 +781,7 @@ pub fn monarch_butterfly_optimization(
           let r_mut = RNG::next(current_rng)
           let pos = butterflies2[i][d] +
             (r_mut - 0.5) * (bounds.max - bounds.min) * 0.1
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         let r_swap = RNG::next(current_rng)
@@ -790,7 +790,7 @@ pub fn monarch_butterfly_optimization(
         for d in 0..<dim {
           let pos = butterflies2[i][d] +
             iter * (butterflies1[p_idx][d] - butterflies2[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -834,7 +834,7 @@ pub fn make_aeo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -904,7 +904,7 @@ pub fn artificial_ecosystem_optimization(
           let r_prod = RNG::next(current_rng)
           let pos = individuals[idx][d] +
             r_prod * (best_pos[d] - individuals[idx][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else if r_role < 0.5 {
         // Consumer - explore toward better solution
@@ -913,7 +913,7 @@ pub fn artificial_ecosystem_optimization(
           let r_cons = RNG::next(current_rng)
           let pos = individuals[idx][d] +
             r_cons * (individuals[better_idx][d] - individuals[idx][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Decomposer - random search
@@ -921,7 +921,7 @@ pub fn artificial_ecosystem_optimization(
           let r_decomp = RNG::next(current_rng)
           let pos = individuals[idx][d] +
             (r_decomp - 0.5) * (bounds.max - bounds.min) * (1.0 - iter)
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -977,7 +977,7 @@ pub fn make_iwo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    initial_population: init_pop,
+    initial_population: scaled_pop(max_evals, init_pop),
     max_population: max_pop,
     min_seeds: min_seed,
     max_seeds: max_seed,
@@ -1052,7 +1052,7 @@ pub fn invasive_weed_optimization(
           let r2 = RNG::next(current_rng)
           let gauss = box_muller(r1, r2)
           let pos = population[idx][d] + sigma * gauss
-          child.push(max(bounds.min, min(bounds.max, pos)))
+          child.push(bounds.clamp(pos))
         }
 
         new_pop.push(child)
@@ -1127,7 +1127,7 @@ pub fn make_bfo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     chemotactic_steps: chem_steps,
     swim_length: swim_len,
     tumble_step: tumble,
@@ -1195,7 +1195,7 @@ pub fn bacteria_foraging_optimization(
         let new_pos : Array[Double] = []
         for d in 0..<dim {
           let pos = bacteria[b_idx][d] + config.tumble_step * delta[d] / norm
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         let new_val = evaluate(f, new_pos)
@@ -1263,7 +1263,7 @@ pub fn make_sfla_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     memeplexes: memes,
     sub_iterations: sub_iter,
   }
@@ -1341,7 +1341,7 @@ pub fn shuffled_frog_leaping_algorithm(
       for d in 0..<dim {
         let r = RNG::next(current_rng)
         let pos = sub_worst[d] + r * (sub_best[d] - sub_worst[d])
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1350,20 +1350,20 @@ pub fn shuffled_frog_leaping_algorithm(
       if new_val < values[worst_idx] {
         frogs[worst_idx] = new_pos
         values[worst_idx] = new_val
-      } else {
+      } else if evaluations < config.max_evaluations {
         // Try global best
         let new_pos2 : Array[Double] = []
         for d in 0..<dim {
           let r = RNG::next(current_rng)
           let pos = sub_worst[d] + r * (best_pos[d] - sub_worst[d])
-          new_pos2.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos2.push(bounds.clamp(pos))
         }
         let new_val2 = evaluate(f, new_pos2)
         evaluations = evaluations + 1
         if new_val2 < values[worst_idx] {
           frogs[worst_idx] = new_pos2
           values[worst_idx] = new_val2
-        } else {
+        } else if evaluations < config.max_evaluations {
           // Random replacement
           let sol = random_solution(dim, bounds, current_rng)
           frogs[worst_idx] = sol
@@ -1417,7 +1417,7 @@ pub fn make_gso_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     luciferin_decay: luc_decay,
     luciferin_enhance: luc_enhance,
     neighbor_threshold: neigh_thresh,
@@ -1493,7 +1493,7 @@ pub fn glowworm_swarm_optimization(
         for d in 0..<dim {
           let rd = RNG::next(current_rng)
           let pos = worms[i][d] + (rd - 0.5) * step
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
         worms[i] = new_pos
         let new_val = evaluate(f, new_pos)
@@ -1530,7 +1530,7 @@ pub fn glowworm_swarm_optimization(
           let rd = RNG::next(current_rng)
           let step = min(1.0, radius[i] * rd)
           let pos = worms[i][d] + step * (worms[chosen][d] - worms[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
 
         worms[i] = new_pos
@@ -1589,7 +1589,7 @@ pub fn make_gsa_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     gravity_constant: g0,
     decay_alpha: alpha,
   }
@@ -1705,7 +1705,7 @@ pub fn gravitational_search_algorithm(
         let vel = r_vel * velocities[i][d] + force[d]
         velocities[i][d] = vel
         let pos = agents[i][d] + vel
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let old_val = values[i]
@@ -1752,7 +1752,7 @@ pub fn make_tlbo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
   }
 }
 
@@ -1827,7 +1827,7 @@ pub fn teaching_learning_based_optimization(
       let new_pos : Array[Double] = []
       for d in 0..<dim {
         let pos = students[i][d] + r1 * (teacher[d] - tf * mean[d])
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       let new_val = evaluate(f, new_pos)
@@ -1860,13 +1860,13 @@ pub fn teaching_learning_based_optimization(
         for d in 0..<dim {
           let pos = students[i][d] +
             r1 * (students[i][d] - students[partner_idx][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         for d in 0..<dim {
           let pos = students[i][d] +
             r1 * (students[partner_idx][d] - students[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -1914,7 +1914,7 @@ pub fn make_amo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     migration_interval: mig_interval,
   }
 }
@@ -1969,7 +1969,7 @@ pub fn animal_migration_optimization(
         let r1 = RNG::next(current_rng)
         for d in 0..<dim {
           let pos = animals[i][d] + r1 * (best_pos[d] - animals[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       } else {
         // Explore randomly toward a random neighbor
@@ -1979,7 +1979,7 @@ pub fn animal_migration_optimization(
         let r2 = RNG::next(current_rng)
         for d in 0..<dim {
           let pos = animals[i][d] + r2 * (animals[j_idx][d] - animals[i][d])
-          new_pos.push(max(bounds.min, min(bounds.max, pos)))
+          new_pos.push(bounds.clamp(pos))
         }
       }
 
@@ -2046,7 +2046,7 @@ pub fn make_mvo_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     wormhole_exploitation: 1.0,
     travelling_distance_rate: 0.6,
   }
@@ -2118,7 +2118,7 @@ pub fn multi_verse_optimizer(
         } else {
           pos = best_pos[d] - tdr * range * r1
         }
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       universes[i] = new_pos
@@ -2163,7 +2163,7 @@ pub fn make_kh_config(
     max_evaluations: max_evals,
     dimension: dim,
     bounds: b,
-    population_size: pop_sz,
+    population_size: scaled_pop(max_evals, pop_sz),
     max_speed: 0.01,
     foraging_speed: 0.02,
   }
@@ -2266,7 +2266,7 @@ pub fn krill_herd(
         let vel = velocities[i][d] + step_size * motion[d]
         velocities[i][d] = vel
         let pos = krills[i][d] + r1 * velocities[i][d]
-        new_pos.push(max(bounds.min, min(bounds.max, pos)))
+        new_pos.push(bounds.clamp(pos))
       }
 
       krills[i] = new_pos

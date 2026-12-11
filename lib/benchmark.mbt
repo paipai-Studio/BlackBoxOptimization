@@ -240,6 +240,30 @@ pub struct AlgoEntry {
 }
 
 ///|
+/// 使用逐维边界运行该算法。
+///
+/// 注册表算法统一在 `[0, 1]` 坐标内搜索，本适配器在每次目标求值前
+/// 映射回物理坐标，并把最优解还原为物理坐标。因此无需为每个算法
+/// 单独实现 MultiBounds；目标函数看到的始终是物理坐标。
+pub fn AlgoEntry::run_multi(
+  self : AlgoEntry,
+  max_evals : Int32,
+  mb : MultiBounds,
+  rng : RNG,
+  f : (Array[Double]) -> Double,
+) -> OptimizationResult {
+  let dim = mb.dimension()
+  let unit = make_bounds(0.0, 1.0)
+  let physical = fn(u : Array[Double]) { f(mb.denormalize(u)) }
+  let result = (self.run)(max_evals, dim, unit, rng, physical)
+  OptimizationResult::{
+    best_solution: mb.denormalize(result.best_solution),
+    best_value: result.best_value,
+    evaluations: result.evaluations,
+  }
+}
+
+///|
 pub fn default_algorithms() -> Array[AlgoEntry] {
   let entries : Array[AlgoEntry] = []
   entries.push(AlgoEntry::{
@@ -2450,6 +2474,509 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       differential_grouping_decomposition(make_dg2_config(e, d, b, 25), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "GLS",
+    run: (e, d, b, r, f) => {
+      guided_local_search(make_gls_config(e, d, b, 0.5, 30, 0.1), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Noising",
+    run: (e, d, b, r, f) => {
+      noising_method(make_noising_config(e, d, b, 2.0, 0.95, 30), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "TRLS",
+    run: (e, d, b, r, f) => {
+      trust_region_ls(make_trls_config(e, d, b, 1.0, 0.5, 1.2, 0.01), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "ACS",
+    run: (e, d, b, r, f) => {
+      ant_colony_system(make_acs_config(e, d, b, 10, 0.1, 1.0, 0.3, 0.2), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "RHC",
+    run: (e, d, b, r, f) => {
+      random_hill_climbing(make_rhc_config(e, d, b, 1.0, 0.95), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "1+1CMA",
+    run: (e, d, b, r, f) => {
+      one_plus_one_cma_es(make_one_plus_one_cma_config(e, d, b, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "OLPSO",
+    run: (e, d, b, r, f) => {
+      orthogonal_learning_pso(
+        make_olpso_config(e, d, b, 20, 0.72, 2.0, 2.0),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "EO-C",
+    run: (e, d, b, r, f) => eo_continuous(make_eoc_config(e, d, b, 5), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "DS",
+    run: (e, d, b, r, f) => {
+      directional_search(make_ds_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "IPOP-CMA",
+    run: (e, d, b, r, f) => ipop_cma_es(make_ipop_config(e, d, b, 1.0, 4), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "BIPOP-CMA",
+    run: (e, d, b, r, f) => bipop_cma_es(make_bipop_config(e, d, b, 1.0), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "NES",
+    run: (e, d, b, r, f) => {
+      natural_evolution_strategy(make_nes_config(e, d, b, 30, 0.1, 1.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "EDA",
+    run: (e, d, b, r, f) => {
+      eda_gaussian(make_eda_config(e, d, b, 50, 0.3), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "mu-lambda-ES",
+    run: (e, d, b, r, f) => {
+      mu_lambda_evolution_strategy(
+        make_mu_lambda_es_config(e, d, b, 5, 30, 1.0),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "FIPS",
+    run: (e, d, b, r, f) => fips(make_fips_config(e, d, b, 20, 0.72, 2.0), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "RANDDE",
+    run: (e, d, b, r, f) => {
+      randde(make_randde_config(e, d, b, 30, 0.8, 0.9), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DEGL",
+    run: (e, d, b, r, f) => {
+      degl(make_degl_config(e, d, b, 30, 0.8, 0.9, 0.5, 3), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "HPSO",
+    run: (e, d, b, r, f) => {
+      hpso(make_hpso_config(e, d, b, 20, 0.72, 1.0, 1.5, 2.0), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "PSO-CF",
+    run: (e, d, b, r, f) => {
+      psocf(make_psocf_config(e, d, b, 30, 0.72, 2.0, 2.0, 0.3), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "RLS",
+    run: (e, d, b, r, f) => rls(make_rls_config(e, d, b, 1.0, 0.995), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "Metropolis",
+    run: (e, d, b, r, f) => {
+      metropolis(make_metropolis_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Random Walk",
+    run: (e, d, b, r, f) => {
+      random_walk(make_random_walk_config(e, d, b, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Coordinate Descent",
+    run: (e, d, b, r, f) => {
+      coordinate_descent(
+        make_coordinate_descent_config(e, d, b, 0.5, 0.5),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Pattern Search",
+    run: (e, d, b, r, f) => {
+      pattern_search(make_pattern_search_config(e, d, b, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DDS",
+    run: (e, d, b, r, f) => dds(make_dds_config(e, d, b, 1.0), f, r),
+  })
+  entries.push(AlgoEntry::{
+    name: "First-Improvement HC",
+    run: (e, d, b, r, f) => {
+      first_improvement_hc(make_first_improvement_hc_config(e, d, b, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Multi-Start LS",
+    run: (e, d, b, r, f) => {
+      multi_start_ls(make_multi_start_ls_config(e, d, b, 5, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Gaussian Search",
+    run: (e, d, b, r, f) => {
+      adaptive_gaussian_search(make_ags_config(e, d, b, 1.0, 2.0, 10), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Random Direction LS",
+    run: (e, d, b, r, f) => {
+      random_direction_line_search(
+        make_rdls_config(e, d, b, 1.0, 0.5, 1.0e-6),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Trust Region Reflective",
+    run: (e, d, b, r, f) => {
+      trust_region_reflective(make_trr_config(e, d, b, 1.0, 1.0e-5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Opposition-Based Search",
+    run: (e, d, b, r, f) => {
+      opposition_based_search(make_obs_config(e, d, b, 0.25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Stochastic Block CD",
+    run: (e, d, b, r, f) => {
+      let bs = if d >= 4 { 2 } else { 1 }
+      stochastic_block_cd(make_sbcd_config(e, d, b, bs, 1.0, 0.5), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "FD Momentum Descent",
+    run: (e, d, b, r, f) => {
+      finite_difference_momentum(
+        make_fdmd_config(e, d, b, 0.1, 0.9, 1.0e-4),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Barrier Search",
+    run: (e, d, b, r, f) => {
+      adaptive_barrier_search(
+        make_abs_config(e, d, b, 1.0, 0.5, 2.0, 0.5),
+        f,
+        r,
+      )
+    },
+  })
+  // ===== 第四批：Random Embedding Descent =====
+  entries.push(AlgoEntry::{
+    name: "Random Embedding Descent",
+    run: (e, d, b, r, f) => {
+      let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
+      random_embedding_descent(make_red_config(e, d, b, k, 1.0, 0.5), f, r)
+    },
+  })
+  // ===== 第五批：Weighted Direction Aggregation =====
+  entries.push(AlgoEntry::{
+    name: "Weighted Direction Aggregation",
+    run: (e, d, b, r, f) => {
+      let k = if d >= 8 { 5 } else if d >= 4 { 3 } else { d }
+      weighted_direction_aggregation(
+        make_wda_config(e, d, b, k, 0.01, 1.0, 0.5),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Success-History Coordinate Descent",
+    run: (e, d, b, r, f) => {
+      success_history_coordinate_descent(
+        make_shcd_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "COS",
+    run: (e, d, b, r, f) => {
+      chaos_optimization_search(make_cos_config(e, d, b, 25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "SKF",
+    run: (e, d, b, r, f) => {
+      simulated_kalman_filter_optimization(make_skf_config(e, d, b, 25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "PFO",
+    run: (e, d, b, r, f) => {
+      particle_filter_optimization(make_pfo_config(e, d, b, 25), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Stochastic Tunneling",
+    run: (e, d, b, r, f) => {
+      stochastic_tunneling_search(make_stun_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Luus-Jaakola",
+    run: (e, d, b, r, f) => {
+      luus_jaakola_search(make_lj_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Nested Partitions",
+    run: (e, d, b, r, f) => {
+      nested_partitions_search(make_npm_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Zooming",
+    run: (e, d, b, r, f) => {
+      zooming_search(make_zoom_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Pincus Method",
+    run: (e, d, b, r, f) => {
+      pincus_method_search(make_pincus_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Annealed Shrinking",
+    run: (e, d, b, r, f) => {
+      annealed_shrinking_search(make_asl_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Two-Phase Shrinking",
+    run: (e, d, b, r, f) => {
+      two_phase_shrinking_search(make_tps_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Two-Phase",
+    run: (e, d, b, r, f) => {
+      adaptive_two_phase_search(make_atp_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "DDS-LJ Two-Phase",
+    run: (e, d, b, r, f) => {
+      dds_lj_two_phase_search(make_ddl_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Subset Shrinking",
+    run: (e, d, b, r, f) => {
+      subset_shrinking_search(make_sss_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Multi-Resolution Shrinking",
+    run: (e, d, b, r, f) => {
+      multi_resolution_shrinking_search(make_mrs_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Decoupled Subset Search",
+    run: (e, d, b, r, f) => {
+      decoupled_subset_search(make_dss_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Credit-Guided Subset Shrinking",
+    run: (e, d, b, r, f) => {
+      credit_guided_subset_shrinking_search(
+        make_cgs_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Fig Tree-Wasp Symbiotic",
+    run: (e, d, b, r, f) => {
+      fig_wasp_symbiotic_search(make_fws_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Width-Credit Multi-Resolution",
+    run: (e, d, b, r, f) => {
+      width_credit_multi_resolution_search(
+        make_wcg_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Block-Credit Shrinking",
+    run: (e, d, b, r, f) => {
+      block_credit_shrinking_search(make_bcg_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Decoupled-Width Credit Blocks",
+    run: (e, d, b, r, f) => {
+      decoupled_width_credit_blocks_search(
+        make_dcb_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Time-Alternating Shrinking",
+    run: (e, d, b, r, f) => {
+      time_alternating_shrinking_search(make_alt_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Stagnation-Leap Shrinking",
+    run: (e, d, b, r, f) => {
+      stagnation_leap_shrinking_search(make_slt_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Stagnation-Cycloidal Escape",
+    run: (e, d, b, r, f) => {
+      stagnation_cycloidal_escape_search(make_cst_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Path Construction Imitation",
+    run: (e, d, b, r, f) => {
+      path_construction_imitation_search(
+        make_pcia_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Bombardier Spray Optimizer",
+    run: (e, d, b, r, f) => {
+      bombardier_spray_optimizer_search(make_bsp_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Archerfish Hunting Optimizer",
+    run: (e, d, b, r, f) => {
+      archerfish_hunting_optimizer_search(
+        make_aho_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Ebola Optimization Search Algorithm",
+    run: (e, d, b, r, f) => {
+      ebola_optimization_search(make_eosa_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive Various Learning",
+    run: (e, d, b, r, f) => {
+      adaptive_various_learning_search(make_avla_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Brownian Repulsion Search",
+    run: (e, d, b, r, f) => {
+      brownian_repulsion_search(make_brs_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "ZIVARI Grouped TLBO",
+    run: (e, d, b, r, f) => {
+      zivari_grouped_tlbo_search(make_zivari_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Hypergraph-assisted PSO",
+    run: (e, d, b, r, f) => {
+      hypergraph_pso_search(make_hgps_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Shrike Optimization Algorithm",
+    run: (e, d, b, r, f) => {
+      shrike_optimization_search(make_shoa_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Cognitive Memory-Driven Optimization",
+    run: (e, d, b, r, f) => {
+      cognitive_memory_optimization_search(
+        make_cmdo_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Ecological Cycle Optimizer",
+    run: (e, d, b, r, f) => {
+      ecological_cycle_search(make_eco_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Trochoid Search",
+    run: (e, d, b, r, f) => {
+      trochoid_search(make_tsd_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Adaptive DDS Shrinking",
+    run: (e, d, b, r, f) => {
+      adaptive_dds_shrinking_search(make_adl_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Fuzzy Hunter",
+    run: (e, d, b, r, f) => {
+      fuzzy_hunter_search(make_fhz_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
+    name: "Multi-Resolution Subset Shrinking",
+    run: (e, d, b, r, f) => {
+      multi_resolution_subset_shrinking_search(
+        make_mrss_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
   entries
 }
 
@@ -2463,6 +2990,9 @@ fn pad_right(s : String, width : Int32) -> String {
 }
 
 ///|
+/// 以 `rng` 的当前状态为起点运行全部算法。
+/// 每个算法都获得独立的 `RNG::fork()`，因此结果不依赖注册表顺序，
+/// 且调用方传入的 `rng` 状态不会被推进。
 pub fn run_benchmark_at_evals(
   f : (Array[Double]) -> Double,
   _func_name : String,
@@ -2476,7 +3006,7 @@ pub fn run_benchmark_at_evals(
   let algos = default_algorithms()
   for i in 0..<algos.length() {
     let algo = algos[i]
-    let result = (algo.run)(max_evals, dim, bounds, rng, f)
+    let result = (algo.run)(max_evals, dim, bounds, rng.fork(), f)
     let error = calc_relative_error(result.best_value, known_optimal)
     results.push(BenchmarkResult::{
       algorithm_name: algo.name,
@@ -2541,7 +3071,10 @@ pub fn run_multiple_trials(
   for trial in 0..<num_trials {
     let rng = make_rng(base_seed + trial.to_double() * 1000.0)
     for i in 0..<algos.length() {
-      let result = (algos[i].run)(max_evals, dim, bounds, rng, f)
+      // 同一 trial 内所有算法使用相同的随机流起点（各自 fork），
+      // 避免注册表中靠前的算法消耗随机数而影响靠后的算法；
+      // 这也使单个算法的结果与注册表顺序无关、可单独复现。
+      let result = (algos[i].run)(max_evals, dim, bounds, rng.fork(), f)
       all_values[i].push(result.best_value)
     }
   }
@@ -2585,9 +3118,116 @@ pub fn run_evals_comparison(
 
   for i in 0..<eval_budgets.length() {
     let max_evals = eval_budgets[i]
+    // 每个评估预算从相同的随机流起点开始，保证预算间对比不受
+    // 前一预算消耗随机数的影响；调用方 rng 也不会被推进。
     let results = run_benchmark_at_evals(
-      f, func_name, dim, bounds, known_optimal, max_evals, rng,
+      f,
+      func_name,
+      dim,
+      bounds,
+      known_optimal,
+      max_evals,
+      rng.fork(),
     )
     print_benchmark_table(results, func_name, max_evals)
   }
+}
+
+// ===== Markdown 基准表生成器 =====
+
+///|
+/// 基准函数配置条目（由 main 包构造传入 generate_markdown_benchmark）
+pub struct BenchFuncCfg {
+  f : (Array[Double]) -> Double
+  name : String
+  bounds : Bounds
+  optimal : Double
+  base_seed : Double
+}
+
+///|
+/// BenchFuncCfg 公共构造器：外部包不能直接 pub struct 构造，通过此函数创建。
+pub fn make_bench_func_cfg(
+  f : (Array[Double]) -> Double,
+  name : String,
+  bounds : Bounds,
+  optimal : Double,
+  base_seed : Double,
+) -> BenchFuncCfg {
+  BenchFuncCfg::{ f, name, bounds, optimal, base_seed, }
+}
+
+///|
+/// 遍历 default_algorithms × func_cfgs，每个组合跑 num_trials 次取平均 best_value，
+/// 拼成 Markdown 表格字符串（可直接粘到 README）。
+///
+/// 口径与 README 现有基准表一致：同一 trial 内每个算法从相同的随机流起点独立 fork，
+/// 结果与注册表顺序无关、可单独复现。trial seed 递推公式: base_seed + trial × 1000。
+pub fn generate_markdown_benchmark(
+  func_cfgs : Array[BenchFuncCfg],
+  dim : Int32,
+  budget : Int32,
+  num_trials : Int32,
+) -> String {
+  let algos = default_algorithms()
+  let lines : Array[String] = []
+
+  // 表头: 算法 | func1 | func2 | ...
+  let mut header = "| 算法 |"
+  let mut sep = "|------|"
+  for fi in 0..<func_cfgs.length() {
+    let cn = func_cfgs[fi].name
+    header = header + " " + cn + " |"
+    sep = sep + "---|"
+  }
+  lines.push(header)
+  lines.push(sep)
+
+  // 逐算法行
+  for ai in 0..<algos.length() {
+    let algo = algos[ai]
+    let mut row = "| " + algo.name + " |"
+    for fi in 0..<func_cfgs.length() {
+      let cfg = func_cfgs[fi]
+      let vals : Array[Double] = []
+      for trial in 0..<num_trials {
+        let rng = make_rng(cfg.base_seed + trial.to_double() * 1000.0)
+        let result = (algo.run)(budget, dim, cfg.bounds, rng.fork(), cfg.f)
+        vals.push(result.best_value)
+      }
+      let avg_v = array_avg(vals)
+      row = row + " " + fmt_scientific(avg_v, 6) + " |"
+    }
+    lines.push(row)
+  }
+
+  // 拼成多行字符串
+  let mut out = ""
+  for i in 0..<lines.length() {
+    out = out + lines[i]
+    if i < lines.length() - 1 {
+      out = out + "\n"
+    }
+  }
+  out
+}
+
+///|
+/// 将 Double 格式化为科学计数法或定点：绝对值 < 0.001 或 >= 1000000 用科学计数法，否则定点。
+/// 保持 README 现有风格（如 `1.889e-05`、`6.22685`）。
+fn fmt_scientific(x : Double, digits : Int32) -> String {
+  let ax = x.abs()
+  if x == 0.0 {
+    return "0"
+  }
+  if ax < 0.001 || ax >= 1000000.0 {
+    let exp = (@math.ln(ax) / @math.ln(10.0)).floor().to_int()
+    let mant = x / @math.pow(10.0, exp.to_double())
+    let mfmt = fmt_fixed(mant, digits)
+    if exp >= 0 {
+      return mfmt + "e+" + exp.to_string()
+    }
+    return mfmt + "e" + exp.to_string()
+  }
+  fmt_fixed(x, digits)
 }

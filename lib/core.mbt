@@ -27,6 +27,14 @@ pub fn RNG::next(self : RNG) -> Double {
 }
 
 ///|
+/// 创建一个与 `self` 当前状态相同、但后续独立推进的副本。
+/// 用于让多次算法运行从相同随机流起点出发，避免共享 RNG 时
+/// 结果依赖算法执行顺序或注册表顺序。
+pub fn RNG::fork(self : RNG) -> RNG {
+  RNG::{ seed: self.seed, }
+}
+
+///|
 pub fn make_rng(seed : Double) -> RNG {
   let mut z = seed.to_uint64() + 0x9E3779B97F4A7C15UL
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL
@@ -97,12 +105,68 @@ fn min_int(a : Int32, b : Int32) -> Int32 {
 }
 
 ///|
+/// 预算成比例的种群缩放：以 budget=50 为基准按比例缩放默认种群，
+/// clamp 到 [auto_min(default), default]。
+///
+/// auto_min 规则：max(4, default / 6)，即设计值越大的算法最小种子越大
+/// （SFLA default=30 → auto_min=5；BA default=100 → auto_min=16）。
+/// 保证低预算时仍能满足算法的语义最低需求（memeplex 分组、狼群头狼等）。
+///
+/// registry 层只传默认值（通常 25），population 自适应逻辑完全在框架内。
+pub fn scaled_pop(budget : Int32, default : Int32) -> Int32 {
+  let auto_min = max_int(4, default / 6)
+  let ratio = budget.to_double() / 50.0
+  let scaled = (default.to_double() * ratio).to_int()
+  let lower = max_int(
+    auto_min,
+    if default > auto_min {
+      auto_min
+    } else {
+      default
+    },
+  )
+  let raw = if scaled < lower {
+    lower
+  } else if scaled > default {
+    default
+  } else {
+    scaled
+  }
+  // population 绝对不能超过 budget —— 否则初始化就直接超预算
+  min_int(raw, budget)
+}
+
+///|
 pub fn abs_val(x : Double) -> Double {
   if x < 0.0 {
     -x
   } else {
     x
   }
+}
+
+///|
+/// 标准 Box-Muller 变换：由两个 (0,1) 均匀分布样本生成标准正态样本。
+pub fn box_muller(u1 : Double, u2 : Double) -> Double {
+  let safe_u1 = if u1 <= 0.0 { 1.0e-300 } else { u1 }
+  let sqrt_val = (-2.0 * @math.ln(safe_u1)).sqrt()
+  sqrt_val * @math.cos(2.0 * PI * u2)
+}
+
+///|
+/// 返回按 `values` 升序排列的下标（不修改原数组）。
+/// 使用标准库 O(n log n) 排序；等值时按（当前）下标确定次序。
+pub fn sort_indices(values : Array[Double]) -> Array[Int32] {
+  let indices = Array::makei(values.length(), fn(i) { i })
+  indices.sort_by(fn(a, b) {
+    let cmp = values[a].compare(values[b])
+    if cmp == 0 {
+      a.compare(b)
+    } else {
+      cmp
+    }
+  })
+  indices
 }
 
 // ===== 核心类型定义 =====
@@ -116,6 +180,12 @@ pub struct Bounds {
 ///|
 pub fn make_bounds(min : Double, max : Double) -> Bounds {
   Bounds::{ min, max, }
+}
+
+///|
+/// 将数值裁剪到 `[self.min, self.max]`。
+pub fn Bounds::clamp(self : Bounds, x : Double) -> Double {
+  max(self.min, min(self.max, x))
 }
 
 ///|
@@ -162,6 +232,36 @@ pub fn MultiBounds::get_max(self : MultiBounds, d : Int32) -> Double {
 }
 
 ///|
+/// 将物理坐标映射到逐维 `[0, 1]` 归一化坐标。
+/// 退化区间（max == min）统一映射为 0。
+pub fn MultiBounds::normalize(
+  self : MultiBounds,
+  x : Array[Double],
+) -> Array[Double] {
+  let n = min_int(min_int(self.mins.length(), self.maxs.length()), x.length())
+  let u = Array::make(n, 0.0)
+  for d in 0..<n {
+    let range = self.maxs[d] - self.mins[d]
+    u[d] = if range == 0.0 { 0.0 } else { (x[d] - self.mins[d]) / range }
+  }
+  u
+}
+
+///|
+/// 将 `[0, 1]` 归一化坐标映射回物理坐标。
+pub fn MultiBounds::denormalize(
+  self : MultiBounds,
+  u : Array[Double],
+) -> Array[Double] {
+  let n = min_int(min_int(self.mins.length(), self.maxs.length()), u.length())
+  let x = Array::make(n, 0.0)
+  for d in 0..<n {
+    x[d] = self.mins[d] + u[d] * (self.maxs[d] - self.mins[d])
+  }
+  x
+}
+
+///|
 /// Clamp a vector against the per-dimension bounds.
 pub fn MultiBounds::clamp(
   self : MultiBounds,
@@ -183,10 +283,10 @@ pub fn random_solution_mb(
   rng : RNG,
 ) -> Array[Double] {
   let n = min_int(dim, mb.mins.length())
-  let solution : Array[Double] = []
+  let solution = Array::make(n, 0.0)
   for i in 0..<n {
     let r = RNG::next(rng)
-    solution.push(mb.mins[i] + r * (mb.maxs[i] - mb.mins[i]))
+    solution[i] = mb.mins[i] + r * (mb.maxs[i] - mb.mins[i])
   }
   solution
 }
@@ -214,11 +314,11 @@ pub fn random_solution(
   bounds : Bounds,
   rng : RNG,
 ) -> Array[Double] {
-  let solution : Array[Double] = []
-  for _i in 0..<dim {
+  let solution = Array::make(dim, 0.0)
+  let range = bounds.max - bounds.min
+  for i in 0..<dim {
     let r = RNG::next(rng)
-    let rand_val : Double = bounds.min + r * (bounds.max - bounds.min)
-    solution.push(rand_val)
+    solution[i] = bounds.min + r * range
   }
   solution
 }
