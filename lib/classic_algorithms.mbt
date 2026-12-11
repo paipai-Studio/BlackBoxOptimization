@@ -10915,3 +10915,243 @@ pub fn decoupled_width_credit_blocks_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Time-Alternating Shrinking (ALT: full-dimensional width rounds x
+// subset-leap rounds, decoupled in TIME) =====
+//
+// ALT is the LAST untried axis of the decoupling design space for the SSS
+// failure mode. SSS combined the subset schedule p(t) with width shrinkage
+// IN THE SAME DRAW, and the d=30 probe showed the width signal drowns the
+// schedule difference bit-for-bit (strong-signal-drowns-scheduling #3).
+// Every subsequent decoupling failed on a different axis: DSS decoupled in
+// SPACE (per-dimension sigmas -> sigma floor, mechanism family #3), and the
+// credit family CGS/BCG/DCB decoupled via CREDIT (dimension monopoly /
+// necessity boundary / normalization drift, families #10-#12). ALT decouples
+// in TIME: even rounds are full-dimensional small-step width draws (every
+// dimension moves - the MRS behavior that preserves the exponential
+// precision gradient), odd rounds are SUBSET LEAPS - a random subset (each
+// dimension included with subset_prob) moves at leap_ratio x the width
+// (4x default), a signal too large to be drowned by the width noise.
+//
+// Mechanism predictions recorded BEFORE the probe (build.md 0.5):
+//   P1: even-round channel preserves Sph's exponential precision (succ on
+//       par with MRS) - the full-dimensional small-step rounds are exactly
+//       MRS's refinement;
+//   P2: odd-round leaps open a cross-scale/cross-basin channel that MRS's
+//       coarse tier does NOT have (MRS leaps move ALL dimensions, ALT leaps
+//       move a sparse subset - a different escape geometry); possible gains
+//       on multimodal Ack/Ras;
+//   P3 (risk, ECO lesson #4): alternation may interrupt the shrinking
+//       rhythm - if the leap rounds' rejections poison the incumbent
+//       position tracking, Sph degrades vs MRS;
+//   P4 (risk, TSD/MRSS lesson): random subsets carry no information (MRSS
+//       d=30 clustering) and large leaps are mostly rejected by greedy
+//       acceptance (TSD heavy-tail waste) - the odd rounds may be pure
+//       budget waste, degenerating ALT to a slower MRS.
+//
+// Both round types shrink the same shared width geometrically (the rhythm
+// stays uniform; only the perturbation support switches), so the precision
+// gradient is never interrupted.
+//
+// Evaluate call sites (Phase 0 record):
+//   E2 (Phase 1): delegated to `dds`, which guards every evaluation
+//       internally against its own budget p1.
+//   E3 (Phase 2): alternating draws, each guarded by
+//       `evaluations < max_evaluations`.
+// The Phase 1 budget is clamped to [1, max_evaluations] so budget=1
+// evaluates exactly once.
+
+///|
+pub struct AltConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Fraction of the budget assigned to the DDS exploration phase.
+  phase1_ratio : Double
+  /// DDS initial step size (registry default 1.0).
+  dds_step_size : Double
+  /// Phase 2 support shrink rate per round, applied to the shared width.
+  shrink_rate : Double
+  /// Draws per round in the refinement phase.
+  batch_size : Int32
+  /// Odd-round leap amplitude multiplier over the current width.
+  leap_ratio : Double
+  /// Per-dimension inclusion probability of an odd-round leap subset.
+  subset_prob : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// phase1_ratio outside (0,1) -> 0.25, dds_step_size <= 0 -> 1.0,
+/// shrink_rate outside (0,1) -> 0.95, batch_size <= 0 -> 4, leap_ratio
+/// <= 1 -> 4.0 (a 4x signal cannot be drowned by 1x width noise),
+/// subset_prob outside (0,1) -> 0.5 (MRSS's half-subset). The exploration
+/// budget is clamped to [1, max_evaluations] so budget=1 evaluates
+/// exactly once.
+pub fn make_alt_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  phase1_ratio : Double,
+  dds_step_size : Double,
+  shrink_rate : Double,
+  batch_size : Int32,
+  leap_ratio : Double,
+  subset_prob : Double,
+) -> AltConfig {
+  let safe_ratio = if phase1_ratio > 0.0 && phase1_ratio < 1.0 {
+    phase1_ratio
+  } else {
+    0.25
+  }
+  let safe_step = if dds_step_size > 0.0 { dds_step_size } else { 1.0 }
+  let safe_shrink = if shrink_rate > 0.0 && shrink_rate < 1.0 {
+    shrink_rate
+  } else {
+    0.95
+  }
+  let safe_batch = if batch_size > 0 { batch_size } else { 4 }
+  let safe_leap = if leap_ratio > 1.0 { leap_ratio } else { 4.0 }
+  let safe_prob = if subset_prob > 0.0 && subset_prob < 1.0 {
+    subset_prob
+  } else {
+    0.5
+  }
+  AltConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    phase1_ratio: safe_ratio,
+    dds_step_size: safe_step,
+    shrink_rate: safe_shrink,
+    batch_size: safe_batch,
+    leap_ratio: safe_leap,
+    subset_prob: safe_prob,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): the MRS-verified defaults (0.25 / 1.0 / 0.95 / 4) plus leap
+/// ratio 4.0 (4x the width - a signal above the drown threshold) and
+/// subset probability 0.5 (MRSS's half-subset).
+pub fn make_alt_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AltConfig {
+  make_alt_config(
+    max_evaluations, dimension, bounds, 0.25, 1.0, 0.95, 4, 4.0, 0.5,
+  )
+}
+
+///|
+/// Time-Alternating Shrinking search: a full-budget-share DDS exploration
+/// phase (delegated to the verified `dds` implementation) followed by a
+/// refinement phase that alternates round types in TIME - even rounds are
+/// full-dimensional small-step width draws (the MRS channel), odd rounds
+/// are sparse subset leaps at leap_ratio x width (the cross-scale channel),
+/// with the shared width shrinking uniformly across both. Purely greedy
+/// acceptance; the global best spans both phases.
+pub fn time_alternating_shrinking_search(
+  config : AltConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let ratio = config.phase1_ratio
+  let dds_step = config.dds_step_size
+  let shrink = config.shrink_rate
+  let batch = config.batch_size
+  let leap_ratio = config.leap_ratio
+  let subset_prob = config.subset_prob
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // Exploration budget clamped to [1, max_evaluations]: budget=1 gives
+  // everything to Phase 1 (the single DDS draw is also the returned best).
+  let raw_p1 = (max_evals.to_double() * ratio).to_int()
+  let p1 = if raw_p1 < 1 {
+    1
+  } else if raw_p1 > max_evals {
+    max_evals
+  } else {
+    raw_p1
+  }
+
+  // ---- Phase 1: DDS exploration (delegated, internally guarded) ----
+  let dds_result = dds(make_dds_config(p1, dim, bounds, dds_step), f, rng)
+  let mut current = dds_result.best_solution
+  let mut current_value = dds_result.best_value
+  let mut best_value = current_value
+  let mut best = current
+  let mut evaluations = dds_result.evaluations
+
+  // ---- Phase 2: time-alternating full-dim / subset-leap rounds ----
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let base_width = if full_width > width_floor {
+    full_width
+  } else {
+    width_floor
+  }
+  let mut width = base_width
+  let mut round_index = 0
+  while evaluations < max_evals {
+    // TIME decoupling: the round parity picks the channel for this whole
+    // round - even = full-dimensional small steps, odd = sparse leaps at
+    // leap_ratio x width. The width shrinks EVERY round (uniform rhythm).
+    let is_leap_round = round_index % 2 == 1
+    let support = if is_leap_round { width * leap_ratio } else { width }
+    for _s in 0..<batch {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate = current.copy()
+      if is_leap_round {
+        // Subset leap: each dimension is included independently with
+        // subset_prob; included dimensions leap at the amplified support.
+        for i in 0..<dim {
+          let pick = RNG::next(rng)
+          if pick < subset_prob {
+            let r = RNG::next(rng)
+            candidate[i] = bounds.clamp(
+              current[i] + (r * 2.0 - 1.0) * support / 2.0,
+            )
+          }
+        }
+      } else {
+        // Full-dimensional small step (the MRS refinement channel).
+        for i in 0..<dim {
+          let r = RNG::next(rng)
+          candidate[i] = bounds.clamp(
+            current[i] + (r * 2.0 - 1.0) * support / 2.0,
+          )
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < current_value {
+        current = candidate
+        current_value = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    let w = width * shrink
+    width = if w < width_floor { width_floor } else { w }
+    round_index = round_index + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

@@ -1588,6 +1588,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.time_alternating_shrinking_search(
+          @lib.make_alt_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -8743,6 +8752,262 @@ test "DCB: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.decoupled_width_credit_blocks_search(
     @lib.make_dcb_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== ALT (Time-Alternating Shrinking) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_alt.mbt / probe_alt_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph/Ros/Gri d=10 B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；
+//   参数扫描 leap_ratio {2,4,8} × subset_prob {0.25,0.5,0.75}；holdout
+//   seeds 2000-2009 复验。
+// - 结果（条款 4 负结果）：**唯一显著亮点 = 打破 Gri d=5 四算法聚集**
+//   （ALT mean 0.0809 vs MRS/DDL/WCG/SSS 逐位相同 0.1931，-58%；holdout
+//   med 0.210 vs MRS 0.391，**46% med 改善**）——奇轮 4× 大步**子集**
+//   扰动是聚集场景的唯一逃逸通道（MRS 粗档全维大步也聚集在 0.193，说
+//   明起作用的是子集扰动的稀疏几何而非步长）。系统性劣化：Sph d=5
+//   33 倍（1.04e-7 vs MRS 3.18e-9）、Sph d=10 12 倍、Ack d=5 6.7 倍、
+//   Ack d=10 3.1 倍（vs MRS 全部 0/10）；低预算税 Sph B=200 5.2 倍/
+//   Ros B=200 6 倍；**参数扫描单调指向关闭奇轮**：Ack/Sph 上 leap=2
+//   < leap=4 < leap=8（越接近 MRS 越好），subset_prob 影响小。高维
+//   微优面：Ack d=20/30 8/8、Sph d=30 8/10、Ras d=20 9/10（holdout
+//   Ack d=20 8/10 稳定）。Sph B=20000 指数精度恢复（med 2.0e-165 ≈
+//   DDL/WCG 级——打断效应被高预算稀释）。
+// - 机理（三条）：① **"时间解耦的聚集打破效应"**——逐位聚集场景
+//   （Gri d=5 四算法 0.193 同陷阱）中，稀疏子集大步的扰动几何改变了
+//   逃逸方向分布，是全维大步（MRS 粗档）给不了的通道；聚集打破体现
+//   在 med 而非逐配对胜率（4/10）。② **"交替的节奏税"**——leap 轮
+//   的大步拒绝浪费放大，低维（d=5/10 支持域相对域宽过大）最重（33/12
+//   倍），高预算下被稀释（Sph B=20000 恢复指数级）；参数单调指向
+//   leap→1 即关闭奇轮。③ **"解耦设计空间收口"**——SSS 同轮叠加（负）/
+//   DSS 空间（σ 地板）/CGS·BCG·DCB 信用（垄断家族）/ALT 时间（节奏税）
+//   四种解耦轴全部闭环且全负：width 收缩的强信号无法被任何调度设计在
+//   不损伤精度通道的前提下增强，解耦增益只存在于聚集打破这类"通道
+//   多样性"场景。
+// - 判定（build.md 0.6 条款 4）：唯一亮点 1 cell（med 级非逐配对）+
+//   系统性低维劣化 + 参数单调指向自我关闭 → 负结果/多样性登记。
+
+///|
+test "ALT: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Time-Alternating Shrinking" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法 leap_ratio / subset_prob 落回默认
+  let fallback = @lib.make_alt_config(
+    budget, dim, bounds, 0.25, 1.0, 0.95, 4, 0.5, 2.0,
+  )
+  assert_true(fallback.leap_ratio == 4.0)
+  assert_true(fallback.subset_prob == 0.5)
+}
+
+///|
+test "ALT: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：width floor 防除零，安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "ALT: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "ALT: L6 double counter-examples (alternation rhythm tax)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1：Sph d=5 B=1000，MRS 对 ALT holdout 10/10（33 倍劣化）——
+  // 低维上 leap 支持域相对域宽过大，奇轮拒绝浪费最重。
+  let mut s5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(1000, 5, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < ra.best_value {
+      s5_wins = s5_wins + 1
+    }
+  }
+  assert_true(s5_wins >= 9)
+  // 反例 2：Sph d=10 B=2000，MRS 对 ALT holdout 10/10（12 倍劣化）。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < ra.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+}
+
+///|
+test "ALT: positive boundary fixed (Gri clustering break, high-d edge)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 亮点边界（聚集打破）：Gri d=5 B=1000 四算法逐位聚集 0.193（MRS/
+  // DDL/WCG/SSS 同陷阱），ALT 奇轮稀疏大步是唯一逃逸通道——holdout
+  // med 0.210 vs MRS 0.391（46% 改善）。med 断言固化（聚集打破体现
+  // 在 med 而非逐配对胜率）。
+  let avals : Array[Double] = []
+  let mvals : Array[Double] = []
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    avals.push(ra.best_value)
+    mvals.push(rm.best_value)
+  }
+  let asorted = avals.copy()
+  asorted.sort()
+  let alt_med = asorted[5]
+  let msorted = mvals.copy()
+  msorted.sort()
+  let mrs_med = msorted[5]
+  assert_true(alt_med < mrs_med)
+  // 高维微优边界：Ack d=20 B=4000 ALT vs MRS 探针 8/10、holdout 8/10
+  // ——高维上 leap 支持域相对合理，奇轮通道净代价变小。
+  let mut a20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.time_alternating_shrinking_search(
+      @lib.make_alt_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rm.best_value {
+      a20_wins = a20_wins + 1
+    }
+  }
+  assert_true(a20_wins >= 7)
+}
+
+///|
+test "ALT: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.time_alternating_shrinking_search(
+    @lib.make_alt_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

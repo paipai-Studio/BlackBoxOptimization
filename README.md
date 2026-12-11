@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 429 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 430 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **429 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **430 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -43,6 +43,7 @@
 | 档位信用多分辨率 | WCG | MRS 三档 width 同步收缩 × 档位 UCB 信用选档（宽度归一化改进率喂信用，3 臂全维无维度忽略）——信用空间的维度依赖性机理闭环，正面结果 (2026) |
 | 块级信用收缩 | BCG | 固定连续块划分（√d 块）× 块 UCB 信用选块 × 块内 width 收缩——信用垄断的必要性分界机理登记，负结果 (2026) |
 | 解耦宽度信用块 | DCB | BCG 骨架 × 每块独立 width（仅选中时收缩）——垄断解除条件与归一化漂移机理登记，负结果 (2026) |
+| 时间交替收缩 | ALT | 偶轮全维 width 小步 × 奇轮稀疏子集 4× 大步（时间解耦）——聚集打破效应与交替节奏税机理登记，负结果 (2026) |
 | 信用引导子集收缩 | CGS | UCB 信用引导子集选择（avg_gain 开发 + √(ln/n) 探索）× width 收缩——信用垄断维度忽略 × σ 地板双来源精度地板模型的负结果登记 (2026) |
 | 自适应 DDS 收缩 | ADL | ATP 停滞调度 × DDL DDS 内核正交组合（内联 DDS + 停滞触发 → LJ 精修）——双正面正交合成、停滞调度不可跨内核移植机理登记，负结果 (2026) |
 | 解耦子集搜索 | DSS | SSS 的 d=30 未来方向落地：p(t) 子集调度（哪些维动）× 逐维自适应步长 σ（动多大，成功 ×1.2/失败 ×0.5，与 width 收缩完全解耦——σ 精度地板机理登记，负结果）(2026) |
@@ -74,6 +75,7 @@
 | Width-Credit Multi-Resolution | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数）, `credit_coef`（UCB 探索系数） | 0.25, 1.0, 0.95, 4, 1.0 |
 | Block-Credit Shrinking | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数）, `credit_coef`（UCB 探索系数）；块数自动派生 `clamp(round(√d), 2, 5)` | 0.25, 1.0, 0.95, 4, 1.0 |
 | Decoupled-Width Credit Blocks | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）, `shrink_rate`（区间收缩率，仅作用于被选中块）, `batch_size`（每轮采样数）, `credit_coef`（UCB 探索系数）；块数自动派生 | 0.25, 1.0, 0.95, 4, 1.0 |
+| Time-Alternating Shrinking | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）, `shrink_rate`（区间收缩率）, `batch_size`（每轮采样数）, `leap_ratio`（奇轮大步倍数）, `subset_prob`（奇轮子集包含概率） | 0.25, 1.0, 0.95, 4, 4.0, 0.5 |
 | Decoupled Subset Search | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）——无 shrink/batch 参数（σ 自适应完全解耦） | 0.25, 1.0 |
 
 ### 🔧 局部搜索算法
@@ -652,7 +654,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（275 个测试用例）
+# 运行所有测试（281 个测试用例）
 moon test
 
 # 代码检查
@@ -1418,7 +1420,7 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 
 | 类别 | 代表算法 | 特点 |
 |------|----------|------|
-| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB | 简单、易于实现，适合低维问题 |
+| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB、ALT | 简单、易于实现，适合低维问题 |
 | **🔧 局部搜索** | 禁忌搜索、引导局部搜索、大洪水、变邻域、阈值接受 | 强化局部开发，避免陷入局部最优 |
 | **🧬 进化算法** | DE、GA、jDE、SHADE、LSHADE、JADE、SaDE、Memetic、CLONALG、OAIN、ICA、BBO、BSA、CHC、CC、MGA、CellGA、GOMEA、SPSO、OSA、WMA、Crowd、PBT、FS、LA、RBR、OGA、G3、DG2 | 基于种群进化，鲁棒性好 |
 | **🐝 群体智能** | PSO、萤火虫、蚁群、蜂群、灰狼、鲸群、蝙蝠、和声、麻雀搜索、哈里斯鹰、GOA、SOA、CSO、GTO、SMA、AO、ChOA、DO、ZOA、CPSO、LPSO、QPSO、UPSO、ACOR、COOT、DOA、STOA、GKSO、FLA、HO、NMRA、FFO、EPO、CPO、MTBO、CryStAl、NOA、ESOA、MOA、AOS、MA、SSO、SLnO、FOA、SFO、NNA、PBO、FSS、CFO、CGO、CDO、ILS、SCE、GRASP、BO、FSA、SMO、HLO、FDA、CRO、AAA、VSA、VPL、WEO、SNS、TCO、RO、GbSA、BA、CO、CSS、MBA、PCA、IMO、EMA、WCO、AEFA、OIO、LAPO、FGBO、EA、LAHC、HuS、RRT、NRO、HTS、PGO、IWD、RFD、LSA、SS、OBA、APO、HBO、SAO、BRO、EFO、GBMO、DSA、GSK、ALNS、SGO、ASO、BCMO、MKE、RFO、SAR、ChSA、RDA、SqSA、Puma、StMO、SFOA、ABO、Gannet、Narwhal、Serval、ChSO、PR、CrSO、JS、WSA、SeHO、WBO、OWL、RRO、SaFO、GPC、SSD、FDO、CFA、OPA、APuf、WPA、Racc、Monkey、BSwA、TGA、PPA、HBMO、Crayfish、QSA、Starfish、TBO、Lyrebird、SEOA、GFO、DEO、ManSA、EWA、GrSA、FrOA、ChRO、SPBO、CLPSO、ExtO、SOMA、SDS、DHO、GWSO、PGSA 等 | 基于群体行为，全局搜索能力强 |
