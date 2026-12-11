@@ -12932,3 +12932,309 @@ pub fn cognitive_memory_optimization_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Adaptive Various Learning (AVLA: elite cross-learning x multi-target
+// learning x two-level reflection) =====
+//
+// AVLA is adapted from the arxiv abstract "A novel heuristic algorithm:
+// adaptive and various learning-based algorithm" (2025-04-15): a school
+// class where elite members learn from each other, common members learn
+// from elites and peers, poor performers reflect on their behavior, and the
+// WHOLE GROUP reflects when its performance has stalled for a long time.
+// The registry-level adaptation keeps the four behaviors (the paper's
+// success-history parameter adaptation is NOT ported - SHADE already
+// covers that line, registered as a combination source):
+//   1. ELITE CROSS-LEARNING: elite particles (top elite_fraction by value)
+//      learn from each other via a differential step x_i + a*(x_a - x_b)
+//      with two random peers from the elite set;
+//   2. MULTI-TARGET LEARNING: common particles learn from an elite AND a
+//      random peer: x_i + u*(elite - x_i) + w*(x_peer - x_i);
+//   3. INDIVIDUAL REFLECTION: a particle stalled for individual_stall
+//      draws takes a large reflective perturbation (reflect_ratio * span)
+//      - the individual-level behavior correction;
+//   4. GROUP REFLECTION: when the swarm best has not improved for
+//      group_stall_limit ROUNDS, the whole group takes a collective
+//      perturbation (group_reflect_ratio * span) this round - the group-
+//      level reflection, the swarm-wide version of SLT's stagnation
+//      trigger (stagnation family, fifth kernel test point).
+//
+// Mechanism positioning (build.md 0.5): TLBO (Teaching-Learning-Based
+// Optimization) is the registered prior art for the learning metaphor
+// (teacher phase + student phase); AVLA's increment is the TWO-LEVEL
+// reflection scheduling (individual stall correction + group collective
+// reflection). Predictions: P1 - the group reflection is the clustering-
+// break global-sampling channel applied swarm-wide (Gri break predicted,
+// ALT/TSD/PCIA/AHO/EOSA/CMDO family); P2 - no shrinking width, so the
+// mechanism #15 precision floor applies as in TLBO-line algorithms;
+// P3 - vs TLBO the reflection scheduling may help multimodal Ack/Ras.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (learning/reflection draws): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and all behaviors.
+
+///|
+pub struct AvlaConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Class size.
+  population_size : Int32
+  /// Fraction of the swarm counted as elite members.
+  elite_fraction : Double
+  /// Stalled draws before a particle reflects individually.
+  individual_stall : Int32
+  /// Rounds without a best improvement before a group reflection fires.
+  group_stall_limit : Int32
+  /// Individual reflection perturbation amplitude (span fraction).
+  reflect_ratio : Double
+  /// Group reflection perturbation amplitude (span fraction).
+  group_reflect_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, elite_fraction outside (0,1) -> 0.33,
+/// individual_stall <= 0 -> 5, group_stall_limit <= 0 -> 10,
+/// reflect_ratio outside (0,1] -> 0.3, group_reflect_ratio outside (0,1]
+/// -> 0.5. The initial-population budget is clamped to
+/// [1, max_evaluations].
+pub fn make_avla_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  elite_fraction : Double,
+  individual_stall : Int32,
+  group_stall_limit : Int32,
+  reflect_ratio : Double,
+  group_reflect_ratio : Double,
+) -> AvlaConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_elite = if elite_fraction > 0.0 && elite_fraction < 1.0 {
+    elite_fraction
+  } else {
+    0.33
+  }
+  let safe_istall = if individual_stall > 0 { individual_stall } else { 5 }
+  let safe_gstall = if group_stall_limit > 0 { group_stall_limit } else { 10 }
+  let safe_reflect = if reflect_ratio > 0.0 && reflect_ratio <= 1.0 {
+    reflect_ratio
+  } else {
+    0.3
+  }
+  let safe_greflect = if group_reflect_ratio > 0.0 && group_reflect_ratio <= 1.0 {
+    group_reflect_ratio
+  } else {
+    0.5
+  }
+  AvlaConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    elite_fraction: safe_elite,
+    individual_stall: safe_istall,
+    group_stall_limit: safe_gstall,
+    reflect_ratio: safe_reflect,
+    group_reflect_ratio: safe_greflect,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): class 25 (registry default), elite third (0.33), individual
+/// reflection after 5 stalls, group reflection after 10 stalled rounds,
+/// amplitudes 0.3 (individual) / 0.5 (group - the group-level channel is
+/// larger because it must move the whole class).
+pub fn make_avla_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> AvlaConfig {
+  make_avla_config(
+    max_evaluations, dimension, bounds, 25, 0.33, 5, 10, 0.3, 0.5,
+  )
+}
+
+///|
+/// Adaptive Various Learning search: a class where elite members cross-
+/// learn differentially, common members learn from an elite and a peer,
+/// stalled individuals reflect with a large perturbation, and the WHOLE
+/// class reflects collectively when the best has stalled for a long time.
+/// Purely greedy acceptance per particle; the global best spans all
+/// behaviors.
+pub fn adaptive_various_learning_search(
+  config : AvlaConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let elite_fraction = config.elite_fraction
+  let individual_stall = config.individual_stall
+  let group_stall_limit = config.group_stall_limit
+  let reflect_ratio = config.reflect_ratio
+  let group_reflect_ratio = config.group_reflect_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+  let elite_count = if (n_pop.to_double() * elite_fraction).to_int() < 1 {
+    1
+  } else {
+    (n_pop.to_double() * elite_fraction).to_int()
+  }
+
+  // ---- Initialization: one evaluated student per particle ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let pop_stall : Array[Int32] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    pop_stall.push(0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Learning behaviors with two-level reflection ----
+  let mut group_stall = 0
+  while evaluations < max_evals {
+    // Rank the class by value (simple selection of the elite set).
+    let order : Array[Int32] = []
+    for j in 0..<n_pop {
+      order.push(j)
+    }
+    // Insertion sort by pop_v ascending (stable, tiny n).
+    for a in 1..<n_pop {
+      let key = order[a]
+      let key_v = pop_v[key]
+      let mut b = a - 1
+      while b >= 0 && pop_v[order[b]] > key_v {
+        order[b + 1] = order[b]
+        b = b - 1
+      }
+      order[b + 1] = key
+    }
+    let elite_end = if elite_count < n_pop { elite_count } else { n_pop }
+    // GROUP REFLECTION check: the whole class reflects collectively when
+    // the best has stalled for group_stall_limit rounds.
+    let group_reflect = group_stall >= group_stall_limit
+    let gsupport = full_width * group_reflect_ratio
+    let mut best_improved = false
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let candidate : Array[Double] = []
+      if group_reflect {
+        // GROUP REFLECTION: every member takes a large collective step
+        // (the class re-orients together - swarm-wide global sampling).
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) * gsupport / 2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+      } else if pop_stall[j] >= individual_stall {
+        // INDIVIDUAL REFLECTION: a stalled member takes a large reflective
+        // perturbation (its own behavior correction).
+        let isupport = full_width * reflect_ratio
+        for d in 0..<dim {
+          let rr = RNG::next(rng)
+          let offset : Double = (rr * 2.0 - 1.0) * isupport / 2.0
+          candidate.push(bounds.clamp(pop_x[j][d] + offset))
+        }
+        pop_stall[j] = 0
+      } else if j < elite_end {
+        // ELITE CROSS-LEARNING: differential step between two elite peers.
+        let elite_set : Array[Int32] = []
+        for t in 0..<elite_end {
+          elite_set.push(order[t])
+        }
+        let mut a = (RNG::next(rng) * elite_set.length().to_double()).to_int()
+        if a >= elite_set.length() {
+          a = elite_set.length() - 1
+        }
+        let mut b = (RNG::next(rng) * elite_set.length().to_double()).to_int()
+        if b >= elite_set.length() {
+          b = elite_set.length() - 1
+        }
+        let alpha = RNG::next(rng)
+        for d in 0..<dim {
+          let moved = pop_x[j][d] +
+            alpha * (pop_x[elite_set[a]][d] - pop_x[elite_set[b]][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      } else {
+        // MULTI-TARGET LEARNING: pull toward a random elite and a random
+        // peer simultaneously.
+        let elite_set : Array[Int32] = []
+        for t in 0..<elite_end {
+          elite_set.push(order[t])
+        }
+        let mut e = (RNG::next(rng) * elite_set.length().to_double()).to_int()
+        if e >= elite_set.length() {
+          e = elite_set.length() - 1
+        }
+        let mut peer = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if peer >= n_pop {
+          peer = n_pop - 1
+        }
+        let u = RNG::next(rng)
+        let w = RNG::next(rng) * 0.5
+        for d in 0..<dim {
+          let pull = u * (pop_x[elite_set[e]][d] - pop_x[j][d])
+          let peer_move = w * (pop_x[peer][d] - pop_x[j][d])
+          let moved = pop_x[j][d] + pull + peer_move
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        pop_stall[j] = 0
+      } else {
+        pop_stall[j] = pop_stall[j] + 1
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+        best_improved = true
+      }
+    }
+    // Group stall counts ROUNDS without a best improvement; the group
+    // reflection pulses and resets the counter like SLT/CST.
+    if group_reflect || best_improved {
+      group_stall = 0
+    } else {
+      group_stall = group_stall + 1
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

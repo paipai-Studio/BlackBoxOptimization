@@ -1660,6 +1660,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.adaptive_various_learning_search(
+          @lib.make_avla_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -10998,6 +11007,259 @@ test "CMDO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.cognitive_memory_optimization_search(
     @lib.make_cmdo_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== AVLA (Adaptive Various Learning) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_avla.mbt / probe_avla_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2025-04-15 "A novel heuristic algorithm: adaptive and
+//   various learning-based algorithm"（摘要适配；成功历史参数自适应未移
+//   植——SHADE 先例，适配差异如实登记）。矩阵：5 函数 × d=5,10,20,30 ×
+//   B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri d=10
+//   B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描
+//   group_stall_limit {5,10,20} × reflect_ratio {0.15,0.3,0.6}；holdout
+//   seeds 2000-2009 复验。行为：elite cross-learning（精英差分互学）/
+//   multi-target learning（向精英+同伴双拉动）/ individual reflection
+//   （个体停滞 ≥5 反思 0.3 span）/ group reflection（best 停滞 ≥10 轮
+//   集体变异 0.5 span）。
+// - 结果（条款 4 负结果）：**对 TLBO 同族基线全面惨败（P3 证伪）+ Gri
+//   打破微亮 + TLBO 大域突破重大意外发现**。vs TLBO：全线 0/10（仅 Ros
+//   d=5 2/10、Ras d=5 7/10、Ras d=10 5/10）——Sph d=30 TLBO 1.88e-23
+//   （succ 10/10）vs AVLA 10.5（**5.6e22 倍灾难**，holdout 0/10）、Ack
+//   d=30 TLBO 2.80e-12 vs AVLA 3.76、Ras d=30 TLBO 0.00915（succ 8/10）
+//   vs AVLA 185.9；亮点：Gri d=5 AVLA 0.0543 vs MRS 聚集 0.1931（**9/10
+//   holdout**，打破家族新增）、Gri d=10 6/10 部分打破；参数扫描
+//   group_stall 不敏感、reflect 单调越小越好。**TLBO 大域突破（本轮最
+//   大意外发现）**：AckStd d=30 TLBO med **1.50e-11（succ 5/5）** vs 三
+//   十轮全员从未突破的 19.48（EOSA 4.26/PCIA 4.81/TSD 11.08 全部大幅
+//   劣于 TLBO）、AckStd d=10 med 0.00401（超 TSD 1.44/PCIA 3.06——TLBO
+//   大域最强）。
+// - 机理（三条，入记忆）：① **"确定性收敛通道 vs 随机化学习"**（⑯/⑰
+//   家族新维度）：TLBO 的教师阶段（确定性向 best 移动）提供指数收敛
+//   （e-23），AVLA 的随机化学习（精英差分 u,w 随机比例）无收敛通道——
+//   **收敛通道的确定性 > 随机化**：随机化学习的探索价值无法弥补确定性
+//   收敛的缺失。② **"TLBO 大域突破"**（重大意外发现）：确定性教师移动
+//   在大域 AckStd 上全面突破（d=30 1.5e-11 succ 5/5、d=10 0.00401——
+//   注册表大域最强，超 TSD/PCIA/EOSA 全部）——大域中确定性向 best 移
+//   动不被多峰陷阱阻断（与⑯"方向真空"互证：收敛引导方向正确时确定性
+//   是优势）。③ **集体反思=聚集打破通道**（P1 成立）：Gri d=5 组级集体
+//   变异打破聚集（holdout 9/10）——组级跳变与个体重定位（PCIA random/
+//   AHO jumping/EOSA death）不同源但同效：**集体反思保持群体相对结构
+//   的组级全局采样**（聚集打破家族第八成员）。
+// - 判定（build.md 0.6 条款 4）：对 TLBO 全面惨败违反一切正面判据 →
+//   负结果/多样性登记；机理教学价值（确定性收敛维度 + TLBO 大域突破
+//   发现 + 聚集打破家族第八成员）→ 双反例 + 亮点边界固化。
+
+///|
+test "AVLA: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Adaptive Various Learning" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_avla_config(100, 3, bounds, 0, 1.5, 0, 0, -0.5, 2.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.elite_fraction == 0.33)
+  assert_true(fallback.individual_stall == 5)
+  assert_true(fallback.group_stall_limit == 10)
+  assert_true(fallback.reflect_ratio == 0.3)
+  assert_true(fallback.group_reflect_ratio == 0.5)
+}
+
+///|
+test "AVLA: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "AVLA: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.adaptive_various_learning_search(
+      @lib.make_avla_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "AVLA: L6 double counter-examples (randomized learning lacks convergence)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1（确定性收敛 vs 随机化学习）：Sph d=10 B=2000，TLBO 对 AVLA
+  // holdout 10/10（1.85e-7 vs 1.31）——TLBO 确定性教师移动提供收敛，
+  // AVLA 随机化精英差分互学无收敛通道。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, bounds, 30),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.adaptive_various_learning_search(
+      @lib.make_avla_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < ra.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2（多峰上同样成立）：Ack d=10 B=2000，TLBO 对 AVLA holdout
+  // 10/10（6.43e-4 vs 2.84）。
+  let mut a10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, bounds, 30),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.adaptive_various_learning_search(
+      @lib.make_avla_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < ra.best_value {
+      a10_wins = a10_wins + 1
+    }
+  }
+  assert_true(a10_wins >= 9)
+  // 亮点边界固化（聚集打破家族第八成员）：Gri d=5 B=1000 AVLA vs MRS
+  // holdout 9/10（0.0543 vs 聚集 0.1931）——组级集体反思的组级全局采样。
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let ra = @lib.adaptive_various_learning_search(
+      @lib.make_avla_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if ra.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 8)
+  // TLBO 大域突破固化（本轮最大意外发现）：AckStd d=30 B=6000 TLBO
+  // med 1.50e-11（holdout，succ 5/5）vs 全员从未突破的 19.48——确定性
+  // 教师移动的大域突破能力（防止未来丢弃该发现）。
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let tvals : Array[Double] = []
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(6000, 30, wide, 30),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    tvals.push(rt.best_value)
+  }
+  let tsorted = tvals.copy()
+  tsorted.sort()
+  let tlbo_med = tsorted[2]
+  assert_true(tlbo_med < 1.0)
+}
+
+///|
+test "AVLA: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.adaptive_various_learning_search(
+    @lib.make_avla_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
