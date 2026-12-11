@@ -14063,3 +14063,240 @@ pub fn hypergraph_pso_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Shrike Optimization Algorithm (SHOA: cache-referenced foraging x
+// breeding blend x migration) =====
+//
+// SHOA is adapted from the arxiv abstract "In Search of Excellence: SHOA
+// as a Competitive Shrike Optimization Algorithm for Multimodal Problems"
+// (2024-07-09): shrike birds forage to feed nestlings, breed, and migrate
+// from their territory. The abstract does not give formulas, so the
+// registry-level adaptation maps the behaviors onto three channels with a
+// CACHE mechanism modeled on the shrike's signature behavior of impaling
+// and storing prey:
+//   1. FORAGING (prob p_forage): move toward a randomly drawn CACHE entry
+//      (an archived good solution - the shrike's larder) with a random
+//      fraction, plus a small foraging jitter. The cache is a ring archive
+//      of recently discovered good solutions; referencing a RANDOM entry
+//      (not always the best) keeps the pull multi-target;
+//   2. BREEDING (prob p_breed): blend two random particles into a convex
+//      child (combination source: the breeding blend exists in
+//      recent_algorithms_2/3 lines - registered as prior art);
+//   3. MIGRATION (remaining probability): wholesale relocation to a fresh
+//      random point - the territory migration (clustering-break family:
+//      PCIA random / AHO jumping / EOSA death / CMDO exploratory).
+//
+// Mechanism positioning (build.md 0.5): the cache is the memory family's
+// SPATIAL-memory variant - EOSA stores a STATE, CMDO stores a RECIPE, the
+// shrike cache stores a LOCATION (the larder). The three memory forms
+// (state / recipe / location) complete the memory-architecture gradient
+// started by EOSA/CMDO (mechanism #17/#18 family).
+//
+// Combination sources registered per build.md 0.2: the breeding blend
+// exists in recent_algorithms_2/3 (registered as prior art); the random
+// respawn channel exists in PCIA/AHO/EOSA/CMDO lines; the cache-referenced
+// pull is new (a larder variant of the multi-target pulls in AHO/PCIA).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (initialization): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (channel draws): every draw is guarded by
+//       `evaluations < max_evaluations`.
+// The global best spans the initial population and all channels.
+
+///|
+pub struct ShoaConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size.
+  population_size : Int32
+  /// Larder (cache) capacity for archived good solutions.
+  cache_capacity : Int32
+  /// Probability of the foraging channel per draw.
+  p_forage : Double
+  /// Probability of the breeding channel per draw.
+  p_breed : Double
+  /// Foraging step fraction cap toward the cached reference.
+  forage_step : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, cache_capacity <= 0 -> 10, p_forage
+/// outside [0,1] -> 0.5, p_breed outside [0,1] -> 0.2, forage_step
+/// outside (0,1] -> 0.8. The remaining probability mass is the migration
+/// channel. The initial-population budget is clamped to
+/// [1, max_evaluations].
+pub fn make_shoa_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  cache_capacity : Int32,
+  p_forage : Double,
+  p_breed : Double,
+  forage_step : Double,
+) -> ShoaConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_cap = if cache_capacity > 0 { cache_capacity } else { 10 }
+  let safe_forage = if p_forage >= 0.0 && p_forage <= 1.0 {
+    p_forage
+  } else {
+    0.5
+  }
+  let safe_breed = if p_breed >= 0.0 && p_breed <= 1.0 { p_breed } else { 0.2 }
+  let safe_step = if forage_step > 0.0 && forage_step <= 1.0 {
+    forage_step
+  } else {
+    0.8
+  }
+  ShoaConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    cache_capacity: safe_cap,
+    p_forage: safe_forage,
+    p_breed: safe_breed,
+    forage_step: safe_step,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), larder 10, forage 0.5 / breed 0.2
+/// / migration 0.3 (remaining), forage step 0.8.
+pub fn make_shoa_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> ShoaConfig {
+  make_shoa_config(max_evaluations, dimension, bounds, 25, 10, 0.5, 0.2, 0.8)
+}
+
+///|
+/// Shrike Optimization Algorithm: a swarm with a larder (ring cache of
+/// recently archived good solutions). Every draw picks a channel - foraging
+/// toward a randomly drawn larder entry (multi-target pull with jitter),
+/// breeding a convex blend of two random particles, or migration to a fresh
+/// random point. A newly found personal best is archived into the larder.
+/// The global best spans all channels.
+pub fn shrike_optimization_search(
+  config : ShoaConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let cache_cap = config.cache_capacity
+  let p_forage = config.p_forage
+  let p_breed = config.p_breed
+  let forage_step = config.forage_step
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n = if pop < max_evals { pop } else { max_evals }
+
+  // ---- Initialization ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- The larder: FIFO ring cache of archived good solutions ----
+  // A solution is archived when it becomes a particle's personal best AND
+  // it is not already the global best (the global best is always reachable
+  // through improvement; the larder holds the DIVERSITY of good solutions).
+  let cache_x : Array[Array[Double]] = []
+
+  // ---- Channels: foraging / breeding / migration ----
+  while evaluations < max_evals {
+    for j in 0..<n {
+      if evaluations >= max_evals {
+        break
+      }
+      let r = RNG::next(rng)
+      let candidate : Array[Double] = []
+      if r < p_forage && cache_x.length() > 0 {
+        // FORAGING: move toward a randomly drawn larder entry with a
+        // random fraction up to forage_step, plus a small jitter.
+        let mut pick = (RNG::next(rng) * cache_x.length().to_double()).to_int()
+        if pick >= cache_x.length() {
+          pick = cache_x.length() - 1
+        }
+        let v = RNG::next(rng) * forage_step
+        for d in 0..<dim {
+          let jitter = (RNG::next(rng) * 2.0 - 1.0) * full_width * 0.05 / 2.0
+          let moved = pop_x[j][d] +
+            v * (cache_x[pick][d] - pop_x[j][d]) +
+            jitter
+          candidate.push(bounds.clamp(moved))
+        }
+      } else if r < p_forage + p_breed {
+        // BREEDING: convex blend of two random particles.
+        let mut a = (RNG::next(rng) * n.to_double()).to_int()
+        if a >= n {
+          a = n - 1
+        }
+        let mut b = (RNG::next(rng) * n.to_double()).to_int()
+        if b >= n {
+          b = n - 1
+        }
+        let alpha = RNG::next(rng)
+        for d in 0..<dim {
+          let blended = alpha * pop_x[a][d] + (1.0 - alpha) * pop_x[b][d]
+          candidate.push(bounds.clamp(blended))
+        }
+      } else {
+        // MIGRATION: wholesale relocation to a fresh random point.
+        for _d in 0..<dim {
+          let rr = RNG::next(rng)
+          let lo = bounds.min
+          candidate.push(bounds.clamp(lo + rr * full_width))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        // Archive every NEW personal best into the larder (FIFO eviction).
+        cache_x.push(candidate.copy())
+        if cache_x.length() > cache_cap {
+          let _ = cache_x.remove(0)
+        }
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

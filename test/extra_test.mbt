@@ -1696,6 +1696,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.shrike_optimization_search(
+          @lib.make_shoa_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -12136,6 +12145,262 @@ test "HGPS: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.hypergraph_pso_search(
     @lib.make_hgps_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== SHOA (Shrike Optimization Algorithm) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_shoa.mbt / probe_shoa_hold.mbt 已按
+// build.md 3.10 删除）：
+// - 来源：arxiv 2024-07-09 "In Search of Excellence: SHOA as a Competitive
+//   Shrike Optimization Algorithm for Multimodal Problems"（摘要适配；成
+//   功历史参数自适应等细节未给，按摘要三机制实现）。矩阵：5 函数 ×
+//   d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri d=10
+//   B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描
+//   cache_capacity {5,10,20} × p_forage {0.3,0.5,0.7}；holdout seeds
+//   2000-2009 复验。三通道：foraging 0.5（向随机 larder 条目移动+抖动
+//   ——**cache 是⑰记忆家族的空间记忆对照：存位置 vs EOSA 存状态/CMDO
+//   存配方**）/ breeding 0.2（凸组合混合，先例 recent_algorithms_2/3）/
+//   migration 0.3（均匀重生，聚集打破家族第九成员）。
+// - 结果（条款 4 负结果）：**Gri d=5 新纪录 + vs AHO 全线 10/10（cache
+//   空间记忆价值）+ Ack 全线误导（cache 次优解误导）**。亮点：**Gri d=5
+//   0.00184**（打破家族第二：TSD 0.00484(d=10) < SHOA 0.00184(d=5)——
+//   holdout vs AHO 10/10、vs MRS 10/10）、Gri d=10 0.00682（第二：TSD
+//   0.00484 < SHOA < AHO 0.0209）、vs AHO 全线 10/10（Sph 10/10、Ras
+//   8-10/10、Gri 9-10/10——cache 空间记忆价值确认）、AckStd 大域 SHOA
+//   2.49/4.25 vs AHO 4.19/6.27（**-41%/-32%**，holdout 5/5——大域上
+//   cache 多样参考点价值与 Ack [-5,5] 相反）。灾难：Sph 全线 0/10 vs
+//   MRS（0.0033-0.3825——⑮精度地板）、Ack 全线 0/10（cache 次优解误导
+//   ——holdout AHO vs SHOA 4/10 弱化）；Ack d=5 ZIVARI 式灾难未重现但
+//   Ack d=10 1.93 vs EOSA 1.10。参数扫描：**方向冲突**（Ack 要小 cache
+//   1.25<2.08 与小 forage 0.886<2.08、Gri 要大 forage 0.00504<0.00604
+//   ——cache 机制函数依赖性强）。
+// - 机理（三条，入记忆）：① **⑳"cache 空间记忆的多峰特化性"**（新机
+//   理，⑰记忆家族第三形态）：cache 存位置（空间记忆）在多峰函数（Gri/
+//   Ras/AckStd 大域）显著有效（vs AHO 无存档 10/10），但 Ack [-5,5] 反
+//   而误导（cache 次优解在强欺骗性多峰上引入错误参考）——**空间记忆的
+//   多峰特化性**：记忆内容的形态（位置/状态/配方）决定适用场景。②
+//   **记忆家族三形态对照完成**：位置记忆（SHOA cache，多峰特化）/状态
+//   记忆（EOSA，Ack 强）/配方记忆（CMDO，全弱）——**没有单一最优记忆
+//   形态，各有特化场景**（Ack：EOSA > SHOA ≈ AHO；Gri/Ras/AckStd 大域：
+//   SHOA > EOSA > AHO）。③ **Gri 打破家族第九成员**（migration 通道）+
+//   Gri d=5 新纪录 0.00184——migration 概率通道与 PCIA random/AHO
+//   jumping/EOSA death/CMDO exploratory 同源（无 width 束缚全局采样）。
+// - 判定（build.md 0.6 条款 4）：Gri 新纪录 + AckStd 大域价值不足以条
+//   款 1（Sph 全线 0/10 vs MRS + Ack 全线 0/10 双灾难违反预定义判据）→
+//   负结果/多样性登记；机理教学价值（⑳空间记忆多峰特化 + 记忆三形态
+//   对照完成）→ 双反例 + 亮点边界固化。
+
+///|
+test "SHOA: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Shrike Optimization Algorithm" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_shoa_config(100, 3, bounds, 0, 0, 1.5, -0.5, 3.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.cache_capacity == 10)
+  assert_true(fallback.p_forage == 0.5)
+  assert_true(fallback.p_breed == 0.2)
+  assert_true(fallback.forage_step == 0.8)
+}
+
+///|
+test "SHOA: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+}
+
+///|
+test "SHOA: budget boundary counts (0/1/2/49/50/51)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [0, 1, 2, 49, 50, 51] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.shrike_optimization_search(
+      @lib.make_shoa_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+  }
+  // budget=0：哨兵、空解、0 次调用
+  let r0 = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(0, 4, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(1.0),
+  )
+  assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+  assert_true(r0.best_solution.length() == 0)
+}
+
+///|
+test "SHOA: L6 spatial-memory counter-examples + new-record boundary" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 反例（⑮精度地板）：Sph d=10 B=2000，MRS 对 SHOA holdout 10/10
+  // （0.0294 vs 5.60e-16）——无 width 收缩通道，forage/breed 步长均不收
+  // 缩。
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rs = @lib.shrike_optimization_search(
+      @lib.make_shoa_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rs.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 亮点边界固化 1（Gri d=5 新纪录）：SHOA vs AHO holdout 10/10
+  // （0.00184 vs 0.0149，8 倍）——cache 空间记忆在多峰上的价值。
+  let mut g5a_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.shrike_optimization_search(
+      @lib.make_shoa_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < ra.best_value {
+      g5a_wins = g5a_wins + 1
+    }
+  }
+  assert_true(g5a_wins >= 9)
+  // 亮点边界固化 2（聚集打破）：Gri d=5 SHOA vs MRS holdout 10/10
+  // （0.00184 vs 聚集 0.1931）。
+  let mut g5m_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.shrike_optimization_search(
+      @lib.make_shoa_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < rm.best_value {
+      g5m_wins = g5m_wins + 1
+    }
+  }
+  assert_true(g5m_wins >= 9)
+  // 亮点边界固化 3（AckStd 大域 cache 价值）：AckStd d=10 SHOA vs AHO
+  // holdout 5/5（2.49 vs 4.19，-41%）——大域上 cache 多样参考点价值。
+  let mut w10_wins = 0
+  for s in 0..<5 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.shrike_optimization_search(
+      @lib.make_shoa_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let ra = @lib.archerfish_hunting_optimizer_search(
+      @lib.make_aho_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < ra.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 4)
+}
+
+///|
+test "SHOA: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.shrike_optimization_search(
+    @lib.make_shoa_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

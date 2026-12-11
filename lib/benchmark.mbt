@@ -2928,6 +2928,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
     },
   })
   entries.push(AlgoEntry::{
+    name: "Shrike Optimization Algorithm",
+    run: (e, d, b, r, f) => {
+      shrike_optimization_search(make_shoa_default_config(e, d, b), f, r)
+    },
+  })
+  entries.push(AlgoEntry::{
     name: "Cognitive Memory-Driven Optimization",
     run: (e, d, b, r, f) => {
       cognitive_memory_optimization_search(

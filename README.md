@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 441 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 442 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **441 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **442 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -55,6 +55,7 @@
 | 布朗斥力搜索 | BRS | 随机逼近+布朗斥力（文献适配）：RM 增益衰减主更新（向 best）/ 最近邻斥力反聚集次更新——对抗性双更新净抵消与排斥设计失败定律机理登记，负结果 (2026) |
 | ZIVARI 分组教学优化 | ZIVARI | ZIVARI-TLBO（文献适配）：分组 TLBO（3 组独立教师/学生两阶段）× 固定环零成本精英接力（精英复制解+存储适应度替换接收组最差，无预算开销）——零成本接力的组间多样性+收敛引导两全机理，正面结果 (2026) |
 | 超图辅助粒子群 | HGPS | 超图拓扑 PSO（文献适配）：社会项拉向超边最优（超边内多粒子共享社会信息）× 位移驱动自适应超图重建（蛇形重分配，结构级多样性保持）——超边社会项双面性与结构级多样性机理登记，负结果 (2026) |
+| 伯劳鸟优化算法 | SHOA | 伯劳鸟生存行为（文献适配）：larder 储藏觅食（向随机存档优质解移动——cache 空间记忆）/ 繁殖凸组合 / 迁徙重生——cache 空间记忆多峰特化与记忆三形态对照机理登记，负结果 (2026) |
 | 信用引导子集收缩 | CGS | UCB 信用引导子集选择（avg_gain 开发 + √(ln/n) 探索）× width 收缩——信用垄断维度忽略 × σ 地板双来源精度地板模型的负结果登记 (2026) |
 | 自适应 DDS 收缩 | ADL | ATP 停滞调度 × DDL DDS 内核正交组合（内联 DDS + 停滞触发 → LJ 精修）——双正面正交合成、停滞调度不可跨内核移植机理登记，负结果 (2026) |
 | 解耦子集搜索 | DSS | SSS 的 d=30 未来方向落地：p(t) 子集调度（哪些维动）× 逐维自适应步长 σ（动多大，成功 ×1.2/失败 ×0.5，与 width 收缩完全解耦——σ 精度地板机理登记，负结果）(2026) |
@@ -98,6 +99,7 @@
 | Brownian Repulsion Search | `population_size`（群体规模）, `p_repulsion`（斥力通道概率）, `repulsion_ratio`（斥力幅度比例）, `rm_gain0`（RM 增益初值）, `rm_alpha`（RM 衰减指数，须 >0.5） | 25, 0.3, 0.1, 1.0, 0.6 |
 | ZIVARI Grouped TLBO | `population_size`（总群体规模）, `n_groups`（分组数）, `relay_interval`（接力间隔轮数） | 30, 3, 10 |
 | Hypergraph-assisted PSO | `population_size`（群体规模）, `hyperedge_size`（超边粒子数）, `rebuild_interval`（超图重建间隔轮数）, `inertia`（惯性权重）, `cognitive`（认知系数）, `social`（社会系数） | 25, 5, 10, 0.7, 1.5, 1.5 |
+| Shrike Optimization Algorithm | `population_size`（群体规模）, `cache_capacity`（larder 储藏容量）, `p_forage`（觅食通道概率）, `p_breed`（繁殖通道概率）, `forage_step`（觅食步长比例上限） | 25, 10, 0.5, 0.2, 0.8 |
 | Decoupled Subset Search | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）——无 shrink/batch 参数（σ 自适应完全解耦） | 0.25, 1.0 |
 
 ### 🔧 局部搜索算法
@@ -676,7 +678,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（342 个测试用例）
+# 运行所有测试（347 个测试用例）
 moon test
 
 # 代码检查
@@ -1442,7 +1444,7 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 
 | 类别 | 代表算法 | 特点 |
 |------|----------|------|
-| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB、ALT、SLT、CST、PCIA、BSO、AHO、EOSA、CMDO、AVLA、BRS、ZIVARI、HGPS | 简单、易于实现，适合低维问题 |
+| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB、ALT、SLT、CST、PCIA、BSO、AHO、EOSA、CMDO、AVLA、BRS、ZIVARI、HGPS、SHOA | 简单、易于实现，适合低维问题 |
 | **🔧 局部搜索** | 禁忌搜索、引导局部搜索、大洪水、变邻域、阈值接受 | 强化局部开发，避免陷入局部最优 |
 | **🧬 进化算法** | DE、GA、jDE、SHADE、LSHADE、JADE、SaDE、Memetic、CLONALG、OAIN、ICA、BBO、BSA、CHC、CC、MGA、CellGA、GOMEA、SPSO、OSA、WMA、Crowd、PBT、FS、LA、RBR、OGA、G3、DG2 | 基于种群进化，鲁棒性好 |
 | **🐝 群体智能** | PSO、萤火虫、蚁群、蜂群、灰狼、鲸群、蝙蝠、和声、麻雀搜索、哈里斯鹰、GOA、SOA、CSO、GTO、SMA、AO、ChOA、DO、ZOA、CPSO、LPSO、QPSO、UPSO、ACOR、COOT、DOA、STOA、GKSO、FLA、HO、NMRA、FFO、EPO、CPO、MTBO、CryStAl、NOA、ESOA、MOA、AOS、MA、SSO、SLnO、FOA、SFO、NNA、PBO、FSS、CFO、CGO、CDO、ILS、SCE、GRASP、BO、FSA、SMO、HLO、FDA、CRO、AAA、VSA、VPL、WEO、SNS、TCO、RO、GbSA、BA、CO、CSS、MBA、PCA、IMO、EMA、WCO、AEFA、OIO、LAPO、FGBO、EA、LAHC、HuS、RRT、NRO、HTS、PGO、IWD、RFD、LSA、SS、OBA、APO、HBO、SAO、BRO、EFO、GBMO、DSA、GSK、ALNS、SGO、ASO、BCMO、MKE、RFO、SAR、ChSA、RDA、SqSA、Puma、StMO、SFOA、ABO、Gannet、Narwhal、Serval、ChSO、PR、CrSO、JS、WSA、SeHO、WBO、OWL、RRO、SaFO、GPC、SSD、FDO、CFA、OPA、APuf、WPA、Racc、Monkey、BSwA、TGA、PPA、HBMO、Crayfish、QSA、Starfish、TBO、Lyrebird、SEOA、GFO、DEO、ManSA、EWA、GrSA、FrOA、ChRO、SPBO、CLPSO、ExtO、SOMA、SDS、DHO、GWSO、PGSA 等 | 基于群体行为，全局搜索能力强 |
