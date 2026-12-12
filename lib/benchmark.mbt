@@ -2983,6 +2983,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       calico_salmon_migration_search(make_csma_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Tumoral Angiogenic Optimizer",
+    run: (e, d, b, r, f) => {
+      tumoral_angiogenic_optimization(make_tao_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

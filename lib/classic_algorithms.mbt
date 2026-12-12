@@ -14648,3 +14648,308 @@ pub fn calico_salmon_migration_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Tumoral Angiogenic Optimizer (TAO: spatial tip-follower chain x
+// VEGF gradient x sprouting) =====
+//
+// TAO is adapted from the arxiv abstract "Tumoral Angiogenic Optimizer: A
+// new bio-inspired based metaheuristic" (arXiv:2309.05947, 2023-09-12):
+// endothelial cells (ECs) migrate toward the tumor during tumor angiogenesis
+// with a coordinated dynamics driven by the spatial relationship between tip
+// and follower ECs. The abstract gives no formulas and states the model
+// parameters are pre-configured by the angiogenesis modeling, so the
+// registry-level adaptation maps the phenomenon onto a SPATIAL-CHAIN
+// migration schedule (no free-tuning metaphors kept from the paper):
+//   1. TUMOR SELECTION: the global best plays the tumor; every EC senses its
+//      VEGF signal (a direct gradient component toward the tumor);
+//   2. TIP/FOLLOWER ROLE DIFFERENTIATION (Notch lateral-inhibition proxy):
+//      the tip_ratio fraction of the population closest to the tumor acts as
+//      tip cells - highly migratory, moving toward the tumor with a large
+//      VEGF step plus a sprouting jitter; the rest are follower cells;
+//   3. SPATIAL-CHAIN FOLLOWING (the registry's first SPATIAL adjacency
+//      chain - WSA already registers a RANK-adjacent chain, and BRS a
+//      nearest-neighbour REPULSION): each follower moves toward its nearest
+//      neighbour that is strictly closer to the tumor (a multi-hop pull
+//      along the spatial chain, not a direct best pull), blended with the
+//      VEGF gradient component;
+//   4. SPROUTING (vessel branching): a small fraction of draws is a random
+//      relocation around a random cell - the angiogenic branch that keeps
+//      spatial diversity.
+// All individuals move unconditionally while the global best is tracked
+// separately (WSA/RFD-style anti-collapse).
+//
+// Mechanism positioning (build.md 0.2): the rank-adjacent chain exists in
+// WSA (prior art registered); the SPATIAL adjacency chain and the
+// tip/follower role differentiation are new; the nearest-neighbour
+// interaction direction is the OPPOSITE of BRS (attraction-following vs
+// repulsion). Main risks (build.md 0.3): multi-hop chain propagation is
+// slower than direct best pulls on smooth unimodal functions, and the
+// spatial chain may still collapse onto the tumor basin on dense-multimodal
+// functions.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (population init): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (per-individual migration draws): guarded per draw inside the
+//       generation loop (`evaluations < max_evaluations`).
+//   E3 (sprouting draws): a draw either migrates (E2 style) or sprouts; both
+//       paths are guarded per draw and consume exactly one evaluation.
+// The global best spans all generations; every draw is clamped into bounds.
+
+///|
+pub struct TaoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (the EC colony).
+  population_size : Int32
+  /// Fraction of the population acting as tip cells (closest to the tumor).
+  tip_ratio : Double
+  /// Blend weight of the spatial-chain pull for follower cells.
+  follow_step : Double
+  /// VEGF gradient component weight (direct pull toward the tumor).
+  vegf_gain : Double
+  /// Probability that a tip-cell draw sprouts (random branch relocation).
+  sprout_prob : Double
+  /// Sprout radius as a fraction of the full span.
+  sprout_span : Double
+}
+
+///|
+/// Invalid parameters fall back to the angiogenesis-model presets instead of
+/// rejecting the run: population_size <= 0 -> 25; tip_ratio outside
+/// (0, 0.5] -> 0.34; follow_step outside (0, 1] -> 0.5; vegf_gain outside
+/// [0, 1] -> 0.6; sprout_prob outside [0, 0.5] -> 0.1; sprout_span outside
+/// (0, 1] -> 0.25. The paper states the parameters are pre-configured by
+/// the modeling, so these presets mirror the phenomenon, not tuning knobs
+/// (vegf_gain preset updated by the probe sweep: MONOTONE increasing value -
+/// Gri d=20 improves 4.7x from 0.3 to 0.6 with no degradation elsewhere,
+/// the direct VEGF gradient is the convergence workhorse while the spatial
+/// chain provides the diversity channel).
+pub fn make_tao_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  tip_ratio : Double,
+  follow_step : Double,
+  vegf_gain : Double,
+  sprout_prob : Double,
+  sprout_span : Double,
+) -> TaoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_tip = if tip_ratio > 0.0 && tip_ratio <= 0.5 {
+    tip_ratio
+  } else {
+    0.34
+  }
+  let safe_follow = if follow_step > 0.0 && follow_step <= 1.0 {
+    follow_step
+  } else {
+    0.5
+  }
+  let safe_vegf = if vegf_gain >= 0.0 && vegf_gain <= 1.0 {
+    vegf_gain
+  } else {
+    0.6
+  }
+  let safe_sprout = if sprout_prob >= 0.0 && sprout_prob <= 0.5 {
+    sprout_prob
+  } else {
+    0.1
+  }
+  let safe_span = if sprout_span > 0.0 && sprout_span <= 1.0 {
+    sprout_span
+  } else {
+    0.25
+  }
+  TaoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    tip_ratio: safe_tip,
+    follow_step: safe_follow,
+    vegf_gain: safe_vegf,
+    sprout_prob: safe_sprout,
+    sprout_span: safe_span,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): colony 25 (registry default), tip ratio 0.34, follow step 0.5
+/// (inverted-U optimum on Gri d=20 / Ros d=30: 0.3 too weak, 0.8 overshoots),
+/// VEGF gain 0.6 (sweep: monotone increasing value, 4.7x on Gri d=20),
+/// sprout probability 0.1, sprout span 0.25 (insensitive in {0.05,0.1,0.2}).
+pub fn make_tao_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> TaoConfig {
+  make_tao_config(
+    max_evaluations, dimension, bounds, 25, 0.34, 0.5, 0.6, 0.1, 0.25,
+  )
+}
+
+///|
+/// Tumoral Angiogenic Optimizer: the global best plays the tumor; a spatial
+/// tip/follower differentiation routes tip cells (closest to the tumor)
+/// through migratory VEGF steps with occasional sprouting branches, while
+/// follower cells migrate along a spatial adjacency chain - each follower
+/// pulls toward its nearest neighbour that is strictly closer to the tumor,
+/// blended with a direct VEGF gradient component. Every draw is clamped and
+/// the global best spans the whole run.
+pub fn tumoral_angiogenic_optimization(
+  config : TaoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let tip_ratio = config.tip_ratio
+  let follow_step = config.follow_step
+  let vegf_gain = config.vegf_gain
+  let sprout_prob = config.sprout_prob
+  let sprout_span = config.sprout_span
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n = if pop < max_evals { pop } else { max_evals }
+  let tip_count = {
+    let tc = (tip_ratio * pop.to_double()).to_int()
+    if tc < 1 {
+      1
+    } else if tc > n {
+      n
+    } else {
+      tc
+    }
+  }
+
+  let pop_x : Array[Array[Double]] = []
+  let pop_d : Array[Double] = [] // distance to the incumbent tumor (best)
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  // ---- Initialization (E1, per-particle guard) ----
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_d.push(0.0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  fn refresh_distances() -> Unit {
+    for j in 0..<pop_x.length() {
+      let mut acc = 0.0
+      for d in 0..<dim {
+        let diff = pop_x[j][d] - best[d]
+        acc = acc + diff * diff
+      }
+      pop_d[j] = acc.sqrt()
+    }
+  }
+  refresh_distances()
+
+  // ---- Migration generations (E2/E3, guarded per draw) ----
+  while evaluations < max_evals {
+    // Role differentiation: the tip_count nearest-to-tumor cells act as tip
+    // cells. Membership is derived from pop_d each generation. Per generation
+    // the scan cost is O(pop^2 * d) over a fixed-size colony (pop=25 -> about
+    // 19k flops at d=30), i.e. O(B * pop * d) in total - no unbounded
+    // archives, no growing history.
+    for j in 0..<pop_x.length() {
+      if evaluations >= max_evals {
+        break
+      }
+      // count how many cells are strictly closer to the tumor than j
+      let mut closer = 0
+      for k in 0..<pop_d.length() {
+        if pop_d[k] < pop_d[j] {
+          closer = closer + 1
+        }
+      }
+      let is_tip = closer < tip_count
+      let candidate : Array[Double] = []
+      if is_tip {
+        // TIP CELL: migratory VEGF step toward the tumor plus a jitter; with
+        // probability sprout_prob the tip sprouts a random branch instead.
+        let r_sprout = RNG::next(rng)
+        if r_sprout < sprout_prob {
+          // SPROUTING: random branch relocation around the tip cell.
+          for d in 0..<dim {
+            let r = RNG::next(rng)
+            let offset = (r * 2.0 - 1.0) * sprout_span * full_width
+            candidate.push(bounds.clamp(pop_x[j][d] + offset))
+          }
+        } else {
+          for d in 0..<dim {
+            let r = RNG::next(rng)
+            let vegf = vegf_gain * (1.0 + r) * (best[d] - pop_x[j][d])
+            let jitter = (RNG::next(rng) * 2.0 - 1.0) * full_width * 0.05
+            candidate.push(bounds.clamp(pop_x[j][d] + vegf + jitter))
+          }
+        }
+      } else {
+        // FOLLOWER CELL: pull toward the nearest neighbour strictly closer
+        // to the tumor (spatial chain, multi-hop), blended with the VEGF
+        // gradient component. If no such neighbour exists the follower
+        // pulls directly toward the tumor.
+        let mut lead = -1
+        let mut lead_d = 0.0
+        for k in 0..<pop_d.length() {
+          if k != j && pop_d[k] < pop_d[j] {
+            let mut acc = 0.0
+            for d in 0..<dim {
+              let diff = pop_x[k][d] - pop_x[j][d]
+              acc = acc + diff * diff
+            }
+            let dist = acc.sqrt()
+            if lead < 0 || dist < lead_d {
+              lead = k
+              lead_d = dist
+            }
+          }
+        }
+        for d in 0..<dim {
+          let chain_pull = if lead >= 0 {
+            follow_step * (pop_x[lead][d] - pop_x[j][d])
+          } else {
+            follow_step * (best[d] - pop_x[j][d])
+          }
+          let vegf = vegf_gain * RNG::next(rng) * (best[d] - pop_x[j][d])
+          candidate.push(bounds.clamp(pop_x[j][d] + chain_pull + vegf))
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      pop_x[j] = candidate
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    refresh_distances()
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

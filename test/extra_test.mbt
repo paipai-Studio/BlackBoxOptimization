@@ -1714,6 +1714,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.tumoral_angiogenic_optimization(
+          @lib.make_tao_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -12788,6 +12797,404 @@ test "CSMA: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.calico_salmon_migration_search(
     @lib.make_csma_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== TAO (Tumoral Angiogenic Optimizer) — 条款 1 正面登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_tao.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2309.05971→2309.05947 "Tumoral Angiogenic Optimizer"
+//   （2023-09-12，摘要适配；摘要无公式且声明参数由血管生成建模预设）。
+//   矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线
+//   Sph d=10 B=200/20000、Ros d=10 B=200；大域 AckStd d=10/30、RasStd
+//   d=30；参数扫描 vegf_gain {0.1,0.3,0.6} × follow_step {0.3,0.5,0.8} ×
+//   sprout_prob {0.05,0.1,0.2} × tip_ratio {0.2,0.34,0.5}；holdout seeds
+//   2000-2009 复验。参照含机制最近算法 WSA（rank 链先例——build.md 3.2
+//   强制）。四机制适配：tumor=全局 best 的 VEGF 梯度直拉 / tip-follower
+//   角色分化（最近 tip_ratio 部分为 tip）/ **空间邻接链跟随**（follower
+//   拉向"严格更靠近 tumor 的最近邻"——注册表首个空间链，WSA 是排名链、
+//   BRS 是最近邻斥力）/ 出芽通道（tip 以 sprout_prob 随机分支重定位）。
+// - 结果（条款 1 正面）：**Gri 全维优势区**（holdout d=20 10/10、d=10
+//   8/10 vs MRS，med 0.00076 succ 6/10）+ Ros d=30 holdout 8/10（49.3 vs
+//   108.9）+ **AckStd 大域 10/10**（d=10 med 1.95 / d=30 med 3.56 vs
+//   19.49/19.54，仅次于 CSMA 2.17/3.40）+ vs RS 全线 10/10。灾难：Sph
+//   全维 0/10 vs MRS（⑮精度地板 0.005 恒定，B=20000 不变；但比 WSA 地板
+//   低一个数量级）、Ack [-5,5] 0/10（2.18 vs MRS 3.1e-8，欺骗多峰困死）、
+//   RasStd d=30 0/10、Ras d=10 3/10 劣化。
+// - 机理（三条，入记忆）：① **链式通道的角色是多样性而非收敛**（vegf_gain
+//   单调递增价值——0.6 比 0.3 改善 4.7 倍且无劣化 cell，收敛由 VEGF 直接
+//   梯度完成，空间链提供局部多样性保持——与 PCIA 全探索无精修/width 族全
+//   精修无全局的通道配比问题同族）；② **空间链 vs 排名链的函数结构依赖**
+//   （WSA 对照：Gri 弱耦合多峰上空间链 8/10 优、Ack 强欺骗上 WSA 反优 0/1
+//   ——空间局部性在弱耦合上保持多样性、在强欺骗上引入错误参考）；③ ⑮精
+//   度地板家族新成员（无 width 收缩 → Sph 0.005 恒定），tip 的 (1+r) 步长
+//   使地板低于 WSA 一个数量级。
+// - 判定（build.md 0.6 条款 1）：Gri 全维 + Ros d=30 + AckStd d=10/30 稳
+//   定优于 RS 与强基线 MRS（holdout 复现）→ 正面登记；反例（Sph 精度地板/
+//   Ack 欺骗/RasStd/Ras）同步固化。文献路线第十六轮。
+
+///|
+test "TAO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Tumoral Angiogenic Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回预设
+  let fallback = @lib.make_tao_config(
+    100, 3, bounds, 0, 2.0, -0.5, 1.5, 0.9, 3.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.tip_ratio == 0.34)
+  assert_true(fallback.follow_step == 0.5)
+  assert_true(fallback.vegf_gain == 0.6)
+  assert_true(fallback.sprout_prob == 0.1)
+  assert_true(fallback.sprout_span == 0.25)
+}
+
+///|
+test "TAO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "TAO: budget boundary counts (0/1/2/49/50/51/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [1, 2, 3, 49, 50, 51, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let r0 = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(bad, 4, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+    assert_true(r0.best_solution.length() == 0)
+  }
+  // dim=0/-1：哨兵、0 次调用
+  for bad_dim in [0, -1] {
+    let rd = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(50, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(rd.evaluations == 0 && rd.best_value == 1.0e308)
+    assert_true(rd.best_solution.length() == 0)
+  }
+}
+
+///|
+test "TAO: L4 boundary - budget=1 exactly one init evaluation" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // budget=1：初始化恰好 1 次，不进入迁移代
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(1, 3, bounds),
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls.val == 1 && r.evaluations == 1)
+  assert_true(r.best_value.is_finite())
+  // budget=2：初始化 2 个后迁移代守卫生效
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(2, 3, bounds),
+    f2,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls2.val == 2 && r2.evaluations == 2)
+}
+
+///|
+test "TAO: L5 advantage cells - Gri chain + AckStd wide-domain (holdout)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 优势固化 1：Gri d=20 B=4000 holdout 10/10 vs MRS（0.00716 vs 0.209）
+  let mut g20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(4000, 20, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rm.best_value {
+      g20_wins = g20_wins + 1
+    }
+  }
+  assert_true(g20_wins >= 9)
+  // 优势固化 2：Gri d=10 B=2000 holdout 8/10 vs MRS（med 0.00076 vs 0.403）
+  let mut g10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rm.best_value {
+      g10_wins = g10_wins + 1
+    }
+  }
+  assert_true(g10_wins >= 7)
+  // 优势固化 3：Ros d=30 B=6000 holdout 8/10 vs MRS（49.3 vs 108.9）
+  let mut r30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rm.best_value {
+      r30_wins = r30_wins + 1
+    }
+  }
+  assert_true(r30_wins >= 7)
+  // 优势固化 4：AckStd d=10 holdout 10/10 vs MRS（1.95 vs 19.49）
+  let mut w10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rm.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 9)
+  // 优势固化 5：AckStd d=30 holdout 10/10 vs MRS（3.56 vs 19.54）
+  let mut w30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rm.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 9)
+}
+
+///|
+test "TAO: L6 counter-examples - precision floor + deceptive/dense multimodal" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide_ras = @lib.make_bounds(-5.12, 5.12)
+  // 反例 1：Sph d=10 精度地板（0.005 恒定 vs MRS 4.6e-16，holdout 0/10）
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rt.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+  // 反例 2：Ack [-5,5] d=10 欺骗多峰（2.18 vs MRS 3.1e-8，holdout 0/10）
+  let mut ack_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rt.best_value {
+      ack_wins = ack_wins + 1
+    }
+  }
+  assert_true(ack_wins >= 9)
+  // 反例 3：RasStd d=30（56.5 vs MRS 31.2，holdout 0/10）
+  let mut rs30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide_ras),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(6000, 30, wide_ras),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rt.best_value {
+      rs30_wins = rs30_wins + 1
+    }
+  }
+  assert_true(rs30_wins >= 8)
+  // 反例 4：Ras d=10 劣化（TAO vs MRS holdout 3/10——MRS 胜 7/10）
+  let mut ras_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.tumoral_angiogenic_optimization(
+      @lib.make_tao_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rt.best_value {
+      ras_wins = ras_wins + 1
+    }
+  }
+  assert_true(ras_wins >= 6)
+}
+
+///|
+test "TAO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.tumoral_angiogenic_optimization(
+    @lib.make_tao_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
