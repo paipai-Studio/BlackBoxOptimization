@@ -3053,6 +3053,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       individual_width_latency_search(make_iwls_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Clocked Width-Proportional Search",
+    run: (e, d, b, r, f) => {
+      clocked_width_proportional_search(make_cwps_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

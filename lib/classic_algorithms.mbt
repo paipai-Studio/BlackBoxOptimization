@@ -18363,3 +18363,334 @@ pub fn individual_width_latency_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Clocked Width-Proportional Search (CWPS: per-agent exploration clocks
+// x distance-proportional refinement x latency pause) =====
+//
+// CWPS is a clause-2 COMBINATION registration (build.md 0.2) that repairs
+// the IWLS round's registered failure by composition. The IWLS mechanism
+// record established that a latency-paused swarm whose ACTIVE agents are
+// pure uniform walkers pays NEGATIVE budget reallocation (combination-
+// context dependence): the paused agents hand their budget share to
+// walkers, and walking agents waste it. CWPS gives the active agents a
+// CONVERGENCE channel so the latency context becomes positive again:
+//   1. CLOCKED EXPLORATION CHANNEL (even draws) -> each agent draws a
+//      uniform step at its PRIVATE width clock (successful draws shrink it
+//      0.8x, failures leave it flat at grow = 1.0 per the IWLS ablation -
+//      the exploration duty, diversity-preserving by design).
+//   2. DISTANCE-PROPORTIONAL REFINEMENT CHANNEL (odd draws) -> cand[d] =
+//      x[d] + u * (best[d] - x[d]) + small noise (the PCIA popular-channel
+//      precedent): the pull step scales with the incumbent distance, so the
+//      refinement automatically deepens as the swarm closes in. This is the
+//      MMAO round's mechanism-2 finding applied as a fix - the missing
+//      incumbent-distance-proportional term is the dominant driver of the
+//      uniform-family precision floor, and IWLS had exactly that hole.
+//   3. LATENCY PAUSE (the VDO precedent kept) -> a stalled agent goes
+//      latent (position and width kept, budget consumption stopped) until
+//      reactivated by probability p_react or by force after latent_cap
+//      rounds; the reactivation burst re-anchors near the best with the
+//      clock reset. The all-latent safety valve returns (no zero-evaluation
+//      livelock).
+//
+// Combination claims probed this round (the IWLS-vs-CWPS paired contrast is
+// the round's unique experiment - same agent pool, with and without the
+// refinement channel):
+//   P1: with a convergence channel present, the latency pause turns from
+//       negative back to positive budget reallocation (ablation with the
+//       pause disabled).
+//   P2: the proportional refinement channel lifts the uniform-family
+//       precision floor (the MMAO mechanism-2 prediction).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per agent, per-draw guard.
+//   E2: active-agent draw (exploration on even rounds, refinement on odd
+//       rounds), one per active agent per round, guarded.
+//   E3: reactivation burst draw, one per reactivating agent, guarded.
+//   Latent agents skip E2 entirely.
+
+///|
+pub struct CwpsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of agents.
+  population_size : Int32
+  /// Initial exploration width as a fraction of the domain width.
+  width_init : Double
+  /// Width multiplier on a successful exploration draw.
+  shrink_succ : Double
+  /// Stalled draws before an agent goes latent.
+  latent_stall : Int32
+  /// Maximum latent rounds before forced reactivation.
+  latent_cap : Int32
+  /// Per-round reactivation probability for latent agents.
+  p_react : Double
+  /// Reactivation burst: blend factor from own position to the best.
+  react_blend : Double
+  /// Refinement noise as a fraction of the domain width.
+  refine_noise : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, width_init outside (0, 1] -> 0.3,
+/// shrink_succ outside [0.1, 1) -> 0.8, latent_stall <= 0 -> 3,
+/// latent_cap <= 0 -> 10, p_react outside (0, 1] -> 0.2, react_blend
+/// outside [0, 1] -> 0.5, refine_noise outside [0, 0.5] -> 0.1.
+pub fn make_cwps_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  width_init : Double,
+  shrink_succ : Double,
+  latent_stall : Int32,
+  latent_cap : Int32,
+  p_react : Double,
+  react_blend : Double,
+  refine_noise : Double,
+) -> CwpsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_w = if width_init > 0.0 && width_init <= 1.0 {
+    width_init
+  } else {
+    0.3
+  }
+  let safe_shr = if shrink_succ >= 0.1 && shrink_succ < 1.0 {
+    shrink_succ
+  } else {
+    0.8
+  }
+  let safe_stall = if latent_stall > 0 { latent_stall } else { 3 }
+  let safe_cap = if latent_cap > 0 { latent_cap } else { 10 }
+  let safe_react = if p_react > 0.0 && p_react <= 1.0 { p_react } else { 0.2 }
+  let safe_blend = if react_blend >= 0.0 && react_blend <= 1.0 {
+    react_blend
+  } else {
+    0.5
+  }
+  let safe_noise = if refine_noise >= 0.0 && refine_noise <= 0.5 {
+    refine_noise
+  } else {
+    0.1
+  }
+  CwpsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    width_init: safe_w,
+    shrink_succ: safe_shr,
+    latent_stall: safe_stall,
+    latent_cap: safe_cap,
+    p_react: safe_react,
+    react_blend: safe_blend,
+    refine_noise: safe_noise,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), initial width 0.3 of the width,
+/// success shrink 0.8 (the IWLS-ablated clock; failures leave the clock
+/// flat), latency after 3 stalled draws (the VDO-probed optimum), forced
+/// reactivation after 10 latent rounds, reactivation probability 0.2, burst
+/// blend 0.5, refinement noise 0.1 of the width.
+pub fn make_cwps_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> CwpsConfig {
+  make_cwps_config(
+    max_evaluations, dimension, bounds, 25, 0.3, 0.8, 3, 10, 0.2, 0.5, 0.1,
+  )
+}
+
+///|
+/// Clocked Width-Proportional Search: a latency-paused swarm whose active
+/// agents alternate between private-clock exploration (even draws, the
+/// diversity duty) and distance-proportional refinement toward the best
+/// (odd draws, the convergence duty). Greedy acceptance per agent; the
+/// incumbent best spans all channels; the global-best tracker feeds the
+/// refinement channel.
+pub fn clocked_width_proportional_search(
+  config : CwpsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evaluations = config.max_evaluations
+  let pop = config.population_size
+  let width_init = config.width_init
+  let shrink_succ = config.shrink_succ
+  let latent_stall = config.latent_stall
+  let latent_cap = config.latent_cap
+  let p_react = config.p_react
+  let react_blend = config.react_blend
+  let refine_noise = config.refine_noise
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evaluations <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let w_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let n_pop = if pop < max_evaluations { pop } else { max_evaluations }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let widths : Array[Double] = []
+  let stall : Array[Int32] = []
+  let latent_rounds : Array[Int32] = []
+  let is_latent : Array[Bool] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evaluations {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    widths.push(full_width * width_init)
+    stall.push(0)
+    latent_rounds.push(0)
+    is_latent.push(false)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  let mut round = 0
+  // ---- Main loop ----
+  while evaluations < max_evaluations {
+    // Safety valve: if every agent is latent, force-reactivate all so the
+    // round spends at least one evaluation (no zero-evaluation livelock).
+    let mut active = 0
+    for j in 0..<n_pop {
+      if !is_latent[j] {
+        active = active + 1
+      }
+    }
+    if active == 0 {
+      for j in 0..<n_pop {
+        is_latent[j] = false
+        latent_rounds[j] = 0
+        stall[j] = 0
+      }
+    }
+
+    for j in 0..<n_pop {
+      if evaluations >= max_evaluations {
+        break
+      }
+      if is_latent[j] {
+        // Latent: no draw, no evaluation. Reactivate by probability or by
+        // force after latent_cap rounds.
+        latent_rounds[j] = latent_rounds[j] + 1
+        if latent_rounds[j] >= latent_cap || RNG::next(rng) < p_react {
+          is_latent[j] = false
+          latent_rounds[j] = 0
+          stall[j] = 0
+          // Reactivation burst: blend own position with the incumbent best
+          // and perturb at half the agent's width; the clock resets to the
+          // initial width.
+          let candidate : Array[Double] = []
+          for d in 0..<dim {
+            let u = RNG::next(rng) * 2.0 - 1.0
+            let base = react_blend * best[d] + (1.0 - react_blend) * pop_x[j][d]
+            candidate.push(bounds.clamp(base + u * widths[j.to_int()] * 0.5))
+          }
+          if evaluations + 1 > max_evaluations {
+            break
+          }
+          let v = evaluate(f, candidate)
+          evaluations = evaluations + 1
+          if v < pop_v[j] {
+            pop_x[j] = candidate
+            pop_v[j] = v
+          }
+          widths[j.to_int()] = full_width * width_init
+          if v < best_value {
+            best_value = v
+            best = candidate
+          }
+        }
+        continue
+      }
+      let candidate : Array[Double] = []
+      if round % 2 == 0 {
+        // EXPLORATION CHANNEL (even rounds): uniform step at the agent's
+        // private clock. Failures leave the clock flat (grow = 1.0, the
+        // IWLS-ablated setting).
+        let w = widths[j.to_int()]
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[j][d] + u * w))
+        }
+      } else {
+        // REFINEMENT CHANNEL (odd rounds): distance-proportional pull with
+        // small noise - the step scales with the incumbent distance, so the
+        // refinement deepens automatically as the swarm closes in. The
+        // noise-term ablation is direction-conflicted (dropping it: Gri
+        // -86% and Ras -20% better, but Sph d>=10 23-99% WORSE - under the
+        // 50/50 channel split a noiseless refinement starves diversity, so
+        // the noise term stays as the conservative default).
+        for d in 0..<dim {
+          let up = RNG::next(rng)
+          let un = RNG::next(rng) * 2.0 - 1.0
+          let moved = pop_x[j][d] +
+            up * (best[d] - pop_x[j][d]) +
+            un * full_width * refine_noise
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      if evaluations + 1 > max_evaluations {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        stall[j] = 0
+        // only exploration successes shrink the clock; refinement successes
+        // leave it flat (the refinement channel has its own depth)
+        if round % 2 == 0 {
+          let w = widths[j.to_int()]
+          widths[j.to_int()] = if w * shrink_succ < w_floor {
+            w_floor
+          } else {
+            w * shrink_succ
+          }
+        }
+      } else {
+        stall[j] = stall[j] + 1
+        // exploration failures leave the clock flat (grow = 1.0); the
+        // latency pause carries the escape duty instead of re-widening
+        if stall[j] >= latent_stall {
+          is_latent[j] = true
+          latent_rounds[j] = 0
+        }
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    round = round + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

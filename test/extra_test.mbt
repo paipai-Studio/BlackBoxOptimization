@@ -1804,6 +1804,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.clocked_width_proportional_search(
+          @lib.make_cwps_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -17133,6 +17142,393 @@ test "IWLS: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.individual_width_latency_search(
     @lib.make_iwls_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== CWPS: Clocked Width-Proportional Search (第四十八轮，组合条款 2 自研
+// 立项——IWLS 缺陷修复组合) =====
+//
+// 立项路径：文献管线彻底枯竭确认（本轮 14 轮角度以来首轮 cs.NE 主分类检
+// 索亦零候选；间歇 Cauchy 游走 2603.10655 判定不适配——搜索理论论文非优
+// 化算法+Lévy 家族第三次内卷风险+n/Δ 理论主张在确定性函数上不可验证；
+// EDA 族经典主干查重发现已完整注册 PBIL/UMDA/EDA/cGA/CEM 无缺口；COA 上
+// 轮三重排除）→ 条款 2 组合自研：**IWLS 缺陷的直接修复组合**——组合语境
+// 依赖定律（IWLS 机理①）的修复实验：给潜伏暂停的游走群体加距离比例收敛
+// 通道，使活跃者有收敛语境。
+// 机制（三通道，五处偏差登记）：①**时钟化探索通道**（偶轮：个体 width
+// 均匀步，成功收缩 0.8/失败不扩张 grow=1.0 IWLS 消融结论——多样性职责）
+// ②**距离比例精修通道**（奇轮：u×(best-x)+小噪声——PCIA popular 通道先
+// 例，步长随 incumbent 距离自动收缩——MMAO 机理②"距离比例项是地板深度
+// 主导因素"的应用修复：IWLS 缺的正是这一项）③**潜伏暂停保留**（VDO 机
+// 理①：停滞 3 轮潜伏+激活 burst+width 重置）+全潜伏安全阀。
+//
+// 探针判定（build.md 0.6 条款 4 组合修复登记）：**P1 语境修复成立**——
+// IWLS→CWPS 配对全线改善（Gri -42~-63%/Ack -15~-22%/Ros -53%/Sph -53~-
+// 61%、主矩阵配对 win 9-10/10、holdout 6 cell 3-5/5 全改善）——**组合语
+// 境依赖定律的修复实证：加收敛通道后潜伏预算再分配恢复正收益**；vs RS
+// ≈20/20 全胜。**P2 部分成立**：改善百分比级非数量级——⑮地板仍在
+// （Sph med 0.16-6.36 vs PCIA 0.0045-0.478 差 30-130 倍——50/50 探索配比
+// 下精修期一半预算仍浪费+噪声地板）。**去噪方向冲突**（精修去独立噪声
+// 项：Gri -86%/Ras 改善但 Sph d≥10 劣化 23-99%——50/50 配比下无噪声精修
+// 多样性不足，噪声项保留为保守默认）。反例（固化）：**holdout vs DDS
+// 0/5×4+1/5**（Sph/Gri/Ack/Ras 全败）；vs PCIA/DDS/MRS/CD 全维多数败——
+// 条款 1 不满足。
+// 机理（两条）：①**组合语境依赖定律的修复实证**——IWLS 定理的修正案：
+// 潜伏预算再分配的收益符号由活跃者通道结构决定（游走=负/收敛=正）——
+// "暂停机制必须与收敛通道配对"②**探索/精修配比是⑮地板的第二杠杆**——
+// 50/50 固定交替下单峰精修期一半预算浪费（PCIA 双通道均为收敛型故地板
+// 更深），纯比例去噪使多样性饥饿（Gri 优 Sph 劣方向冲突）——配比自适应
+// 是未探的后续方向。
+// 默认参数：pop25/winit0.3/shr0.8（探索轮成功收缩）/lstall3/lcap10/
+// preact0.2/rblend0.5/rnoise0.1。holdout seeds 9001-9005 与调参分离。
+
+///|
+test "CWPS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Clocked Width-Proportional Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_cwps_config(
+    100, 3, bounds, 0, 0.0, 0.05, 0, -2, 0.0, 9.0, 0.8,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.width_init == 0.3)
+  assert_true(fallback.shrink_succ == 0.8)
+  assert_true(fallback.latent_stall == 3)
+  assert_true(fallback.latent_cap == 10)
+  assert_true(fallback.p_react == 0.2)
+  assert_true(fallback.react_blend == 0.5)
+  assert_true(fallback.refine_noise == 0.1)
+}
+
+///|
+test "CWPS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "CWPS: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "CWPS: L4 - budget=1 exact init draw, latency cycle under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 潜伏-强制激活闭环：latent_stall=1+latent_cap=1——安全阀回归防线
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.ackley_function(x)
+  }
+  let r2 = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_config(200, 3, bounds, 25, 0.3, 0.8, 1, 1, 0.2, 0.5, 0.1),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // 慢激活路径（默认参数）：预算仍精确花满
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(300, 3, bounds),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val == 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "CWPS: L5 combination-repair evidence - CWPS beats IWLS across cells" {
+  // holdout seeds 9001-9005（未参与调参），探针配对 win 4/5+5/5+5/5+3/5
+  let b = @lib.make_bounds(-5.0, 5.0)
+  // Gri d=10：CWPS med 0.127 vs IWLS 0.268（配对修复实证）
+  let mut gri = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let c = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let i = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if c.best_value < i.best_value {
+      gri = gri + 1
+    }
+  }
+  assert_true(gri >= 3)
+  // Ack d=10：CWPS med 2.62 vs IWLS 3.16
+  let mut ack = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let c = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let i = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if c.best_value < i.best_value {
+      ack = ack + 1
+    }
+  }
+  assert_true(ack >= 4)
+  // Sph d=10：CWPS med 0.89 vs IWLS 2.14
+  let mut sph = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let c = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let i = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if c.best_value < i.best_value {
+      sph = sph + 1
+    }
+  }
+  assert_true(sph >= 4)
+}
+
+///|
+test "CWPS: L6 counter-examples - proportional channel still loses to width" {
+  // holdout seeds 9001-9005：Sph/Gri/Ack/Ras 配对 0/5 vs DDS——50/50 探索
+  // 配比+噪声地板下比例通道仍不敌 width 族（反例是适用边界，不是待修复
+  // bug）。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut sph_dds = 0
+  let mut gri_dds = 0
+  let mut ack_dds = 0
+  let mut ras_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v_sph = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let d_sph = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if d_sph.best_value < v_sph.best_value {
+      sph_dds = sph_dds + 1
+    }
+    let v_gri = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let d_gri = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if d_gri.best_value < v_gri.best_value {
+      gri_dds = gri_dds + 1
+    }
+    let v_ack = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let d_ack = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if d_ack.best_value < v_ack.best_value {
+      ack_dds = ack_dds + 1
+    }
+    let v_ras = @lib.clocked_width_proportional_search(
+      @lib.make_cwps_default_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let d_ras = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d_ras.best_value < v_ras.best_value {
+      ras_dds = ras_dds + 1
+    }
+  }
+  assert_true(sph_dds >= 4)
+  assert_true(gri_dds >= 4)
+  assert_true(ack_dds >= 4)
+  assert_true(ras_dds >= 4)
+}
+
+///|
+test "CWPS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.clocked_width_proportional_search(
+    @lib.make_cwps_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
