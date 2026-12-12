@@ -3029,6 +3029,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       )
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Quadratic Upper-Lower Envelope Search",
+    run: (e, d, b, r, f) => {
+      quadratic_envelope_search(make_qules_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

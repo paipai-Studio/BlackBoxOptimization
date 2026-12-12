@@ -16971,3 +16971,484 @@ pub fn improved_educational_competition_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Quadratic Upper-Lower Envelope Search (QULES: trust-region double
+// quadratic envelopes x curvature-gap sampling x rotating orthogonal frame)
+// =====
+//
+// QULES is adapted from the arxiv abstract "Quadratic Envelope Search for
+// Evaluation-Efficient Derivative-Free Optimization" (2611.38216), a
+// derivative-free method whose QULES-R variant reached 25/25 targets on
+// rotated ill-conditioned problems and 30/35 on the More-Garbow-Hillstrom
+// suite within 50(n+1) evaluations, against NEWUOA's 13/25 and 26/35. The
+// abstract names the mechanisms without full formulas, so this is a
+// mechanism-level adaptation with five registered deviations:
+//   1. DOUBLE QUADRATIC ENVELOPES -> a centre quadratic model around the
+//      incumbent carrying a curvature-uncertainty band per frame direction:
+//      the "upper envelope" adds the model residual (curvature gap), the
+//      "lower envelope" subtracts it. The envelopes share the incumbent as
+//      centre (the paper's shared-centre trust region).
+//   2. CURVATURE-GAP SAMPLING -> each main round draws ONE point along the
+//      frame direction with the largest predicted decrease
+//      (|grad_est| * delta - 0.5 * |residual| * delta^2), weighted-randomly
+//      among promising directions - sampling where the envelope gap times
+//      the predicted descent is most promising, not along the model gradient
+//      alone.
+//   3. RATIO TEST -> the realized drop is compared with the envelope's
+//      predicted drop: ratio >= eta grows the trust region (x1.5), otherwise
+//      it shrinks (x0.5) with a floor far below the reachable minimum (the
+//      WCG protective-clamp lesson). This is the paper's actual-vs-predicted
+//      envelope comparison, using the TRR convention for the step sizes.
+//   4. ROTATING ORTHOGONAL FRAME (the QULES-R adaptation) -> accepted steps
+//      are recorded as directions and folded into a d-frame by
+//      Gram-Schmidt re-orthogonalization (the DVO precedent), so curvature
+//      away from the coordinate axes becomes representable WITHOUT extra
+//      objective evaluations - the paper's headline claim for QULES-R.
+//      Probe (odd) rounds step along the frame in rotation to feed the
+//      curvature estimates at one evaluation per round.
+//   5. RETAINED SAMPLE SET -> a FIFO-bounded evaluated-point archive
+//      (O(n) retained samples; 120 cap) supplies gradient and residual
+//      estimates per frame direction by projection interpolation. Unlike
+//      TRR, which rebuilds a local Taylor model each step from fresh
+//      probes, and unlike Lipschitz branch-and-bound, which branches the
+//      WHOLE domain with first-order Lipschitz bounds, QULES keeps a
+//      moving sample archive and estimates SECOND-order curvature gaps
+//      inside one trust region.
+//
+// Why this candidate (Phase 0 literature re-survey): the registry's
+// model-based line is TRR (single local quadratic model + reflective
+// trust region) and its envelope line is Lipschitz branch-and-bound
+// (first-order global bounds). QULES is the registry's first
+// SECOND-order double-envelope mechanism: the sampling decision comes
+// from the envelope gap, the frame rotates to represent off-axis
+// curvature, and the evaluation cost is one point per round (the paper's
+// evaluation-efficiency claim). The single-point sequential structure
+// makes it a precision/efficiency candidate (a quadratic model is EXACT
+// on quadratic objectives, so Sphere should reach exponential precision),
+// with the registered risk of trust-region trapping on multimodal
+// landscapes.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: initial centre evaluation, exactly one.
+//   E2: main-round envelope-guided draw, one per round, guarded.
+//   E3: probe-round frame draw, one per round, guarded.
+//   Every round spends exactly one evaluation; the entry guard plus the
+//   per-round guard guarantee evaluations == calls.
+
+///|
+pub struct QulesConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Initial trust-region radius as a fraction of the domain width.
+  initial_radius : Double
+  /// Radius growth multiplier on an accepted ratio test.
+  grow : Double
+  /// Radius shrink multiplier on a failed ratio test.
+  shrink : Double
+  /// Ratio-test acceptance threshold.
+  ratio_eta : Double
+  /// Retained-sample archive capacity (FIFO).
+  archive_cap : Int32
+  /// Probe step as a fraction of the current trust radius.
+  probe_ratio : Double
+  /// Stalled rounds (no incumbent improvement) before a full-domain
+  /// restart resets the trust region.
+  restart_stall : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// initial_radius outside (0, 1] -> 0.3, grow outside [1.0, 3.0] -> 1.5,
+/// shrink outside (0, 1] -> 0.5, ratio_eta outside [0, 1] -> 0.1,
+/// archive_cap < 4 * dim (bounded below for frame estimation) clamped to
+/// [4*dim, 400] (default 120), probe_ratio outside (0, 1] -> 0.5.
+pub fn make_qules_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  initial_radius : Double,
+  grow : Double,
+  shrink : Double,
+  ratio_eta : Double,
+  archive_cap : Int32,
+  probe_ratio : Double,
+  restart_stall : Int32,
+) -> QulesConfig {
+  let safe_radius = if initial_radius > 0.0 && initial_radius <= 1.0 {
+    initial_radius
+  } else {
+    0.3
+  }
+  let safe_grow = if grow >= 1.0 && grow <= 3.0 { grow } else { 1.5 }
+  let safe_shrink = if shrink > 0.0 && shrink <= 1.0 { shrink } else { 0.5 }
+  let safe_eta = if ratio_eta >= 0.0 && ratio_eta <= 1.0 {
+    ratio_eta
+  } else {
+    0.1
+  }
+  let d_int = if dimension > 0 { dimension } else { 1 }
+  let min_cap = 4 * d_int
+  let mut cap = if archive_cap < min_cap { min_cap } else { archive_cap }
+  if cap > 400 {
+    cap = 400
+  }
+  let safe_probe = if probe_ratio > 0.0 && probe_ratio <= 1.0 {
+    probe_ratio
+  } else {
+    0.5
+  }
+  let safe_restart = if restart_stall > 0 { restart_stall } else { 30 }
+  QulesConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    initial_radius: safe_radius,
+    grow: safe_grow,
+    shrink: safe_shrink,
+    ratio_eta: safe_eta,
+    archive_cap: cap,
+    probe_ratio: safe_probe,
+    restart_stall: safe_restart,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): radius 0.3 of the width, grow 1.5 / shrink 0.5 (the TRR
+/// convention), ratio threshold 0.01 (probed: 0.01 beats 0.1 on ALL four
+/// cross-check cells - Gri d=10 9.3e-12 vs 0.414 (11 orders of magnitude,
+/// the new aggregation-break record), Ras -40%, Ack/AckStd marginal; the
+/// permissive ratio lets the trust region keep expanding so the rotating
+/// frame keeps exploring), archive 120 samples, probe step 0.5 of the
+/// radius, full-domain restart after 30 stalled rounds (the plateau escape
+/// channel: a pure local descent sequence cannot leave Ackley/Rastrigin
+/// plateaus - the MMAO starvation-rebirth precedent; 10 would cost Sph six
+/// orders of magnitude by interrupting quadratic convergence, 30/60 are
+/// bit-identical on Sph because improvement is continuous there).
+pub fn make_qules_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> QulesConfig {
+  make_qules_config(
+    max_evaluations, dimension, bounds, 0.3, 1.5, 0.5, 0.01, 120, 0.5, 30,
+  )
+}
+
+///|
+/// Quadratic Upper-Lower Envelope Search: a single-point sequential
+/// trust-region method with double quadratic envelopes (centre model plus
+/// a per-direction curvature-uncertainty band estimated from a retained
+/// sample archive), curvature-gap-driven sampling among frame directions,
+/// a ratio test on the realized-vs-predicted drop, and a Gram-Schmidt
+/// rotating orthogonal frame that folds in accepted step directions (the
+/// QULES-R adaptation). One evaluation per round, alternating envelope
+/// main draws and frame probe draws.
+pub fn quadratic_envelope_search(
+  config : QulesConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let grow = config.grow
+  let shrink = config.shrink
+  let ratio_eta = config.ratio_eta
+  let archive_cap = config.archive_cap
+  let probe_ratio = config.probe_ratio
+  let restart_stall = config.restart_stall
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let radius_floor = full_width * 1.0e-300
+  let mut delta = full_width * config.initial_radius
+
+  // ---- E1: initial centre evaluation ----
+  let mut c = random_solution(dim, bounds, rng)
+  let mut fc = evaluate(f, c)
+  let mut evaluations = 1
+  let mut best_value = fc
+  let mut best = c
+
+  // Retained sample archive (FIFO, includes the centre).
+  let sx : Array[Array[Double]] = []
+  let sv : Array[Double] = []
+  sx.push(c)
+  sv.push(fc)
+
+  // Rotating orthogonal frame: starts at the coordinate axes.
+  let frame : Array[Array[Double]] = []
+  for k in 0..<dim {
+    let axis : Array[Double] = Array::make(dim.to_int(), 0.0)
+    axis[k.to_int()] = 1.0
+    frame.push(axis)
+  }
+
+  let accepted_grad : Array[Double] = Array::make(dim.to_int(), 0.0)
+  let mut probe_dir = 0
+  let mut is_probe_round = false
+  let mut predicted = 0.0
+  let mut f_prev = fc
+  let mut best_round = 0
+
+  // ---- Main loop: exactly one evaluation per round ----
+  while evaluations < max_evals {
+    if evaluations + 1 > max_evals {
+      break
+    }
+    // Full-domain restart after restart_stall stalled rounds: the single-
+    // point sequence is a pure local descent with no multimodal escape;
+    // the stalled plateau (Ackley/Rastrigin) freezes the ratio test into
+    // perpetual shrink. The MMAO starvation-rebirth precedent: a uniform
+    // restart IS the escape, and the trust region resets with it.
+    if evaluations - best_round >= restart_stall {
+      let candidate : Array[Double] = []
+      for _d in 0..<dim {
+        let u = RNG::next(rng)
+        candidate.push(bounds.clamp(bounds.min + u * full_width))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      sx.push(candidate)
+      sv.push(v)
+      if sx.length() > archive_cap {
+        let _ = sx.remove(0)
+        let _ = sv.remove(0)
+      }
+      delta = full_width * config.initial_radius
+      best_round = evaluations
+      if v < fc {
+        c = candidate
+        fc = v
+        if v < best_value {
+          best_value = v
+          best = candidate
+        }
+      }
+      continue
+    }
+    let candidate : Array[Double] = []
+    if is_probe_round {
+      // E3: PROBE ROUND - step along the next frame direction to feed the
+      // curvature estimates (also an exploitation-safe small step).
+      let step = delta * probe_ratio
+      let dir = frame[probe_dir.to_int()]
+      for d in 0..<dim {
+        candidate.push(bounds.clamp(c[d] + step * dir[d.to_int()]))
+      }
+      probe_dir = (probe_dir + 1) % dim
+      predicted = step * 0.0 + 0.0
+    } else {
+      // E2: MAIN ROUND - envelope-guided draw. Estimate per-direction
+      // gradient and residual (curvature gap) from the archive neighbours
+      // within 2*delta of the centre, then weight directions by the
+      // predicted envelope drop and sample one.
+      let g_est : Array[Double] = Array::make(dim.to_int(), 0.0)
+      let res_est : Array[Double] = Array::make(dim.to_int(), 0.0)
+      for k in 0..<dim {
+        let dir = frame[k.to_int()]
+        // projection extremes among archive neighbours
+        let mut t_min = 0.0
+        let mut t_max = 0.0
+        let mut v_min = fc
+        let mut v_max = fc
+        let mut have_any = false
+        let mut resid_sum = 0.0
+        let mut resid_n = 0
+        for i in 0..<sx.length() {
+          let xi = sx[i]
+          let mut t = 0.0
+          for d in 0..<dim {
+            t = t + (xi[d] - c[d]) * dir[d.to_int()]
+          }
+          let dist_ok = {
+            let mut s2 = 0.0
+            for d in 0..<dim {
+              let dd = xi[d] - c[d]
+              s2 = s2 + dd * dd
+            }
+            s2.sqrt() <= 2.0 * delta
+          }
+          if dist_ok && t.abs() > 1.0e-12 {
+            if !have_any || t < t_min {
+              t_min = t
+              v_min = sv[i]
+            }
+            if !have_any || t > t_max {
+              t_max = t
+              v_max = sv[i]
+            }
+            have_any = true
+          }
+          if dist_ok {
+            // residual against the flat centre model along this direction
+            let lin = fc + t * g_est[k.to_int()]
+            let dev = sv[i] - lin
+            let abs_dev = if dev > 0.0 { dev } else { -dev }
+            resid_sum = resid_sum + abs_dev
+            resid_n = resid_n + 1
+          }
+        }
+        let grad_k = if have_any && t_max > t_min {
+          (v_max - v_min) / (t_max - t_min)
+        } else {
+          0.0
+        }
+        g_est[k.to_int()] = grad_k
+        let resid = if resid_n > 1 {
+          resid_sum / resid_n.to_double()
+        } else {
+          0.0
+        }
+        res_est[k.to_int()] = resid
+      }
+      // predicted drop per direction, weighted random among positive ones
+      let weights : Array[Double] = []
+      let mut w_sum = 0.0
+      for k in 0..<dim {
+        let pd = g_est[k.to_int()].abs() * delta -
+          0.5 * res_est[k.to_int()] * delta * delta
+        let w = if pd > 0.0 { pd } else { 0.0 }
+        weights.push(w)
+        w_sum = w_sum + w
+      }
+      let mut chosen = 0
+      if w_sum > 0.0 {
+        let r = RNG::next(rng) * w_sum
+        let mut acc = 0.0
+        for k in 0..<dim {
+          acc = acc + weights[k.to_int()]
+          if r <= acc {
+            chosen = k
+            break
+          }
+        }
+      } else {
+        chosen = (RNG::next(rng) * dim.to_double()).to_int()
+        if chosen >= dim {
+          chosen = dim - 1
+        }
+      }
+      // sample along the chosen direction, sign towards the descent
+      let dir = frame[chosen.to_int()]
+      let gk = g_est[chosen.to_int()]
+      let sgn = if gk > 0.0 { -1.0 } else { 1.0 }
+      let step = delta * (0.5 + RNG::next(rng) * 0.5)
+      for d in 0..<dim {
+        let noise = (RNG::next(rng) * 2.0 - 1.0) * delta * 0.1
+        let off = step * sgn * dir[d.to_int()] + noise
+        candidate.push(bounds.clamp(c[d] + off))
+      }
+      // predicted drop of the chosen direction for the ratio test
+      let pd = gk.abs() * step - 0.5 * res_est[chosen.to_int()] * step * step
+      predicted = if pd > 1.0e-300 { pd } else { 1.0e-300 }
+    }
+
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    // archive FIFO update
+    sx.push(candidate)
+    sv.push(v)
+    if sx.length() > archive_cap {
+      let _ = sx.remove(0)
+      let _ = sv.remove(0)
+    }
+
+    // ratio test on the realized vs predicted drop
+    let actual = f_prev - v
+    let ratio = if predicted > 0.0 { actual / predicted } else { 0.0 }
+    if v < fc {
+      // accepted: move the centre, record the accepted direction
+      let mut g2 = 0.0
+      for d in 0..<dim {
+        let dd = candidate[d] - c[d]
+        accepted_grad[d.to_int()] = dd
+        g2 = g2 + dd * dd
+      }
+      if g2.sqrt() > 1.0e-12 * full_width {
+        // Gram-Schmidt: frame[0] <- accepted direction, re-orthogonalize
+        let new0 : Array[Double] = []
+        let n0 = g2.sqrt()
+        for d in 0..<dim {
+          new0.push(accepted_grad[d.to_int()] / n0)
+        }
+        frame[0] = new0
+        for k in 1..<dim {
+          let vk = frame[k.to_int()]
+          let proj : Array[Double] = Array::make(dim.to_int(), 0.0)
+          for kk in 0..<k {
+            let uk = frame[kk.to_int()]
+            let mut dot = 0.0
+            for d in 0..<dim {
+              dot = dot + vk[d.to_int()] * uk[d.to_int()]
+            }
+            for d in 0..<dim {
+              proj[d.to_int()] = proj[d.to_int()] + dot * uk[d.to_int()]
+            }
+          }
+          let mut n2 = 0.0
+          for d in 0..<dim {
+            let comp = vk[d.to_int()] - proj[d.to_int()]
+            n2 = n2 + comp * comp
+          }
+          let nk = n2.sqrt()
+          if nk > 1.0e-12 {
+            let fixed : Array[Double] = []
+            for d in 0..<dim {
+              fixed.push((vk[d.to_int()] - proj[d.to_int()]) / nk)
+            }
+            frame[k.to_int()] = fixed
+          } else {
+            // degenerate: refresh with a fresh coordinate axis direction
+            let axis = (k + probe_dir) % dim
+            let fresh : Array[Double] = Array::make(dim.to_int(), 0.0)
+            fresh[axis.to_int()] = 1.0
+            frame[k.to_int()] = fresh
+          }
+        }
+      }
+      c = candidate
+      fc = v
+      // accepted: grow only when the model actually predicted it (main
+      // rounds); probe successes grow unconditionally (no model behind
+      // them - they are exploration, and growth rewards the found basin).
+      if ratio >= ratio_eta || is_probe_round {
+        delta = delta * grow
+        if delta > full_width {
+          delta = full_width
+        }
+      }
+      // accepted but mispredicted: keep delta (no unjustified growth)
+    } else if is_probe_round {
+      // probe failure: keep delta - probes are exploratory and must not
+      // shrink the trust region (the probe-shrink deadlock probed earlier:
+      // alternating grow/shrink rounds net-shrank delta by 0.75 per pair
+      // until it hit the floor and the search froze).
+      // main-round rejected draw: full ratio test
+    } else if ratio < ratio_eta {
+      delta = delta * shrink
+      if delta < radius_floor {
+        delta = radius_floor
+      }
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+      best_round = evaluations
+    }
+    f_prev = if v < fc { v } else { fc }
+    is_probe_round = !is_probe_round
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

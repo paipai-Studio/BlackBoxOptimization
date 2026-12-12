@@ -1768,6 +1768,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.quadratic_envelope_search(
+          @lib.make_qules_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -15510,6 +15519,422 @@ test "IECO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.improved_educational_competition_search(
     @lib.make_ieco_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== QULES: Quadratic Upper-Lower Envelope Search (第四十四轮，文献路线
+// 第二十三轮) =====
+//
+// 来源：arxiv 2611.38216 "Quadratic Envelope Search for Evaluation-Efficient
+// Derivative-Free Optimization" 摘要适配（QULES-R 变体在旋转病态问题上
+// 25/25 完胜 NEWUOA 13/25；摘要无公式，五处偏差登记：双二次包络=中心二
+// 次模型+逐方向曲率不确定带（保留样本投影插值，O(n) 无矩阵分解）/曲率间
+// 隙采样=预测下降最大的标架方向加权随机/比率检验=实际下降 vs 包络预测
+// （TRR 步长惯例）/旋转正交标架=接受步方向 Gram-Schmidt 折入（QULES-R
+// 零额外评估适配，DVO 先例）/保留样本集=FIFO 120 上限）+ **停滞全域重启
+// 通道**（30 轮无改善→全域随机点+信赖域重置——组合条款 2，MMAO 饥饿重生
+// 先例；纯局部下降序列无法离开 Ackley/Rastrigin plateau）。
+//
+// 查重：TRR（单局部二次模型+信赖域步）vs QULES 双包络间隙采样+标架旋转+
+// 保留样本集；Lipschitz B&B（一阶全域确定性分支）vs QULES 二阶局部信赖
+// 域；显示名/缩写 QULES 均未占用。
+//
+// **探针三轮修复实录（本轮最大工程教训）**：①梯度估计公式符号反（v_min-
+// v_max 与 sgn 双重取反→每步爬坡，Sph 2000 评估仅 83→67）②**probe 轮
+// predicted=0→ratio=0→每探测轮无条件 Δ×0.5**，主轮×1.5 与探测轮×0.5 交替
+// 净缩 0.75→Δ 死锁 floor 搜索冻结（修复：探测轮不收缩、探测成功扩 Δ、
+// 主轮才做完整比率检验——修复后 Sph d=5 从 med 33 到 4.8e-22）③缺多峰逃
+// 逸→重启通道（Sph d=30 84.8→6.8、Ros d=30 115158→2879）。
+//
+// 探针判定（build.md 0.6 条款 4，负结果/多样性登记）：vs RS 15-16/20（非
+// 稳定全胜——Ack d=20/30/Gri d=5/Ras d=5 败 RS）；**vs TRR（信赖域同族机
+// 制对照）holdout 6/6 cell 全胜**（双包络+标架+重启 > 单模型）；**Sph 全
+// 维精度爆发**：holdout d=5 med **2.7e-23**（超 MRS 1.7e-9 十一个数量级
+// 5/5——精度王座）、d=10 2.6e-17（反超 MRS 4/5）、d=30 4.0e-8（vs MRS
+// 0.0046 5/5）；GriStd d=30 holdout 5/5（0.035 vs MRS 33.9 = 965 倍）；
+// Ros d=10 3/5 vs MRS + 5/5 vs TRR。
+// 反例（固化）：Ack/Ras vs MRS 0/5（width 族多峰强）、AckStd/RasStd 大域
+// 聚集 0/5、Gri d=5 败 RS；**Gri d=10 调参王座 9.3e-12 在 holdout 消失
+// （med 0.70 win 1/5）——eta=0.01 宽松 Δ 扩张依赖 seed 幸运方向，不稳王
+// 座不固化不写入断言（调参-泛化教训的第九次复现）**。
+// 机理（三条）：①**二阶包络+旋转标架在单峰二次结构上是完备的**（二次模
+// 型对二次函数精确——Sph 全维指数精度，且评估效率=每轮 1 点的单点序列
+// 在低维兑现论文主张）②**单点序列无多峰逃逸是结构性缺陷**（plateau 上
+// ratio 检验永久收缩——restart 是必要补丁但单点随机重启效率低，多峰仍
+// 全败 width 族）③**比率阈值 η 控制信赖域的扩张-谨慎平衡**（η=0.01 宽
+// 松→Δ 持续扩张+标架持续旋转=单峰快收敛+Gri seed 级打破但不稳；多峰上
+// 谨慎收缩仍是 plateau 保护）。
+// 默认参数：ir0.3/grow1.5/shrink0.5/**eta0.01**（4 cell 交叉验证全改善：
+// Gri 11 个数量级/Ras -40%/Ack·AckStd 微优）/acap120/pr0.5（0.5 倒 U 峰
+// 值）/rstall30（10 会打断 Sph 二次收敛劣化 6 个数量级、30/60 在 Sph 逐
+// 位相同因持续改进不触发、Ack 上 10 优 35%——方向冲突取 30 折中）。
+// holdout seeds 9001-9005 与调参 seeds 分离。
+
+///|
+test "QULES: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Quadratic Upper-Lower Envelope Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_qules_config(
+    100, 3, bounds, 0.0, 0.5, 2.0, 7.0, 1, 3.0, 0,
+  )
+  assert_true(fallback.initial_radius == 0.3)
+  assert_true(fallback.grow == 1.5)
+  assert_true(fallback.shrink == 0.5)
+  assert_true(fallback.ratio_eta == 0.1)
+  assert_true(fallback.archive_cap == 12)
+  assert_true(fallback.probe_ratio == 0.5)
+  assert_true(fallback.restart_stall == 30)
+  // archive cap 上限裁剪
+  let c2 = @lib.make_qules_config(
+    100, 3, bounds, 0.3, 1.5, 0.5, 0.1, 999, 0.5, 30,
+  )
+  assert_true(c2.archive_cap == 400)
+}
+
+///|
+test "QULES: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "QULES: budget boundary counts - single-point sequence exact" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 单点序列结构：evaluations == budget 精确成立（每轮恰好 1 次评估）
+  for budget in [1, 2, 3, 5, 10, 25, 50, 300] {
+    for d in [1, 3, 10, 30] {
+      let calls = Ref(0)
+      let f = fn(x : Array[Double]) {
+        calls.val = calls.val + 1
+        @lib.sphere_function(x)
+      }
+      let r = @lib.quadratic_envelope_search(
+        @lib.make_qules_default_config(budget, d, bounds),
+        f,
+        @lib.make_rng(11.0),
+      )
+      assert_true(calls.val == r.evaluations)
+      assert_true(calls.val == budget)
+      assert_true(r.best_value.is_finite())
+      assert_true(r.best_solution.length() == d)
+      for i in 0..<d {
+        assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+        assert_true(r.best_solution[i].is_finite())
+      }
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "QULES: L4 - restart fires with exact accounting under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // restart_stall=1：每轮都触发全域重启（evaluations-best_round>=1 恒成
+  // 立）——预算精确花满、计数一致、无死循环（重启通道的回归防线）。
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.ackley_function(x)
+  }
+  let r = @lib.quadratic_envelope_search(
+    @lib.make_qules_config(200, 3, bounds, 0.3, 1.5, 0.5, 0.01, 120, 0.5, 1),
+    f,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 200)
+  assert_true(r.best_value.is_finite())
+  assert_true(r.best_solution.length() == 3)
+  for i in 0..<3 {
+    assert_true(r.best_solution[i].is_finite())
+    assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+  }
+  // 慢重启（默认 30）：预算仍精确花满
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(300, 3, bounds),
+    f2,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 300)
+  assert_true(r2.best_value.is_finite())
+}
+
+///|
+test "QULES: L5 advantage cells - Sph precision crown + TRR sweep (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 Sph 对 MRS 5/5+4/5+5/5、
+  // 对 TRR 6/6 全胜
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  // Sph d=5 B=1000：QULES med 2.7e-23 vs MRS 1.7e-9（精度王座）
+  let mut sph5 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let q = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(1000, 5, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if q.best_value < m.best_value {
+      sph5 = sph5 + 1
+    }
+  }
+  assert_true(sph5 >= 4)
+  // Sph d=30 B=6000：QULES med 4.0e-8 vs MRS 0.0046（高维反超）
+  let mut sph30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let q = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(6000, 30, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if q.best_value < m.best_value {
+      sph30 = sph30 + 1
+    }
+  }
+  assert_true(sph30 >= 4)
+  // 信赖域同族对照：vs TRR 6/6 holdout 全胜——Sph d=10 与 Ack d=10 代表
+  let mut trr_sph = 0
+  let mut trr_ack = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let q1 = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let t1 = @lib.trust_region_reflective(
+      @lib.make_trr_config(2000, 10, b5, 1.0, 1.0e-5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if q1.best_value < t1.best_value {
+      trr_sph = trr_sph + 1
+    }
+    let q2 = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let t2 = @lib.trust_region_reflective(
+      @lib.make_trr_config(2000, 10, b5, 1.0, 1.0e-5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if q2.best_value < t2.best_value {
+      trr_ack = trr_ack + 1
+    }
+  }
+  assert_true(trr_sph >= 4)
+  assert_true(trr_ack >= 4)
+  // GriStd d=30 B=6000：QULES med 0.035 vs MRS 33.9（965 倍）
+  let gstd = @lib.make_bounds(-600.0, 600.0)
+  let mut gri_std30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let q = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(6000, 30, gstd),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, gstd),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if q.best_value < m.best_value {
+      gri_std30 = gri_std30 + 1
+    }
+  }
+  assert_true(gri_std30 >= 4)
+}
+
+///|
+test "QULES: L6 counter-examples - width family keeps multimodal lead" {
+  // holdout seeds 9001-9005：Ack/Ras 配对 0/5 vs MRS、AckStd 大域 0/5——
+  // 单点序列+随机重启的多峰效率远低于 width 族（反例是适用边界，不是待
+  // 修复 bug）。Gri d=10 调参王座 9.3e-12 在 holdout 消失（win 1/5）——
+  // 不稳王座不固化（教训：调参-泛化分离第九次复现）。
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let ackstd = @lib.make_bounds(-32.768, 32.768)
+  let mut ack_mrs = 0
+  let mut ras_mrs = 0
+  let mut astd_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let q_ack = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let m_ack = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if m_ack.best_value < q_ack.best_value {
+      ack_mrs = ack_mrs + 1
+    }
+    let q_ras = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let m_ras = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if m_ras.best_value < q_ras.best_value {
+      ras_mrs = ras_mrs + 1
+    }
+    let q_astd = @lib.quadratic_envelope_search(
+      @lib.make_qules_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let m_astd = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if m_astd.best_value < q_astd.best_value {
+      astd_mrs = astd_mrs + 1
+    }
+  }
+  assert_true(ack_mrs >= 4)
+  assert_true(ras_mrs >= 4)
+  assert_true(astd_mrs >= 3)
+}
+
+///|
+test "QULES: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.quadratic_envelope_search(
+    @lib.make_qules_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
