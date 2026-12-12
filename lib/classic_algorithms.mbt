@@ -19113,3 +19113,457 @@ pub fn tiered_latency_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Tiered Mixed-Fate Search (TMFS: TLS tiered backbone x a mixed fate
+// for stalled bottom-tier agents - elimination and latency coexist) =====
+//
+// TMFS is a clause-2 COMBINATION registration (build.md 0.2) implementing
+// the open follow-up registered by the TLS round's P1 amendment: elimination
+// and latency are COMPLEMENTARY dispositions of a stalled bottom-tier agent
+// - the uniform elimination lottery is the diversity engine behind
+// aggregation breaking (Gri), the latency pause is the high-quality
+// plateau escape (Ack) - and the function structure decides which engine
+// pays off. TLS replaced elimination with latency wholesale and LOST the
+// diversity engine (Gri d=10/20 crushed 180x/415x on holdout); TMFS runs
+// BOTH engines side by side:
+//   1. TIERED BACKBONE (TLS = the IECO tiered backbone, kept): rank-
+//      stratified three tiers - top tier roams with the whole-swarm diagonal
+//      covariance (exploration from strength), middle tier runs DE-style
+//      differential competition, bottom tier pulls toward the best with
+//      elite-spread noise; tiered covariance estimates (elite spread for the
+//      bottom/top-anchor noise, whole-swarm spread for the roaming tier).
+//   2. MIXED FATE (the single delta versus TLS): when a bottom-tier agent
+//      stalls latent_stall draws, a fair coin (elim_share) decides the fate:
+//      - ELIMINATION (the IECO legacy, share elim_share): uniform
+//        re-initialization over the whole domain, re-evaluated immediately -
+//        the diversity lottery that powers aggregation breaking;
+//      - LATENCY (the TLS legacy, share 1 - elim_share): position and
+//        fitness kept, budget consumption stopped until reactivation by
+//        p_react or force after latent_cap rounds; the reactivation burst is
+//        best-anchored (react_blend) - the plateau escape.
+//   3. ALL-LATENT SAFETY VALVE (kept): if every agent is latent, all are
+//      force-reactivated (no zero-evaluation livelock). Note the mixed fate
+//      also self-thins the latent pool: each stall has a elim_share chance
+//      of removing an agent from the latent pool entirely.
+//
+// Combination claim (the three-way paired contrast IECO -> TLS -> TMFS is
+// this round's experiment, continuing the paired-experiment tradition):
+//   P1: the mixed fate restores the diversity engine TLS lost (Gri d=10/20
+//       recovery toward IECO levels) while keeping the latency engine TLS
+//       gained (Ack parity with TLS);
+//   P2: the shares balance so that neither pure disposition dominates - the
+//       elim_share sweep finds the interior of [0, 1] optimal on both
+//       function structures.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per agent, per-draw guard.
+//   E2: active-agent tier draw (top / mid / bottom), one per active agent
+//       per round, guarded; latent agents skip E2 entirely.
+//   E3: reactivation burst draw and elimination re-initialization draw,
+//       each guarded (one evaluation each).
+
+///|
+pub struct TmfsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size (three tiers).
+  population_size : Int32
+  /// Differential weight of the middle-tier peer competition.
+  peer_force : Double
+  /// Teacher pull cap for the bottom-tier convergence channel.
+  teacher_pull : Double
+  /// Spread floor of the covariance templates (fraction of the width).
+  spread_floor_ratio : Double
+  /// Per-round decay of the covariance spread estimates.
+  spread_decay : Double
+  /// Stalled draws (bottom tier) before the fate decision.
+  latent_stall : Int32
+  /// Maximum latent rounds before forced reactivation.
+  latent_cap : Int32
+  /// Per-round reactivation probability for latent agents.
+  p_react : Double
+  /// Reactivation burst: blend factor from own position to the best.
+  react_blend : Double
+  /// Probability that a stalled bottom-tier agent is ELIMINATED (the
+  /// diversity lottery); the remainder goes LATENT (the plateau escape).
+  elim_share : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, peer_force outside (0, 2] -> 0.5,
+/// teacher_pull outside (0, 1] -> 0.6, spread_floor_ratio outside
+/// (1.0e-300, 0.1] -> 1.0e-12, spread_decay outside (0, 1] -> 1.0,
+/// latent_stall <= 0 -> 3, latent_cap <= 0 -> 10, p_react outside (0, 1] ->
+/// 0.2, react_blend outside [0, 1] -> 0.5, elim_share outside [0, 1] -> 0.5.
+pub fn make_tmfs_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  peer_force : Double,
+  teacher_pull : Double,
+  spread_floor_ratio : Double,
+  spread_decay : Double,
+  latent_stall : Int32,
+  latent_cap : Int32,
+  p_react : Double,
+  react_blend : Double,
+  elim_share : Double,
+) -> TmfsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_force = if peer_force > 0.0 && peer_force <= 2.0 {
+    peer_force
+  } else {
+    0.5
+  }
+  let safe_pull = if teacher_pull > 0.0 && teacher_pull <= 1.0 {
+    teacher_pull
+  } else {
+    0.6
+  }
+  let safe_floor = if spread_floor_ratio > 1.0e-300 && spread_floor_ratio <= 0.1 {
+    spread_floor_ratio
+  } else {
+    1.0e-12
+  }
+  let safe_decay = if spread_decay > 0.0 && spread_decay <= 1.0 {
+    spread_decay
+  } else {
+    1.0
+  }
+  let safe_stall = if latent_stall > 0 { latent_stall } else { 3 }
+  let safe_cap = if latent_cap > 0 { latent_cap } else { 10 }
+  let safe_react = if p_react > 0.0 && p_react <= 1.0 { p_react } else { 0.2 }
+  let safe_blend = if react_blend >= 0.0 && react_blend <= 1.0 {
+    react_blend
+  } else {
+    0.5
+  }
+  let safe_elim = if elim_share >= 0.0 && elim_share <= 1.0 {
+    elim_share
+  } else {
+    0.5
+  }
+  TmfsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    peer_force: safe_force,
+    teacher_pull: safe_pull,
+    spread_floor_ratio: safe_floor,
+    spread_decay: safe_decay,
+    latent_stall: safe_stall,
+    latent_cap: safe_cap,
+    p_react: safe_react,
+    react_blend: safe_blend,
+    elim_share: safe_elim,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), peer force 0.5 / teacher pull 0.6 /
+/// spread floor 1.0e-12 / decay 1.0 (the IECO/TLS defaults), fate decision
+/// after 3 stalled draws, forced reactivation after 10 latent rounds,
+/// reactivation probability 0.2, burst blend 0.5, and an even elim_share
+/// 0.5 - both engines funded equally at the start.
+pub fn make_tmfs_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> TmfsConfig {
+  make_tmfs_config(
+    max_evaluations, dimension, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 3, 10, 0.2, 0.5,
+    0.5,
+  )
+}
+
+///|
+/// Tiered Mixed-Fate Search: the TLS tiered backbone with a mixed fate for
+/// stalled bottom-tier agents - a fair coin sends each stalled agent either
+/// to a uniform elimination (the diversity lottery) or to latency (the
+/// plateau escape). Greedy acceptance per agent; the incumbent best spans
+/// all tiers and fates.
+pub fn tiered_mixed_fate_search(
+  config : TmfsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let peer_force = config.peer_force
+  let teacher_pull = config.teacher_pull
+  let spread_floor_ratio = config.spread_floor_ratio
+  let spread_decay = config.spread_decay
+  let latent_stall = config.latent_stall
+  let latent_cap = config.latent_cap
+  let p_react = config.p_react
+  let react_blend = config.react_blend
+  let elim_share = config.elim_share
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let spread_floor = full_width * spread_floor_ratio
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let stall : Array[Int32] = []
+  let latent_rounds : Array[Int32] = []
+  let is_latent : Array[Bool] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    stall.push(0)
+    latent_rounds.push(0)
+    is_latent.push(false)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Main loop ----
+  while evaluations < max_evals {
+    // Safety valve: if every agent is latent, force-reactivate all so the
+    // round spends at least one evaluation (no zero-evaluation livelock).
+    let mut active = 0
+    for j in 0..<n_pop {
+      if !is_latent[j] {
+        active = active + 1
+      }
+    }
+    if active == 0 {
+      for j in 0..<n_pop {
+        is_latent[j] = false
+        latent_rounds[j] = 0
+        stall[j] = 0
+      }
+    }
+
+    // Rank the swarm by fitness: order[0..tier2) are the top tier,
+    // [tier2..tier1) the middle, [tier1..n_pop) the bottom.
+    let order : Array[Int32] = []
+    for j in 0..<n_pop {
+      order.push(j)
+    }
+    for i in 1..<n_pop {
+      let key = order[i.to_int()]
+      let key_v = pop_v[key]
+      let mut k = i - 1
+      while k >= 0 && pop_v[order[k.to_int()]] > key_v {
+        order[(k + 1).to_int()] = order[k.to_int()]
+        k = k - 1
+      }
+      order[(k + 1).to_int()] = key
+    }
+    let t1 = n_pop / 3
+    let t2 = 2 * n_pop / 3
+    let tier_of : Array[Int32] = Array::make(n_pop.to_int(), 0)
+    for k in 0..<n_pop {
+      let j = order[k.to_int()]
+      if k < t2 {
+        tier_of[j.to_int()] = 2
+      } else if k < t1 {
+        tier_of[j.to_int()] = 1
+      } else {
+        tier_of[j.to_int()] = 0
+      }
+    }
+
+    // Tiered covariance estimates: TOP tier's own diagonal spread (elite
+    // noise) and the WHOLE-swarm diagonal spread (roaming duty).
+    let spread_top : Array[Double] = []
+    let spread_all : Array[Double] = []
+    let mean_top : Array[Double] = Array::make(dim.to_int(), 0.0)
+    let mean_all : Array[Double] = Array::make(dim.to_int(), 0.0)
+    let mut n_top = 0
+    for d in 0..<dim {
+      let mut s_all = 0.0
+      let mut s_top = 0.0
+      for j in 0..<n_pop {
+        s_all = s_all + pop_x[j][d]
+        if tier_of[j.to_int()] == 2 {
+          s_top = s_top + pop_x[j][d]
+          n_top = n_top + 1
+        }
+      }
+      mean_all[d.to_int()] = s_all / n_pop.to_double()
+      mean_top[d.to_int()] = if n_top > 0 {
+        s_top / n_top.to_double()
+      } else {
+        s_all / n_pop.to_double()
+      }
+    }
+    for d in 0..<dim {
+      let mut s2_all = 0.0
+      let mut s2_top = 0.0
+      for j in 0..<n_pop {
+        let diff_all = pop_x[j][d] - mean_all[d.to_int()]
+        s2_all = s2_all + diff_all * diff_all
+        if tier_of[j.to_int()] == 2 {
+          let diff_top = pop_x[j][d] - mean_top[d.to_int()]
+          s2_top = s2_top + diff_top * diff_top
+        }
+      }
+      let sd_all = (s2_all / n_pop.to_double()).sqrt() * spread_decay
+      if sd_all > spread_floor {
+        spread_all.push(sd_all)
+      } else {
+        spread_all.push(spread_floor)
+      }
+      let sd_top = if n_top > 1 {
+        (s2_top / n_top.to_double()).sqrt() * spread_decay
+      } else {
+        sd_all
+      }
+      if sd_top > spread_floor {
+        spread_top.push(sd_top)
+      } else {
+        spread_top.push(spread_floor)
+      }
+    }
+
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      if is_latent[j] {
+        // Latent: no draw, no evaluation. Reactivate by probability or by
+        // force after latent_cap rounds.
+        latent_rounds[j] = latent_rounds[j] + 1
+        if latent_rounds[j] >= latent_cap || RNG::next(rng) < p_react {
+          is_latent[j] = false
+          latent_rounds[j] = 0
+          stall[j] = 0
+          // Reactivation burst: blend own position with the incumbent best
+          // and perturb at half the elite spread.
+          let candidate : Array[Double] = []
+          for d in 0..<dim {
+            let u = RNG::next(rng) * 2.0 - 1.0
+            let base = react_blend * best[d] + (1.0 - react_blend) * pop_x[j][d]
+            candidate.push(
+              bounds.clamp(base + u * spread_top[d.to_int()] * 0.5),
+            )
+          }
+          if evaluations + 1 > max_evals {
+            break
+          }
+          let v = evaluate(f, candidate)
+          evaluations = evaluations + 1
+          if v < pop_v[j] {
+            pop_x[j] = candidate
+            pop_v[j] = v
+          }
+          if v < best_value {
+            best_value = v
+            best = candidate
+          }
+        }
+        continue
+      }
+      let tier = tier_of[j.to_int()]
+      let candidate : Array[Double] = []
+      if tier == 2 {
+        // EXPLORATION (top tier): roam with the whole-swarm covariance.
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[j][d] + u * spread_all[d.to_int()]))
+        }
+      } else if tier == 1 {
+        // PEER COMPETITION (middle tier): differential competition against
+        // two random peers.
+        let mut a = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if a >= n_pop {
+          a = n_pop - 1
+        }
+        let mut b = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if b >= n_pop {
+          b = n_pop - 1
+        }
+        for d in 0..<dim {
+          let moved = pop_x[j][d] + peer_force * (pop_x[a][d] - pop_x[b][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      } else {
+        // TEACHER CONVERGENCE (bottom tier): pull toward the best with
+        // elite-spread noise.
+        let upull = RNG::next(rng) * teacher_pull
+        for d in 0..<dim {
+          let un = RNG::next(rng) * 2.0 - 1.0
+          let moved = pop_x[j][d] +
+            upull * (best[d] - pop_x[j][d]) +
+            un * spread_top[d.to_int()] * 0.3
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        stall[j] = 0
+      } else {
+        stall[j] = stall[j] + 1
+        // THE MIXED FATE: a bottom-tier stall sends the agent to one of the
+        // two complementary dispositions, decided by a fair elim_share coin.
+        if tier == 0 && stall[j] >= latent_stall {
+          if RNG::next(rng) < elim_share {
+            // ELIMINATION (the diversity lottery): uniform re-init,
+            // re-evaluated immediately.
+            let fresh = random_solution(dim, bounds, rng)
+            if evaluations + 1 > max_evals {
+              break
+            }
+            let vf = evaluate(f, fresh)
+            evaluations = evaluations + 1
+            pop_x[j] = fresh
+            pop_v[j] = vf
+            stall[j] = 0
+            if vf < best_value {
+              best_value = vf
+              best = fresh
+            }
+          } else {
+            // LATENCY (the plateau escape): keep position and fitness,
+            // stop consuming budget.
+            is_latent[j] = true
+            latent_rounds[j] = 0
+          }
+        }
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

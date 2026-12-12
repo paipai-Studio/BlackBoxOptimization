@@ -3065,6 +3065,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       tiered_latency_search(make_tls_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Tiered Mixed-Fate Search",
+    run: (e, d, b, r, f) => {
+      tiered_mixed_fate_search(make_tmfs_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

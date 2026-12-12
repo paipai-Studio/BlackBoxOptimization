@@ -1822,6 +1822,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.tiered_mixed_fate_search(
+          @lib.make_tmfs_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -17889,6 +17898,391 @@ test "TLS: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.tiered_latency_search(
     @lib.make_tls_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== TMFS: Tiered Mixed-Fate Search (第五十轮，组合条款 2 自研立项——
+// TLS P1 修正案的混合调度实现) =====
+//
+// 立项路径：TLS P1 修正案登记的未探方向（底部停滞两种处置各有适用域，混
+// 合调度是未探方向）直接立项。机制（TLS 骨架全保留+单 delta）：三等分层
+// （top 全体协方差漫游/mid 差分竞争/bottom 教师收敛+分层协方差估计）×
+// **混合命运**（bottom stall≥3 触发时按 elim_share=0.5 公平硬币决定命运：
+// 淘汰重置（IECO 遗产——全域随机彩票多样性引擎，立即评估）或潜伏（TLS
+// 遗产——保留位置暂停预算，p_react/latent_cap 激活 burst 向 best））+
+// 全潜伏安全阀（混合命运自稀薄潜伏池：每次停滞有 elim_share 概率移出潜
+// 伏池）。
+//
+// 探针判定（build.md 0.6 条款 4 组合登记）：**P1 holdout 复现**——vs TLS
+// 混合调度全维改善稳定（Gri d=10 5/5 med 0.0068 vs 0.148 = 22 倍多样性
+// 引擎恢复、Gri d=20 5/5 med 2.7e-4 vs 0.031 = 117 倍、Ras d=30 5/5 med
+// 22.9 vs 41.7 = -45%）；**P2 完整验证——elim_share=0.5 双函数倒 U 峰值**
+// （Gri d=10：0.25 劣 5 倍/0.75 劣 3 倍、Ack d=30 同型——中性混合优于纯
+// 化任一方向）；**三方排序确认**：TMFS 严格介于 IECO 与 TLS 之间（Gri：
+// IECO>TMFS>TLS、Ack：TMFS≈TLS>IECO、Ras：IECO>TMFS>TLS）+ **Sph d=10/
+// 20/30 意外亮点**（主矩阵 0.0045/0.0149/0.0427 全场最优 vs IECO 0.0082/
+// 0.0317/0.0924 vs TLS 0.0074/0.0451/0.1619——高维单峰双引擎互补：高维
+// 局部收敛陷阱更多重启+保留价值更大；**holdout Sph 亮点不稳**（d=20 TLS
+// 最优反转——第三次复现））；vs RS 20/20 全胜；vs DDS 混合记录（Gri d=20
+// 3/5 胜/Ack d=30 4/5 胜/Sph 5/5×2 胜/Gri d=10 2/5/Ras 0/5）；vs IECO
+// 纯淘汰在 IECO 强区仍强（Gri d=10 劣 8 倍/Ras d=30 劣——混合稀释双引擎
+// 各自强度）；vs DDS/MRS/CD 全维多数败——条款 1 不满足。
+// 机理（三条）：①**混合命运=双引擎连续权重旋钮**（elim_share 连续调节
+// 多样性彩票与 plateau 逃逸的资金分配，0.5 内点最优——两引擎价值在多数
+// 函数上均非零，纯化任一方向都损失另一引擎）②**互补双形态的 holdout 稳
+// 固化**（TLS 轮主矩阵方向冲突在本轮 holdout 三方配对下稳定化：vs TLS
+// 5/5×3 与 vs IECO 强区仍败并存——P1 修正案从"方向冲突"升级为"可调度
+// 权衡"）③**单峰高维双引擎互补**（Sph d=10-30 主矩阵 TMFS 全场最优——
+// 高维局部收敛陷阱更多，重启+保留的交替价值随维度升；holdout 不稳登记）。
+// 默认参数：pop25/pf0.5/tp0.6/sfr1e-12/sdec1.0/lstall3/lcap10/preact0.2/
+// rblend0.5/**elim_share=0.5**（双函数倒 U 峰值）。holdout seeds 9001-9005
+// 与调参 seeds 分离。
+
+///|
+test "TMFS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Tiered Mixed-Fate Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认（含 elim_share=0.5）
+  let fallback = @lib.make_tmfs_config(
+    100, 3, bounds, 0, -1.0, 0.0, 0.5, 2.0, 0, -3, 0.0, 9.0, 7.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.peer_force == 0.5)
+  assert_true(fallback.teacher_pull == 0.6)
+  assert_true(fallback.spread_floor_ratio == 1.0e-12)
+  assert_true(fallback.spread_decay == 1.0)
+  assert_true(fallback.latent_stall == 3)
+  assert_true(fallback.latent_cap == 10)
+  assert_true(fallback.p_react == 0.2)
+  assert_true(fallback.react_blend == 0.5)
+  assert_true(fallback.elim_share == 0.5)
+  // elim_share 端点合法性：0.0=纯潜伏（TLS 同构）、1.0=纯淘汰（IECO 命运）
+  let c2 = @lib.make_tmfs_config(
+    100, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 3, 10, 0.2, 0.5, 0.0,
+  )
+  assert_true(c2.elim_share == 0.0)
+  let c3 = @lib.make_tmfs_config(
+    100, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 3, 10, 0.2, 0.5, 1.0,
+  )
+  assert_true(c3.elim_share == 1.0)
+}
+
+///|
+test "TMFS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "TMFS: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "TMFS: L4 - budget=1 exact init draw, both fates fire under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 混合命运双路径：elim_share=0.0（纯潜伏——TLS 同构）与 elim_share=1.0
+  // （纯淘汰——IECO 命运）端点均合法且预算精确花满（命运硬币回归防线）。
+  for es in [0.0, 1.0] {
+    let calls2 = Ref(0)
+    let f2 = fn(x : Array[Double]) {
+      calls2.val = calls2.val + 1
+      @lib.ackley_function(x)
+    }
+    let r2 = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_config(
+        200, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 1, 1, 0.2, 0.5, es,
+      ),
+      f2,
+      @lib.make_rng(6.0),
+    )
+    assert_true(calls2.val == r2.evaluations)
+    assert_true(calls2.val == 200)
+    assert_true(r2.best_value.is_finite())
+    for i in 0..<3 {
+      assert_true(r2.best_solution[i].is_finite())
+      assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+    }
+  }
+  // 慢命运路径（默认参数）：预算仍精确花满
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(300, 3, bounds),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val == 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "TMFS: L5 mixed-fate recovery vs TLS (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 vs TLS 5/5×3——多样性引
+  // 擎恢复的 holdout 复现（TLS 轮 180/415 倍碾压的修复）。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  // Gri d=10：TMFS med 0.0068 vs TLS 0.148（22 倍恢复）
+  let mut gri10 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let l = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if t.best_value < l.best_value {
+      gri10 = gri10 + 1
+    }
+  }
+  assert_true(gri10 >= 4)
+  // Gri d=20：TMFS med 2.7e-4 vs TLS 0.031（117 倍恢复）
+  let mut gri20 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(4000, 20, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let l = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(4000, 20, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if t.best_value < l.best_value {
+      gri20 = gri20 + 1
+    }
+  }
+  assert_true(gri20 >= 4)
+  // Ras d=30：TMFS med 22.9 vs TLS 41.7（-45%）
+  let mut ras30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(6000, 30, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let l = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(6000, 30, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if t.best_value < l.best_value {
+      ras30 = ras30 + 1
+    }
+  }
+  assert_true(ras30 >= 4)
+}
+
+///|
+test "TMFS: L6 counter-examples - pure elimination keeps the IECO strong zone" {
+  // holdout seeds 9001-9005：Gri d=10 IECO med 8.1e-4 vs TMFS 0.0068（混
+  // 合稀释纯淘汰引擎 8 倍）、Ras d=30 IECO med 29.6 vs TMFS 22.9 主矩阵优
+  // 势 holdout 反转（win 2/5）——纯淘汰在 IECO 强区仍强（反例是适用边界，
+  // 不是待修复 bug）。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut gri10_ieco = 0
+  let mut ras30_ieco = 0
+  let mut ras30_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t_gri = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let i_gri = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if i_gri.best_value < t_gri.best_value {
+      gri10_ieco = gri10_ieco + 1
+    }
+    let t_ras = @lib.tiered_mixed_fate_search(
+      @lib.make_tmfs_default_config(6000, 30, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let i_ras = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(6000, 30, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if i_ras.best_value < t_ras.best_value {
+      ras30_ieco = ras30_ieco + 1
+    }
+    let d_ras = @lib.dds(
+      @lib.make_dds_config(6000, 30, b, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d_ras.best_value < t_ras.best_value {
+      ras30_dds = ras30_dds + 1
+    }
+  }
+  assert_true(gri10_ieco >= 2)
+  assert_true(ras30_ieco >= 2)
+  assert_true(ras30_dds >= 4)
+}
+
+///|
+test "TMFS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.tiered_mixed_fate_search(
+    @lib.make_tmfs_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
