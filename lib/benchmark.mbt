@@ -3047,6 +3047,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       kangaroo_escape_search(make_kes_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Individual Width-Latency Scheduler",
+    run: (e, d, b, r, f) => {
+      individual_width_latency_search(make_iwls_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

@@ -1795,6 +1795,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.individual_width_latency_search(
+          @lib.make_iwls_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -16743,6 +16752,387 @@ test "KES: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.kangaroo_escape_search(
     @lib.make_kes_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== IWLS: Individual Width-Latency Scheduler (第四十七轮，组合条款 2 自研
+// 立项) =====
+//
+// 立项路径：文献重检索耗尽（五轮关键词角度：evolutionary/CEC/animal/
+// physics 等，唯一候选 COA 2608.23847 三重排除——缩写 COA 被已注册 Coati
+// Optimization Algorithm 占用/SHADE 主干已注册/全四组件既有）→ build.md
+// 0.2 条款 2 组合自研立项：组合两个已验证机理——**个体 width 时钟**（每
+// agent 私有步长成功收缩 0.8/失败重置，种群化 AGS 式自适应时钟，个体独立
+// 收敛节奏无全局轮数上限）× **潜伏暂停**（VDO 已证机理①：停滞 3 轮潜伏
+// 保留位置暂停消耗预算，p_react 或 latent_cap 激活，激活 burst 向 best 凸
+// 组合+width 重置）+全潜伏安全阀（VDO 先例）。
+//
+// 探针判定（build.md 0.6 条款 4，负结果/多样性登记——纯反例轮无亮点）：
+// 主矩阵 vs RS 仅约 16/20（Gri d=5 败 RS）；vs DDS/MRS/CD/VDO 全维多数
+// 10/10 全败；**holdout 新默认（grow=1.0）4 cell × 2 基线全 0/5**（Sph med
+// 2.14/Gri 0.268/Ack 3.16/Ras 51.4 vs DDS 0.0028/0.0012/0.095/0.68）。
+// grow_fail 消融：**1.0 四 cell 一致优 1.2**（Sph 3 倍/Gri -43%/Ack -20%/
+// Ras -16%）采纳默认——失败扩张是均匀族漂移死锁直接因素（MMAO 饿死-重生
+// 反转的 width 版，逃逸负担由潜伏激活 width 重置承担）；激进收缩 0.5/0.65
+// 反劣化（一次成功后 w 过小后续成功率降）；lstall 2/5 无改善。
+// 机理（三条，本轮独有产出）：①**组合语境依赖定律**——已验证机理的组合
+// 不是加法：VDO 潜伏的价值依赖活跃者有收敛通道（tropism/复制/扩散+全局
+// sigma）；IWLS 活跃者纯均匀游走 → 预算再分配负收益（MMAO 机理③"慢性低
+// 能量徘徊是预算黑洞"的 width 版复现：集中的预算给游走者=浪费放大）。
+// ②**种群化破坏个体连续性**——AGS 式个体收缩依赖单点序列的成功连续性；
+// 种群轮转把每 agent 成功链稀疏化 → 高维均匀方向单步改善概率指数稀疏 →
+// 连续成功链断裂 → 个体收缩永不兑现（P1 精度假设证伪：Sph med 0.99/6.21
+// 无指数精度）——AGS 家族化失败记录。③失败扩张是均匀族漂移死锁直接因素
+// （grow=1.0 修复证实）。
+// 默认参数：pop25/winit0.3/shr0.8/**grow1.0**（消融四 cell 一致优 1.2）/
+// lstall3/lcap10/preact0.2/rblend0.5。holdout seeds 9001-9005 与调参分离。
+// 工程教训：config 字段笔误 max_evals→max_evaluations 编译即拦截。
+
+///|
+test "IWLS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Individual Width-Latency Scheduler" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认（含 grow=1.0 新默认）
+  let fallback = @lib.make_iwls_config(
+    100,
+    3,
+    b5(),
+    0,
+    0.0,
+    0.05,
+    5.0,
+    0,
+    -2,
+    0.0,
+    9.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.width_init == 0.3)
+  assert_true(fallback.shrink_succ == 0.8)
+  assert_true(fallback.grow_fail == 1.0)
+  assert_true(fallback.latent_stall == 3)
+  assert_true(fallback.latent_cap == 10)
+  assert_true(fallback.p_react == 0.2)
+  assert_true(fallback.react_blend == 0.5)
+}
+
+///|
+fn b5() -> @lib.Bounds {
+  @lib.make_bounds(-5.0, 5.0)
+}
+
+///|
+test "IWLS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "IWLS: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "IWLS: L4 - budget=1 exact init draw, latency cycle under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 潜伏-强制激活闭环：latent_stall=1+latent_cap=1——全体潜伏触发安全阀
+  // 后预算照常花满，计数一致且无死循环（安全阀回归防线）。
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.ackley_function(x)
+  }
+  let r2 = @lib.individual_width_latency_search(
+    @lib.make_iwls_config(200, 3, bounds, 25, 0.3, 0.8, 1.0, 1, 1, 0.2, 0.5),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // 慢激活路径（默认参数）：预算仍精确花满
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(300, 3, bounds),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val == 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "IWLS: L5 - modest RS-relative edge on Ack (holdout)" {
+  // holdout seeds 9001-9005：主矩阵 Ack d=10 IWLS med 4.29 vs RS 6.09 是
+  // 纯反例轮中唯一的相对优势区（弱断言 ≥3/5）。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut wins = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let r = @lib.random_search(
+      @lib.make_random_search_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < r.best_value {
+      wins = wins + 1
+    }
+  }
+  assert_true(wins >= 3)
+}
+
+///|
+test "IWLS: L6 counter-examples - uniform-family deadlock across the board" {
+  // holdout seeds 9001-9005（新默认 grow=1.0）：Sph/Gri/Ack/Ras 配对
+  // 0/5 vs DDS 与 0/5 vs MRS——均匀扰动族漂移死锁+预算再分配负收益的全面
+  // 反例（反例是适用边界，不是待修复 bug）。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut sph_dds = 0
+  let mut gri_dds = 0
+  let mut ack_dds = 0
+  let mut ras_dds = 0
+  let mut sph_mrs = 0
+  let mut gri_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v_sph = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let d_sph = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if d_sph.best_value < v_sph.best_value {
+      sph_dds = sph_dds + 1
+    }
+    let v_gri = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let d_gri = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if d_gri.best_value < v_gri.best_value {
+      gri_dds = gri_dds + 1
+    }
+    let v_ack = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let d_ack = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if d_ack.best_value < v_ack.best_value {
+      ack_dds = ack_dds + 1
+    }
+    let v_ras = @lib.individual_width_latency_search(
+      @lib.make_iwls_default_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let d_ras = @lib.dds(
+      @lib.make_dds_config(2000, 10, b, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d_ras.best_value < v_ras.best_value {
+      ras_dds = ras_dds + 1
+    }
+    let m_sph = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if m_sph.best_value < v_sph.best_value {
+      sph_mrs = sph_mrs + 1
+    }
+    let m_gri = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if m_gri.best_value < v_gri.best_value {
+      gri_mrs = gri_mrs + 1
+    }
+  }
+  assert_true(sph_dds >= 4)
+  assert_true(gri_dds >= 4)
+  assert_true(ack_dds >= 4)
+  assert_true(ras_dds >= 4)
+  assert_true(sph_mrs >= 4)
+  assert_true(gri_mrs >= 4)
+}
+
+///|
+test "IWLS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.individual_width_latency_search(
+    @lib.make_iwls_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

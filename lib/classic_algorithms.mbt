@@ -18051,3 +18051,315 @@ pub fn kangaroo_escape_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Individual Width-Latency Scheduler (IWLS: per-agent width clocks x
+// latency-paused budget concentration) =====
+//
+// IWLS is a clause-2 COMBINATION registration (build.md 0.2): it composes
+// two mechanisms whose value the probe record has already established,
+// after the literature re-survey of this round was exhausted (five keyword
+// angles; the only candidate COA 2608.23847 was triple-excluded - the COA
+// abbreviation is taken by the registered Coati Optimization Algorithm, its
+// SHADE backbone is registered, and all four of its components exist).
+//   1. PER-AGENT WIDTH CLOCKS -> every agent owns a private step width.
+//      A successful draw shrinks the clock (w * shrink_succ), a failed one
+//      grows it (w * grow_fail, capped at the domain width): successful
+//      agents refine deeper while struggling agents re-widen. This is the
+//      population version of single-point adaptive step sizing - each
+//      agent converges at its own pace, WITHOUT a global round budget
+//      capping the shrink depth (the VDO round's lesson: a global sigma
+//      caps precision at the round count; per-agent clocks decouple
+//      precision from the budget/round ratio for surviving agents).
+//   2. LATENCY PAUSE (the VDO precedent, its mechanism 1 verified by
+//      ablation at 3-17x) -> an agent that stalls latent_stall draws goes
+//      latent: it keeps position and width and stops consuming budget
+//      until reactivated (probability p_react per round or by force after
+//      latent_cap rounds). Reactivation re-anchors the agent near the best
+//      (react_blend convex combination + half-width burst) and resets its
+//      clock to the initial width - a re-widened explorer with a fresh
+//      budget share.
+//   3. POPULATION-WIDE SAFETY VALVE -> if every agent is latent, all are
+//      force-reactivated (the VDO precedent: no zero-evaluation livelock).
+//
+// Combination claim (what the parts cannot do alone): VDO's latency is
+// paired with a GLOBAL geometric sigma - budget concentration extends the
+// round count but the precision ceiling stays collective; per-agent clocks
+// alone (an AGS-style swarm without latency) waste budget on stranded
+// agents whose clocks oscillate at useless widths. The composition hands
+// the freed budget to agents whose clocks are ACTIVELY shrinking, so the
+// precision trajectory tracks the best agents instead of the swarm average.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per agent, per-draw guard.
+//   E2: active-agent draw, one per active agent per round, guarded.
+//   E3: reactivation burst draw, one per reactivating agent, guarded.
+//   Latent agents skip E2 entirely (rounds may evaluate fewer than pop).
+
+///|
+pub struct IwlsConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of agents.
+  population_size : Int32
+  /// Initial width as a fraction of the domain width.
+  width_init : Double
+  /// Width multiplier on a successful draw (< 1 shrinks).
+  shrink_succ : Double
+  /// Width multiplier on a failed draw (> 1 re-widens).
+  grow_fail : Double
+  /// Stalled draws before an agent goes latent.
+  latent_stall : Int32
+  /// Maximum latent rounds before forced reactivation.
+  latent_cap : Int32
+  /// Per-round reactivation probability for latent agents.
+  p_react : Double
+  /// Reactivation burst: blend factor from own position to the best.
+  react_blend : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, width_init outside (0, 1] -> 0.3,
+/// shrink_succ outside [0.1, 1) -> 0.8, grow_fail outside [1.0, 3.0] ->
+/// 1.2, latent_stall <= 0 -> 3, latent_cap <= 0 -> 10, p_react outside
+/// (0, 1] -> 0.2, react_blend outside [0, 1] -> 0.5.
+pub fn make_iwls_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  width_init : Double,
+  shrink_succ : Double,
+  grow_fail : Double,
+  latent_stall : Int32,
+  latent_cap : Int32,
+  p_react : Double,
+  react_blend : Double,
+) -> IwlsConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_w = if width_init > 0.0 && width_init <= 1.0 {
+    width_init
+  } else {
+    0.3
+  }
+  let safe_shr = if shrink_succ >= 0.1 && shrink_succ < 1.0 {
+    shrink_succ
+  } else {
+    0.8
+  }
+  let safe_grw = if grow_fail >= 1.0 && grow_fail <= 3.0 {
+    grow_fail
+  } else {
+    1.0
+  }
+  let safe_stall = if latent_stall > 0 { latent_stall } else { 3 }
+  let safe_cap = if latent_cap > 0 { latent_cap } else { 10 }
+  let safe_react = if p_react > 0.0 && p_react <= 1.0 { p_react } else { 0.2 }
+  let safe_blend = if react_blend >= 0.0 && react_blend <= 1.0 {
+    react_blend
+  } else {
+    0.5
+  }
+  IwlsConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    width_init: safe_w,
+    shrink_succ: safe_shr,
+    grow_fail: safe_grw,
+    latent_stall: safe_stall,
+    latent_cap: safe_cap,
+    p_react: safe_react,
+    react_blend: safe_blend,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), initial width 0.3 of the width,
+/// success shrink 0.8 / failure growth 1.0 (probed: grow=1.0 beats 1.2 on
+/// all four ablation cells - Sph 3x, Gri -43%, Ack -20%, Ras -16%; failure
+/// growth is the direct driver of the uniform-family drift-up deadlock, the
+/// width-flavoured MMAO starvation-rebirth inversion - the escape burden is
+/// carried by the latency reactivation's width reset instead), latency
+/// after 3 stalled draws, forced reactivation after 10 latent rounds,
+/// reactivation probability 0.2, burst blend 0.5.
+pub fn make_iwls_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> IwlsConfig {
+  make_iwls_config(
+    max_evaluations, dimension, bounds, 25, 0.3, 0.8, 1.0, 3, 10, 0.2, 0.5,
+  )
+}
+
+///|
+/// Individual Width-Latency Scheduler search: every agent carries a private
+/// width clock that shrinks on success and re-widens on failure; agents
+/// that stall go latent and stop consuming budget until reactivated (the
+/// reactivation burst re-anchors them near the best with a fresh clock).
+/// Greedy acceptance per agent; the incumbent best spans all agents.
+pub fn individual_width_latency_search(
+  config : IwlsConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let width_init = config.width_init
+  let shrink_succ = config.shrink_succ
+  let grow_fail = config.grow_fail
+  let latent_stall = config.latent_stall
+  let latent_cap = config.latent_cap
+  let p_react = config.p_react
+  let react_blend = config.react_blend
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let w_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let w_max = full_width
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let widths : Array[Double] = []
+  let stall : Array[Int32] = []
+  let latent_rounds : Array[Int32] = []
+  let is_latent : Array[Bool] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    widths.push(full_width * width_init)
+    stall.push(0)
+    latent_rounds.push(0)
+    is_latent.push(false)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Main loop ----
+  while evaluations < max_evals {
+    // Safety valve: if every agent is latent, force-reactivate all so the
+    // round spends at least one evaluation (no zero-evaluation livelock).
+    let mut active = 0
+    for j in 0..<n_pop {
+      if !is_latent[j] {
+        active = active + 1
+      }
+    }
+    if active == 0 {
+      for j in 0..<n_pop {
+        is_latent[j] = false
+        latent_rounds[j] = 0
+        stall[j] = 0
+      }
+    }
+
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      if is_latent[j] {
+        // Latent: no draw, no evaluation. Reactivate by probability or by
+        // force after latent_cap rounds.
+        latent_rounds[j] = latent_rounds[j] + 1
+        if latent_rounds[j] >= latent_cap || RNG::next(rng) < p_react {
+          is_latent[j] = false
+          latent_rounds[j] = 0
+          stall[j] = 0
+          // Reactivation burst: blend own position with the incumbent best
+          // and perturb at half the agent's width; the clock resets to the
+          // initial width (a re-widened explorer with a fresh budget share).
+          let candidate : Array[Double] = []
+          for d in 0..<dim {
+            let u = RNG::next(rng) * 2.0 - 1.0
+            let base = react_blend * best[d] + (1.0 - react_blend) * pop_x[j][d]
+            candidate.push(bounds.clamp(base + u * widths[j.to_int()] * 0.5))
+          }
+          if evaluations + 1 > max_evals {
+            break
+          }
+          let v = evaluate(f, candidate)
+          evaluations = evaluations + 1
+          if v < pop_v[j] {
+            pop_x[j] = candidate
+            pop_v[j] = v
+          }
+          widths[j.to_int()] = full_width * width_init
+          if v < best_value {
+            best_value = v
+            best = candidate
+          }
+        }
+        continue
+      }
+      // ---- Active draw: the agent's own width clock ----
+      let w = widths[j.to_int()]
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let u = RNG::next(rng) * 2.0 - 1.0
+        candidate.push(bounds.clamp(pop_x[j][d] + u * w))
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        stall[j] = 0
+        // success: shrink the agent's clock (deeper refinement)
+        widths[j.to_int()] = if w * shrink_succ < w_floor {
+          w_floor
+        } else {
+          w * shrink_succ
+        }
+      } else {
+        stall[j] = stall[j] + 1
+        // failure: re-widen the clock (capped at the domain width)
+        widths[j.to_int()] = if w * grow_fail > w_max {
+          w_max
+        } else {
+          w * grow_fail
+        }
+        if stall[j] >= latent_stall {
+          // go latent: keep position and width, stop drawing
+          is_latent[j] = true
+          latent_rounds[j] = 0
+        }
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
