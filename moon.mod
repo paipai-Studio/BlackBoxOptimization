@@ -19,4 +19,4 @@ keywords = [
 
 preferred_target = "wasm-gc"
 
-description = "A black-box optimization framework in MoonBit with 448 metaheuristic algorithms"
+description = "A black-box optimization framework in MoonBit with 449 metaheuristic algorithms"

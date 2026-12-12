@@ -3013,6 +3013,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       metabolic_multi_agent_search(make_mmao_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Virus Diffusion Optimizer",
+    run: (e, d, b, r, f) => {
+      virus_diffusion_search(make_vdo_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

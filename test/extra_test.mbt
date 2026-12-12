@@ -1750,6 +1750,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.virus_diffusion_search(
+          @lib.make_vdo_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -14675,6 +14684,414 @@ test "MMAO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.metabolic_multi_agent_search(
     @lib.make_mmao_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== VDO: Virus Diffusion Optimizer (第四十二轮，文献路线第二十一轮) =====
+//
+// 来源：arxiv 2510.24083 "A Novel Virus Diffusion Optimization (VDO)
+// Algorithm for Global Optimization" 摘要适配（摘要无公式，五处偏差登记：
+// viral tropism→精英池随机成员吸引+感染噪声/replication step regulation→
+// 精英复制+sigma 逐轮几何收缩（LJ 先例，floor 1e-300 WCG 教训）/virion
+// diffusion→全 sigma 各向同性扩散/latency reactivation→停滞 2 轮潜伏
+// （保留位置与适应度、暂停消耗预算，p_react=0.2 或 latent_cap=10 强制
+// 激活，激活爆发=自身与 best 凸组合+半 sigma 扰动）/全潜伏安全阀→
+// active==0 强制全员激活防零评估死循环）。
+//
+// 查重：病毒隐喻先例 CHIO（群体免疫迁移）/EOSA（SIRD 状态机死亡重生）
+// 已登记为不同机制；**潜伏-再激活为注册表首个搜索暂停通道**（EOSA 死亡
+// 重置位置+花评估，潜伏保留位置+零成本）；tropism 精英池≠AHO 全体随机
+// 猎物；缩写 VDO/显示名 Virus Diffusion Optimizer 均未占用。
+//
+// 探针判定（build.md 0.6 条款 1，正面结果）：vs RS 20/20 主矩阵全胜+
+// 低预算 B=20d 胜（10/10）；**vs PCIA 17/20（13 cell ≥9/10 全面碾压）+
+// holdout 5/5×4；vs EOSA 16/20**——群体家族排序更新 VDO>EOSA≈AHO>PCIA>
+// BSO；vs MRS 6/20（width 族仍最强整体，Ack [-5,5]/Sph d=10/Ras d=10 反例
+// 保留）；vs DDS 反例（Ras 全败）；vs CD 反例（Sph/Ack/Ras 全败）。
+// 亮点：Gri d=10 holdout med 9.07e-7（打破家族第二，仅次 ZIVARI 4.39e-9）、
+// AckStd d=10 holdout med 0.0175（大域第四强，仅次 ZIVARI/LEL/TLBO，对
+// MRS/PCIA/EOSA 15/15 三杀）、Ack d=10 holdout 0.0029（vs PCIA 2.73/EOSA
+// 1.22）、Sph d=10 holdout 3.8e-6（几何收缩链兑现指数精度，摆脱⑮地板带
+// ——PCIA 0.03/EOSA 0.013 是 1e-2 级）。
+// 机理（三条）：①**潜伏=预算再分配**（消融证实：禁潜伏后 Ack 3 倍/Gri
+// 17 倍/AckStd 3.9 倍/Sph 5.2 倍劣化——潜伏把停滞粒子的预算份额转移给
+// 活跃粒子，lstall 扫描早潜伏 2 优于 4/8）②**生命周期与收缩互补**——
+// 四通道+几何收缩使探索与指数精度并存，VDO 精度天花板由轮数决定（潜伏
+// 集中→活跃者更多轮→sigma 收缩更深的自洽红利）③tropism/elite_k/tp 扫描
+// 均不敏感——亮点来自潜伏集中+收缩调度，非精英池本身。
+// 默认参数：pop25/tp0.35/dp0.45/ek5/sh0.95/lstall2（扫描：2 优于 4 于 6
+// cell 中 5 个——Sph 25 倍/Ack·AckStd 4 倍/Ras·Ros 微优，仅 Gri d=10 med
+// 略劣且仍在打破区间）/lcap10/preact0.2/rblend0.5。holdout seeds
+// 9001-9005 与调参 seeds 分离。
+
+///|
+test "VDO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Virus Diffusion Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_vdo_config(
+    100, 3, bounds, 0, 7.0, -1.0, 0, 2.0, 0, -3, 0.0, 9.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.tropism_prob == 0.35)
+  assert_true(fallback.diffusion_prob == 0.45)
+  assert_true(fallback.elite_k == 5)
+  assert_true(fallback.shrink == 0.95)
+  assert_true(fallback.latent_stall == 4)
+  assert_true(fallback.latent_cap == 10)
+  assert_true(fallback.p_react == 0.2)
+  assert_true(fallback.react_blend == 0.5)
+  // elite_k 裁剪到种群规模
+  let c2 = @lib.make_vdo_config(
+    100, 3, bounds, 3, 0.35, 0.45, 50, 0.95, 4, 10, 0.2, 0.5,
+  )
+  assert_true(c2.elite_k == 3)
+}
+
+///|
+test "VDO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "VDO: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "VDO: L4 - budget=1 exact init draw, latency cycle with force reactivation" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 潜伏-强制激活闭环：latent_stall=1（一次未改进即潜伏）+ latent_cap=1
+  // （潜伏 1 轮即强制激活）——全体潜伏触发安全阀后预算照常花满，计数
+  // 一致且无死循环（全潜伏安全阀的回归防线）。
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.virus_diffusion_search(
+    @lib.make_vdo_config(
+      200, 3, bounds, 25, 0.35, 0.45, 5, 0.95, 1, 1, 0.2, 0.5,
+    ),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // 潜伏但慢激活：latent_cap=10 时预算仍精确花满（潜伏跳过绘制是合法
+  // 路径，不产生预算泄漏）
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.virus_diffusion_search(
+    @lib.make_vdo_config(
+      300, 3, bounds, 25, 0.35, 0.45, 5, 0.95, 1, 10, 0.05, 0.5,
+    ),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val <= 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "VDO: L5 advantage cells - Ack/Gri break + AckStd wide (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 win 5/5+5/5+5/5 vs PCIA、
+  // 4/5+5/5 vs MRS
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let ackstd = @lib.make_bounds(-32.768, 32.768)
+  // Ack d=10 B=2000：VDO med 0.0029 vs PCIA 2.73 / EOSA 1.22
+  let mut ack_pcia = 0
+  let mut ack_eosa = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let p = @lib.path_construction_imitation_search(
+      @lib.make_pcia_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let e = @lib.ebola_optimization_search(
+      @lib.make_eosa_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < p.best_value {
+      ack_pcia = ack_pcia + 1
+    }
+    if v.best_value < e.best_value {
+      ack_eosa = ack_eosa + 1
+    }
+  }
+  assert_true(ack_pcia >= 4)
+  assert_true(ack_eosa >= 4)
+  // Gri d=10 B=2000：VDO holdout med 9.07e-7 打破聚集（vs MRS 聚集 0.041）
+  let mut gri_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < m.best_value {
+      gri_mrs = gri_mrs + 1
+    }
+  }
+  assert_true(gri_mrs >= 3)
+  // AckStd d=10 B=2000：VDO med 0.0175 vs MRS 19.38 / PCIA 3.26（大域第四）
+  let mut astd_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < m.best_value {
+      astd_mrs = astd_mrs + 1
+    }
+  }
+  assert_true(astd_mrs >= 4)
+}
+
+///|
+test "VDO: L6 counter-examples - width family keeps Sphere/Ack/Ras lead" {
+  // holdout seeds 9001-9005：Sph/Ack/Ras 配对 0/5 vs MRS、Ras vs DDS 主矩
+  // 阵 10/10——几何收缩深度由轮数决定（80 轮 0.95^80≈0.018），width 族
+  // 逐评估深度收缩的王座不被潜伏集中撼动（反例是适用边界，不是待修复
+  // bug）。
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut sph_mrs = 0
+  let mut ack_mrs = 0
+  let mut ras_mrs = 0
+  let mut ras_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v_sph = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let m_sph = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if m_sph.best_value < v_sph.best_value {
+      sph_mrs = sph_mrs + 1
+    }
+    let v_ack = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let m_ack = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if m_ack.best_value < v_ack.best_value {
+      ack_mrs = ack_mrs + 1
+    }
+    let v_ras = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let m_ras = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if m_ras.best_value < v_ras.best_value {
+      ras_mrs = ras_mrs + 1
+    }
+    let d_ras = @lib.dds(
+      @lib.make_dds_config(2000, 10, b5, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d_ras.best_value < v_ras.best_value {
+      ras_dds = ras_dds + 1
+    }
+  }
+  assert_true(sph_mrs >= 4)
+  assert_true(ack_mrs >= 4)
+  assert_true(ras_mrs >= 4)
+  assert_true(ras_dds >= 4)
+}
+
+///|
+test "VDO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.virus_diffusion_search(
+    @lib.make_vdo_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

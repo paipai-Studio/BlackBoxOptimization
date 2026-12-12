@@ -16202,3 +16202,385 @@ pub fn metabolic_multi_agent_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Virus Diffusion Optimizer (VDO: tropism x replication x diffusion x
+// latency reactivation) =====
+//
+// VDO is adapted from the arxiv abstract "A Novel Virus Diffusion
+// Optimization (VDO) Algorithm for Global Optimization" (2510.24083):
+// herpes-type viral life-cycle dynamics drive a four-strategy swarm. The
+// abstract names the four strategies without formulas, so this is a
+// mechanism-level adaptation with five registered deviations:
+//   1. VIRAL TROPISM EXPLORATION -> each active draw may pull toward a
+//      RANDOM MEMBER of an elite pool (the top-k virions; the AHO random-
+//      prey precedent, but restricted to an elite reservoir) plus an
+//      infection noise at a fraction of the current sigma.
+//   2. VIRAL REPLICATION STEP REGULATION -> the replication channel copies
+//      a random elite and perturbs it with a fraction of sigma; the sigma
+//      itself is geometrically shrunk per round (the replication-step
+//      regulation becomes a width-shrink schedule, the LJ precedent; the
+//      floor is far below the reachable minimum per the WCG lesson).
+//   3. VIRION DIFFUSION PROPAGATION -> isotropic Brownian-style diffusion
+//      at the full current sigma (the exploration channel).
+//   4. LATENCY REACTIVATION -> a virion that stalls latent_stall draws in
+//      a row goes LATENT: it keeps its position and fitness and stops
+//      consuming budget (draws are skipped) until it reactivates, either
+//      with per-round probability p_react or by force after latent_cap
+//      rounds. Reactivation is a burst: the draw blends its own position
+//      with the incumbent best and perturbs at half sigma. This is the
+//      registry's FIRST latency mechanism - a search-pause channel that
+//      concentrates the communal budget on active virions while retaining
+//      the latent position (the EOSA death respawn resets position and
+//      re-evaluates; latency preserves both).
+//   5. A population-wide safety valve: if every virion is latent at the
+//      start of a round, all are force-reactivated so each round spends
+//      at least one evaluation (no zero-evaluation livelock).
+//
+// Why this candidate (Phase 0 literature re-survey; the candidate pipeline
+// was empty after MMAO consumed the last stored candidate): the registry's
+// virus metaphors are CHIO (coronavirus herd immunity - migration based)
+// and EOSA (SIRD state machine - death respawn); VDO's latency/reactivation
+// life-cycle is mechanically different from both, and tropism (elite-pool
+// multi-target attraction) differs from AHO's whole-population random prey.
+// Closest registry mechanisms and the essential differences:
+//   - EOSA (SIRD state machine): persistent per-particle state, but death
+//     RESETS the position and costs a fresh evaluation; latency KEEPS the
+//     position and costs nothing while dormant;
+//   - AHO (random prey attraction): tropism also pulls toward a random
+//     target, but the pool is the elite top-k, not the whole swarm;
+//   - LJ/MRS width shrink: the replication-step regulation is the same
+//     geometric schedule, applied to sigma shared by all three channels.
+// The budget-concentration hypothesis (dormant virions hand their budget
+// share to active ones) is Phase 3's primary probe target; the registered
+// risks are elite-attraction diversity collapse (the PCIA leader-collapse
+// family) and dense-multimodal latency trapping.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per virion, per-draw guard.
+//   E2: per-round channel draw (tropism / diffusion / replication) and
+//       reactivation burst, each guarded; latent virions skip E2 entirely,
+//       so rounds may evaluate fewer than pop targets.
+
+///|
+pub struct VdoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of virions in the swarm.
+  population_size : Int32
+  /// Probability of the tropism channel per active draw.
+  tropism_prob : Double
+  /// Probability of the diffusion channel per active draw.
+  diffusion_prob : Double
+  /// Elite reservoir size for tropism targets and replication donors.
+  elite_k : Int32
+  /// Geometric per-round shrink of the diffusion/replication step sigma.
+  shrink : Double
+  /// Consecutive stalled draws before a virion goes latent.
+  latent_stall : Int32
+  /// Maximum rounds a virion may stay latent before forced reactivation.
+  latent_cap : Int32
+  /// Per-round reactivation probability for latent virions.
+  p_react : Double
+  /// Reactivation burst: blend factor from own position to the best.
+  react_blend : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, tropism_prob outside [0, 0.9] -> 0.35,
+/// diffusion_prob outside [0, 0.9] -> 0.45 (and if the two together exceed
+/// 0.9 both reset so the replication channel keeps >= 0.1), elite_k
+/// clamped into [1, population_size] (default 5), shrink outside (0, 1) ->
+/// 0.95, latent_stall <= 0 -> 4, latent_cap <= 0 -> 10, p_react outside
+/// (0, 1] -> 0.2, react_blend outside [0, 1] -> 0.5.
+pub fn make_vdo_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  tropism_prob : Double,
+  diffusion_prob : Double,
+  elite_k : Int32,
+  shrink : Double,
+  latent_stall : Int32,
+  latent_cap : Int32,
+  p_react : Double,
+  react_blend : Double,
+) -> VdoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let mut tp = if tropism_prob >= 0.0 && tropism_prob <= 0.9 {
+    tropism_prob
+  } else {
+    0.35
+  }
+  let mut dp = if diffusion_prob >= 0.0 && diffusion_prob <= 0.9 {
+    diffusion_prob
+  } else {
+    0.45
+  }
+  if tp + dp > 0.9 {
+    tp = 0.35
+    dp = 0.45
+  }
+  let mut ek = if elite_k <= 0 { 5 } else { elite_k }
+  if ek > safe_pop {
+    ek = safe_pop
+  }
+  let safe_shrink = if shrink > 0.0 && shrink < 1.0 { shrink } else { 0.95 }
+  let safe_stall = if latent_stall > 0 { latent_stall } else { 4 }
+  let safe_cap = if latent_cap > 0 { latent_cap } else { 10 }
+  let safe_react = if p_react > 0.0 && p_react <= 1.0 { p_react } else { 0.2 }
+  let safe_blend = if react_blend >= 0.0 && react_blend <= 1.0 {
+    react_blend
+  } else {
+    0.5
+  }
+  VdoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    tropism_prob: tp,
+    diffusion_prob: dp,
+    elite_k: ek,
+    shrink: safe_shrink,
+    latent_stall: safe_stall,
+    latent_cap: safe_cap,
+    p_react: safe_react,
+    react_blend: safe_blend,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), tropism 0.35 / diffusion 0.45 /
+/// replication 0.20, elite pool 5, shrink 0.95 per round, latency after 2
+/// stalled draws (probed: 2 beats 4 on 5 of 6 cross-check cells - Sph 25x,
+/// Ack/AckStd 4x, Ras/Ros marginal; only Gri d=10 median slightly worse and
+/// still inside the break zone), forced reactivation after 10 latent
+/// rounds, reactivation probability 0.2, burst blend 0.5.
+pub fn make_vdo_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> VdoConfig {
+  make_vdo_config(
+    max_evaluations, dimension, bounds, 25, 0.35, 0.45, 5, 0.95, 2, 10, 0.2, 0.5,
+  )
+}
+
+///|
+/// Virus Diffusion Optimizer search: a four-strategy viral swarm. Active
+/// virions draw through tropism (elite-pool pull + infection noise),
+/// diffusion (isotropic sigma step) or replication (elite copy + small
+/// perturbation) channels; stalled virions go latent and stop consuming
+/// budget until reactivated (probability p_react per round, forced after
+/// latent_cap rounds; reactivation draws burst toward the best). Purely
+/// greedy acceptance; the incumbent best spans all channels.
+pub fn virus_diffusion_search(
+  config : VdoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let tropism_prob = config.tropism_prob
+  let diffusion_prob = config.diffusion_prob
+  let elite_k = config.elite_k
+  let shrink = config.shrink
+  let latent_stall = config.latent_stall
+  let latent_cap = config.latent_cap
+  let p_react = config.p_react
+  let react_blend = config.react_blend
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- E1: initialization, per-virion guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let stall : Array[Int32] = []
+  let latent_rounds : Array[Int32] = []
+  let is_latent : Array[Bool] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    stall.push(0)
+    latent_rounds.push(0)
+    is_latent.push(false)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // Diffusion/replication step: geometrically shrunk per round (the
+  // replication-step regulation adaptation). Floor far below the reachable
+  // minimum (the WCG protective-clamp lesson).
+  let mut sigma = full_width * 0.3
+
+  // ---- Main loop ----
+  while evaluations < max_evals {
+    // Safety valve: if every virion is latent, force-reactivate all so the
+    // round spends at least one evaluation (no zero-evaluation livelock).
+    let mut active = 0
+    for j in 0..<n_pop {
+      if !is_latent[j] {
+        active = active + 1
+      }
+    }
+    if active == 0 {
+      for j in 0..<n_pop {
+        is_latent[j] = false
+        latent_rounds[j] = 0
+        stall[j] = 0
+      }
+    }
+
+    // Elite reservoir for this round: indices of the top elite_k fitness.
+    // O(pop * elite_k) selection, no archive growth.
+    let elite_idx : Array[Int32] = []
+    let elite_taken : Array[Bool] = Array::make(n_pop.to_int(), false)
+    for _k in 0..<elite_k {
+      let mut pick = -1
+      for j in 0..<n_pop {
+        if elite_taken[j.to_int()] {
+          continue
+        }
+        if pick < 0 || pop_v[j] < pop_v[pick] {
+          pick = j
+        }
+      }
+      if pick >= 0 {
+        elite_idx.push(pick)
+        elite_taken[pick.to_int()] = true
+      }
+    }
+
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      if is_latent[j] {
+        // Latent: no draw, no evaluation. Reactivate by probability or
+        // by force after latent_cap rounds.
+        latent_rounds[j] = latent_rounds[j] + 1
+        if latent_rounds[j] >= latent_cap || RNG::next(rng) < p_react {
+          is_latent[j] = false
+          latent_rounds[j] = 0
+          stall[j] = 0
+          // Reactivation burst: blend own position with the incumbent
+          // best and perturb at half sigma.
+          let candidate : Array[Double] = []
+          for d in 0..<dim {
+            let u = RNG::next(rng) * 2.0 - 1.0
+            let base = react_blend * best[d] + (1.0 - react_blend) * pop_x[j][d]
+            candidate.push(bounds.clamp(base + u * sigma * 0.5))
+          }
+          if evaluations + 1 > max_evals {
+            break
+          }
+          let v = evaluate(f, candidate)
+          evaluations = evaluations + 1
+          if v < pop_v[j] {
+            pop_x[j] = candidate
+            pop_v[j] = v
+          }
+          if v < best_value {
+            best_value = v
+            best = candidate
+          }
+        }
+        continue
+      }
+      // ---- Active: tropism / diffusion / replication channels ----
+      let r = RNG::next(rng)
+      let candidate : Array[Double] = []
+      if r < tropism_prob && elite_idx.length() > 0 {
+        // TROPISM: pull toward a random elite-pool member (multi-target
+        // attraction restricted to the elite reservoir) + infection noise.
+        let mut mi = (RNG::next(rng) * elite_idx.length().to_double()).to_int()
+        if mi >= elite_idx.length() {
+          mi = elite_idx.length() - 1
+        }
+        let m = elite_idx[mi]
+        let upull = RNG::next(rng)
+        for d in 0..<dim {
+          let un = RNG::next(rng) * 2.0 - 1.0
+          let moved = pop_x[j][d] +
+            upull * (pop_x[m][d] - pop_x[j][d]) +
+            un * sigma * 0.3
+          candidate.push(bounds.clamp(moved))
+        }
+      } else if r < tropism_prob + diffusion_prob || elite_idx.length() == 0 {
+        // DIFFUSION: isotropic propagation at the full current sigma.
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[j][d] + u * sigma))
+        }
+      } else {
+        // REPLICATION: copy a random elite and perturb a fraction of
+        // sigma (the replication-step channel).
+        let mut mi = (RNG::next(rng) * elite_idx.length().to_double()).to_int()
+        if mi >= elite_idx.length() {
+          mi = elite_idx.length() - 1
+        }
+        let m = elite_idx[mi]
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[m][d] + u * sigma * 0.3))
+        }
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        stall[j] = 0
+      } else {
+        stall[j] = stall[j] + 1
+        if stall[j] >= latent_stall {
+          // Go latent: keep position and fitness, stop drawing.
+          is_latent[j] = true
+          latent_rounds[j] = 0
+        }
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // Geometric sigma shrink per ROUND.
+    sigma = sigma * shrink
+    if sigma < width_floor {
+      sigma = width_floor
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
