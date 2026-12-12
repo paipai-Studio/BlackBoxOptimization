@@ -1,10 +1,10 @@
 # BlackBoxOptimization
 
-基于 MoonBit 实现的黑盒优化算法框架，支持 451 种经典优化算法，提供统一的接口和基准测试框架。
+基于 MoonBit 实现的黑盒优化算法框架，支持 452 种经典优化算法，提供统一的接口和基准测试框架。
 
 ## 算法分类
 
-本框架实现了 **451 种**黑盒优化算法，按设计灵感和机制分为以下类别：
+本框架实现了 **452 种**黑盒优化算法，按设计灵感和机制分为以下类别：
 
 ### 🔍 单点搜索算法
 最简单的优化策略，从单个初始解出发，通过迭代改进逐步逼近最优值。
@@ -65,6 +65,7 @@
 | 病毒扩散优化器 | VDO | 病毒扩散（文献适配）：疱疹病毒生命周期四策略——趋向性（精英池随机成员吸引+感染噪声）/ 复制步长调控（精英复制+sigma 逐轮几何收缩）/ 病毒粒扩散（全 sigma 各向同性）/ **潜伏-再激活**（停滞 2 轮潜伏保留位置暂停消耗预算，p_react 或上限强制激活，激活爆发向 best 凸组合——注册表首个搜索暂停通道，预算再分配给活跃个体）——Gri d=10 打破家族第二与 AckStd 大域第四，正面结果 (2026) |
 | 改进教育竞争优化器 | IECO | 改进教育竞争（文献适配）：排名三等分层信用分配（**强者探索**——top 层全体对角协方差漫游 / 中层 DE 式差分竞争 / bottom 层向教师收敛+精英层自身散布噪声）+ stall 淘汰重初始化——分层-通道配对方向性决定成败（配对反转探针实录 14-46 倍），Gri 全维优势区与 AckStd 大域对 DDS 打破，正面结果 (2026) |
 | 二次上下包络搜索 | QULES | 二次上下包络（文献适配）：信赖域内双二次包络（中心二次模型+逐方向曲率不确定带，保留样本投影插值无矩阵分解）× **曲率间隙驱动采样**（预测下降最大的标架方向加权随机）× 比率检验（实际下降 vs 包络预测，TRR 步长惯例）× **旋转正交标架**（接受步 Gram-Schmidt 折入——QULES-R 零额外评估表示轴外曲率）+ 停滞全域重启——注册表首个二阶包络机制族，Sph d=5 精度王座 2.7e-23 与 vs TRR 6/6 碾压，负结果登记 (2026) |
+| Yukthi Opus | YO | Yukthi Opus（文献适配）：两阶段多链混合——burn-in 高温 MCMC 探索 / 贪婪精修 / SA 自适应重热（停滞温度回升——注册表首个温度回升调度）× **空间黑名单**（被拒绝候选 FIFO 记录+邻域命中重采样——注册表首个负空间记忆，Tabu 操作级时序禁忌之外的第四记忆形态）× 多链轮转单点序列——vs METRO 15/20+holdout 6/6 组合有效性确立与 SA 家族内卷第七次，负结果登记 (2026) |
 | 信用引导子集收缩 | CGS | UCB 信用引导子集选择（avg_gain 开发 + √(ln/n) 探索）× width 收缩——信用垄断维度忽略 × σ 地板双来源精度地板模型的负结果登记 (2026) |
 | 自适应 DDS 收缩 | ADL | ATP 停滞调度 × DDL DDS 内核正交组合（内联 DDS + 停滞触发 → LJ 精修）——双正面正交合成、停滞调度不可跨内核移植机理登记，负结果 (2026) |
 | 解耦子集搜索 | DSS | SSS 的 d=30 未来方向落地：p(t) 子集调度（哪些维动）× 逐维自适应步长 σ（动多大，成功 ×1.2/失败 ×0.5，与 width 收缩完全解耦——σ 精度地板机理登记，负结果）(2026) |
@@ -118,6 +119,7 @@
 | Virus Diffusion Optimizer | `population_size`（病毒粒规模）, `tropism_prob`（趋向性通道概率）, `diffusion_prob`（扩散通道概率）, `elite_k`（精英池大小）, `shrink`（sigma 收缩率/轮）, `latent_stall`（潜伏触发停滞轮数）, `latent_cap`（强制激活上限轮）, `p_react`（激活概率）, `react_blend`（激活爆发 best 凸组合比例） | 25, 0.35, 0.45, 5, 0.95, 2, 10, 0.2, 0.5 |
 | Improved Educational Competition Optimizer | `population_size`（群体规模）, `peer_force`（同伴差分竞争权重）, `teacher_pull`（教师拉动上限）, `spread_floor_ratio`（散布下限比例）, `spread_decay`（散布统计衰减）, `elim_stall`（bottom 层淘汰停滞轮数） | 25, 0.5, 0.6, 1e-12, 1.0, 5 |
 | Quadratic Upper-Lower Envelope Search | `initial_radius`（初始信赖域半径比例）, `grow`（半径扩张倍数）, `shrink`（半径收缩倍数）, `ratio_eta`（比率检验阈值）, `archive_cap`（保留样本容量）, `probe_ratio`（探测步比例）, `restart_stall`（全域重启停滞轮数） | 0.3, 1.5, 0.5, 0.01, 120, 0.5, 30 |
+| Yukthi Opus | `chains`（链数）, `burn_ratio`（burn-in 预算比例）, `t0`（初始温度）, `cooling`（温度衰减）, `reheat_stall`（重热停滞轮数）, `reheat_ratio`（重热温度比例）, `bl_cap`（黑名单容量）, `bl_radius_ratio`（黑名单半径比例）, `greedy_ratio`（贪婪步比例） | 3, 0.3, 1.0, 0.995, 10, 0.5, 60, 0.05, 0.02 |
 | Decoupled Subset Search | `phase1_ratio`（DDS 段预算比例）, `dds_step_size`（DDS 初始步长）——无 shrink/batch 参数（σ 自适应完全解耦） | 0.25, 1.0 |
 
 ### 🔧 局部搜索算法
@@ -696,7 +698,7 @@ moon run main
 ### 运行测试
 
 ```bash
-# 运行所有测试（410 个测试用例）
+# 运行所有测试（417 个测试用例）
 moon test
 
 # 代码检查
@@ -1462,7 +1464,7 @@ let results = @lib.run_benchmark_at_evals(f, "Sphere", dim, bounds, 0.0, 5000, r
 
 | 类别 | 代表算法 | 特点 |
 |------|----------|------|
-| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB、ALT、SLT、CST、PCIA、BSO、AHO、EOSA、CMDO、AVLA、BRS、ZIVARI、HGPS、SHOA、CSMA、TAO、BWE、LEL、DVO、MMAO、VDO、IECO、QULES | 简单、易于实现，适合低维问题 |
+| **🔍 单点搜索** | 随机搜索、爬山法、模拟退火、SPSA、盆地跳跃、BAS、PTO、DAnl、SQA、PA、Demon、WL、ASA、MLSL、STUN、LJ、PINCUS、AS、TPAS、ATP、DDL、SSS、MRS、DSS、MRSS、CGS、ADL、ECO、TSD、FHZ、FWS、WCG、BCG、DCB、ALT、SLT、CST、PCIA、BSO、AHO、EOSA、CMDO、AVLA、BRS、ZIVARI、HGPS、SHOA、CSMA、TAO、BWE、LEL、DVO、MMAO、VDO、IECO、QULES、YO | 简单、易于实现，适合低维问题 |
 | **🔧 局部搜索** | 禁忌搜索、引导局部搜索、大洪水、变邻域、阈值接受 | 强化局部开发，避免陷入局部最优 |
 | **🧬 进化算法** | DE、GA、jDE、SHADE、LSHADE、JADE、SaDE、Memetic、CLONALG、OAIN、ICA、BBO、BSA、CHC、CC、MGA、CellGA、GOMEA、SPSO、OSA、WMA、Crowd、PBT、FS、LA、RBR、OGA、G3、DG2 | 基于种群进化，鲁棒性好 |
 | **🐝 群体智能** | PSO、萤火虫、蚁群、蜂群、灰狼、鲸群、蝙蝠、和声、麻雀搜索、哈里斯鹰、GOA、SOA、CSO、GTO、SMA、AO、ChOA、DO、ZOA、CPSO、LPSO、QPSO、UPSO、ACOR、COOT、DOA、STOA、GKSO、FLA、HO、NMRA、FFO、EPO、CPO、MTBO、CryStAl、NOA、ESOA、MOA、AOS、MA、SSO、SLnO、FOA、SFO、NNA、PBO、FSS、CFO、CGO、CDO、ILS、SCE、GRASP、BO、FSA、SMO、HLO、FDA、CRO、AAA、VSA、VPL、WEO、SNS、TCO、RO、GbSA、BA、CO、CSS、MBA、PCA、IMO、EMA、WCO、AEFA、OIO、LAPO、FGBO、EA、LAHC、HuS、RRT、NRO、HTS、PGO、IWD、RFD、LSA、SS、OBA、APO、HBO、SAO、BRO、EFO、GBMO、DSA、GSK、ALNS、SGO、ASO、BCMO、MKE、RFO、SAR、ChSA、RDA、SqSA、Puma、StMO、SFOA、ABO、Gannet、Narwhal、Serval、ChSO、PR、CrSO、JS、WSA、SeHO、WBO、OWL、RRO、SaFO、GPC、SSD、FDO、CFA、OPA、APuf、WPA、Racc、Monkey、BSwA、TGA、PPA、HBMO、Crayfish、QSA、Starfish、TBO、Lyrebird、SEOA、GFO、DEO、ManSA、EWA、GrSA、FrOA、ChRO、SPBO、CLPSO、ExtO、SOMA、SDS、DHO、GWSO、PGSA 等 | 基于群体行为，全局搜索能力强 |

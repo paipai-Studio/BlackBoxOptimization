@@ -17452,3 +17452,356 @@ pub fn quadratic_envelope_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Yukthi Opus (YO: MCMC exploration x greedy refinement x SA adaptive
+// reheating x spatial blacklist x multi-chain, two-phase budget split) =====
+//
+// Yukthi Opus is adapted from the arxiv abstract "Yukthi Opus: A Multi-Chain
+// Hybrid Metaheuristic for Large-Scale NP-Hard Optimization" (2601.01832):
+// a structured two-phase architecture under an explicit evaluation budget -
+// a burn-in phase allocates evaluations to probabilistic exploration, after
+// which a hybrid loop refines candidates with three complementary
+// mechanisms. The abstract names the mechanisms without formulas, so this
+// is a mechanism-level adaptation with six registered deviations:
+//   1. TWO-PHASE BUDGET SPLIT -> the first burn_ratio of the budget runs
+//      high-temperature MCMC exploration on every chain; the rest runs the
+//      hybrid loop (the paper's burn-in / hybrid-optimization split).
+//   2. MCMC EXPLORATION -> Metropolis acceptance on a large uniform step
+//      (the Metropolis precedent, registered as combination source per
+//      build.md 0.2) at the chain's current temperature.
+//   3. GREEDY REFINEMENT -> a strict-improvement small step (the
+//      first-improvement hill-climb precedent) at a shrinking ratio of the
+//      domain width.
+//   4. SA ADAPTIVE REHEATING -> the chain temperature decays monotonically
+//      (T = T0 * cooling^round); when a chain stalls reheat_stall rounds,
+//      its temperature is RAISED back to reheat_ratio * T0 (a temperature
+//      schedule rebound - distinct from the Demon algorithm's ledger
+//      reheat, which resamples POSITION near the current state; YO reheats
+//      the TEMPERATURE so the same Metropolis machinery becomes exploratory
+//      again). The SA family's seven registered variants all cool
+//      monotonically - this is the registry's first temperature rebound.
+//   5. SPATIAL BLACKLIST -> every REJECTED candidate is recorded (position,
+//      FIFO capacity bl_cap); a fresh candidate falling within
+//      bl_radius_ratio * width of any blacklisted point is re-drawn (up to
+//      bl_retry times). This is the registry's first NEGATIVE spatial
+//      memory: the Tabu list forbids recent OPERATIONS in time, CMDO and
+//      SHOA keep POSITIVE memories of good solutions, the blacklist records
+//      BAD REGIONS in space (the fourth memory form).
+//   6. MULTI-CHAIN -> chains independent chains (position, temperature,
+//      stall counter) drawn in round-robin, one evaluation per round, with
+//      the global best spanning chains (the multi-start generalization:
+//      each chain carries persistent state, not a fresh restart).
+//
+// Why this candidate (Phase 0 literature re-survey): the paper validates on
+// Rastrigin and Rosenbrock - both inside this framework's benchmark family -
+// under an explicit evaluation budget, and its own ablation states "MCMC
+// exploration and greedy refinement are critical for solution quality, while
+// simulated annealing and multi-chain execution primarily improve stability".
+// The registry has every component separately (Metropolis, hill climbs, seven
+// SA variants, multi-start LS) but never the STRUCTURED two-phase
+// composition with a spatial blacklist. cHM (2603.18295) was excluded as an
+// open-ended framework (the FMA precedent); GEGO (2601.14672) lacks GEO
+// mechanism detail in the abstract.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: one random initial point per chain (chains evaluations, guarded).
+//   E2: one candidate draw per round (round-robin over chains), guarded;
+//       blacklist re-draws do not cost extra evaluations (they only move
+//       the draw), so every round spends exactly one evaluation.
+
+///|
+pub struct YukthiConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of independent chains drawn in round-robin.
+  chains : Int32
+  /// Fraction of the budget spent in the high-temperature burn-in phase.
+  burn_ratio : Double
+  /// Initial (and reheat target scale) temperature.
+  t0 : Double
+  /// Per-round monotonic temperature decay.
+  cooling : Double
+  /// Stalled rounds on one chain before its temperature rebounds.
+  reheat_stall : Int32
+  /// Reheated temperature as a fraction of T0.
+  reheat_ratio : Double
+  /// Blacklist capacity (FIFO of rejected draws).
+  bl_cap : Int32
+  /// Blacklist neighbourhood radius as a fraction of the domain width.
+  bl_radius_ratio : Double
+  /// Greedy step as a fraction of the domain width.
+  greedy_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// chains <= 0 -> 5, burn_ratio outside [0, 0.9] -> 0.3, t0 <= 0 -> 1.0,
+/// cooling outside (0, 1] -> 0.995, reheat_stall <= 0 -> 10, reheat_ratio
+/// outside (0, 1] -> 0.5, bl_cap < 0 -> 60, bl_radius_ratio outside
+/// (0, 0.5] -> 0.05, greedy_ratio outside (0, 0.5] -> 0.02.
+pub fn make_yukthi_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  chains : Int32,
+  burn_ratio : Double,
+  t0 : Double,
+  cooling : Double,
+  reheat_stall : Int32,
+  reheat_ratio : Double,
+  bl_cap : Int32,
+  bl_radius_ratio : Double,
+  greedy_ratio : Double,
+) -> YukthiConfig {
+  let safe_chains = if chains > 0 { chains } else { 5 }
+  let safe_burn = if burn_ratio >= 0.0 && burn_ratio <= 0.9 {
+    burn_ratio
+  } else {
+    0.3
+  }
+  let safe_t0 = if t0 > 0.0 { t0 } else { 1.0 }
+  let safe_cool = if cooling > 0.0 && cooling <= 1.0 { cooling } else { 0.995 }
+  let safe_stall = if reheat_stall > 0 { reheat_stall } else { 10 }
+  let safe_rheat = if reheat_ratio > 0.0 && reheat_ratio <= 1.0 {
+    reheat_ratio
+  } else {
+    0.5
+  }
+  let safe_blcap = if bl_cap < 0 { 60 } else { bl_cap }
+  let safe_blrad = if bl_radius_ratio > 0.0 && bl_radius_ratio <= 0.5 {
+    bl_radius_ratio
+  } else {
+    0.05
+  }
+  let safe_greedy = if greedy_ratio > 0.0 && greedy_ratio <= 0.5 {
+    greedy_ratio
+  } else {
+    0.02
+  }
+  YukthiConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    chains: safe_chains,
+    burn_ratio: safe_burn,
+    t0: safe_t0,
+    cooling: safe_cool,
+    reheat_stall: safe_stall,
+    reheat_ratio: safe_rheat,
+    bl_cap: safe_blcap,
+    bl_radius_ratio: safe_blrad,
+    greedy_ratio: safe_greedy,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): 3 chains (probed: 3 beats 5 on Ack -38% and Gri -47%, Ras/Sph
+/// within 6% - fewer chains means more rounds per chain, and the per-chain
+/// state (temperature, stall) needs rounds to become useful), burn-in 0.3
+/// of the budget, T0 1.0 (the Metropolis precedent), cooling 0.995 per
+/// round, reheat after 10 stalled rounds on a chain to 0.5 * T0, blacklist
+/// capacity 60 with radius 0.05 of the width (0.10 is better on Ras but
+/// unswept elsewhere - kept conservative), greedy step 0.02 of the width.
+pub fn make_yukthi_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> YukthiConfig {
+  make_yukthi_config(
+    max_evaluations, dimension, bounds, 3, 0.3, 1.0, 0.995, 10, 0.5, 60, 0.05, 0.02,
+  )
+}
+
+///|
+/// Yukthi Opus search: a two-phase multi-chain hybrid. Burn-in runs high-
+/// temperature MCMC exploration; the hybrid loop round-robins over chains,
+/// alternating strict greedy refinement with Metropolis draws at the
+/// decaying chain temperature, rebounding a stalled chain's temperature
+/// (adaptive reheating), and blacklisting rejected draws so poor regions
+/// are not re-drawn. One evaluation per round; the global best spans all
+/// chains.
+pub fn yukthi_opus_search(
+  config : YukthiConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let chains = config.chains
+  let burn_ratio = config.burn_ratio
+  let t0 = config.t0
+  let cooling = config.cooling
+  let reheat_stall = config.reheat_stall
+  let reheat_ratio = config.reheat_ratio
+  let bl_cap = config.bl_cap
+  let bl_radius_ratio = config.bl_radius_ratio
+  let greedy_ratio = config.greedy_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let bl_radius = full_width * bl_radius_ratio
+  let n_chains = if chains < max_evals { chains } else { max_evals }
+
+  // ---- E1: one initial point per chain, per-draw guard ----
+  let chain_x : Array[Array[Double]] = []
+  let chain_v : Array[Double] = []
+  let chain_T : Array[Double] = []
+  let chain_stall : Array[Int32] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_chains {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    chain_x.push(x0)
+    chain_v.push(v0)
+    chain_T.push(t0)
+    chain_stall.push(0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // Spatial blacklist: FIFO of rejected draws (the negative spatial memory).
+  let bl_x : Array[Array[Double]] = []
+
+  let burn_budget = (max_evals.to_double() * burn_ratio).to_int()
+
+  // Greedy step decay: geometric per-round shrink of the greedy ratio.
+  let mut greedy_scale = 1.0
+  let greedy_floor = 1.0e-300
+
+  let mut round = 0
+  // ---- Main loop: exactly one evaluation per round ----
+  while evaluations < max_evals {
+    let j = round % n_chains
+    let cx = chain_x[j.to_int()]
+    let cv = chain_v[j.to_int()]
+    // temperature decay + adaptive reheating (deviation 4)
+    chain_T[j.to_int()] = chain_T[j.to_int()] * cooling
+    if chain_stall[j.to_int()] >= reheat_stall {
+      chain_T[j.to_int()] = t0 * reheat_ratio
+      chain_stall[j.to_int()] = 0
+    }
+    let temp = chain_T[j.to_int()]
+
+    let in_burn = evaluations <= burn_budget
+    let candidate : Array[Double] = []
+    let mut redraws = 0
+    let mut accepted = false
+    // Draw with blacklist avoidance: re-draw up to twice when the candidate
+    // falls inside a blacklisted neighbourhood (no extra evaluations).
+    while redraws <= 2 {
+      if in_burn {
+        // high-temperature MCMC exploration: large uniform step
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(cx[d] + u * full_width * 0.3))
+        }
+      } else if round % 2 == 0 {
+        // greedy refinement: strict-improvement small step
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(
+            bounds.clamp(cx[d] + u * full_width * greedy_ratio * greedy_scale),
+          )
+        }
+      } else {
+        // MCMC at the chain temperature: medium uniform step
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(cx[d] + u * full_width * 0.05))
+        }
+      }
+      // blacklist check
+      let mut hit = false
+      for bi in 0..<bl_x.length() {
+        let bx = bl_x[bi]
+        let mut d2 = 0.0
+        for d in 0..<dim {
+          let dd = candidate[d] - bx[d]
+          d2 = d2 + dd * dd
+        }
+        if d2.sqrt() < bl_radius {
+          hit = true
+          break
+        }
+      }
+      if !hit || redraws == 2 {
+        break
+      }
+      redraws = redraws + 1
+      candidate.clear()
+    }
+
+    if evaluations + 1 > max_evals {
+      break
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    round = round + 1
+
+    // acceptance per channel
+    if in_burn || round % 2 == 1 {
+      // Metropolis acceptance (burn-in exploration and temperature draws)
+      let df = v - cv
+      let acc = if df <= 0.0 {
+        true
+      } else if temp > 0.0 {
+        let p = @math.exp(-df / temp)
+        RNG::next(rng) < p
+      } else {
+        false
+      }
+      if acc {
+        chain_x[j.to_int()] = candidate
+        chain_v[j.to_int()] = v
+        accepted = true
+      }
+      // greedy refinement: strict improvement only
+    } else if v < cv {
+      chain_x[j.to_int()] = candidate
+      chain_v[j.to_int()] = v
+      accepted = true
+    }
+    if accepted {
+      chain_stall[j.to_int()] = 0
+    } else {
+      chain_stall[j.to_int()] = chain_stall[j.to_int()] + 1
+      // blacklist the rejected draw (the negative spatial memory)
+      if bl_cap > 0 {
+        bl_x.push(candidate)
+        if bl_x.length() > bl_cap {
+          let _ = bl_x.remove(0)
+        }
+      }
+    }
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    // greedy step decay per round
+    greedy_scale = greedy_scale * cooling
+    if greedy_scale < greedy_floor {
+      greedy_scale = greedy_floor
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

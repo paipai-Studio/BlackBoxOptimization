@@ -3035,6 +3035,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       quadratic_envelope_search(make_qules_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Yukthi Opus",
+    run: (e, d, b, r, f) => {
+      yukthi_opus_search(make_yukthi_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

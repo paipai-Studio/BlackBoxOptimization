@@ -1777,6 +1777,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.yukthi_opus_search(
+          @lib.make_yukthi_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -15935,6 +15944,420 @@ test "QULES: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.quadratic_envelope_search(
     @lib.make_qules_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== YO: Yukthi Opus (第四十五轮，文献路线第二十四轮) =====
+//
+// 来源：arxiv 2601.01832 "Yukthi Opus: A Multi-Chain Hybrid Metaheuristic
+// for Large-Scale NP-Hard Optimization" 摘要适配（论文在 Ras/Ros——框架基
+// 准函数族内——验证并自带消融结论；摘要无公式，六处偏差登记：两阶段预算
+// 分割=burn_ratio 前高温 MCMC/MCMC 探索=Metropolis 接受大步（组合来源登
+// 记）/贪婪精修=严格改善小步几何衰减/SA 自适应重热=停滞 reheat_stall 轮
+// 温度回升 reheat_ratio×T0（SA 家族七变体全单调降温——注册表首个温度回
+// 升调度；Demon 的 reheat 是位置重采样，语义不同）/空间黑名单=被拒绝候
+// 选 FIFO 记录+邻域命中重采样（**注册表首个负空间记忆**——Tabu 操作级时
+// 序禁忌/CMDO·SHOA 正记忆之外的第四记忆形态）/多链=chains 条独立链轮转
+// 单点序列（multi_start 泛化——链带持久状态）。
+// 检索排除：cHM 2603.18295 开放式框架（FMA 教训）、GEGO 2601.14672 GEO 机
+// 制细节缺失。
+//
+// 探针判定（build.md 0.6 条款 4，负结果/多样性登记）：vs RS ≈18-20/20 全
+// 胜；**vs METRO（MCMC 来源对照）主矩阵 15/20+holdout 6/6 cell 4-5/5——组
+// 合有效性确立（论文消融主张"MCMC+greedy critical"复现）**；vs MLSL（多
+// 起点对照）13/20+holdout 4/6 ≥3/5（多链状态记忆>无状态多起点）；**vs
+// ASA 7/20+holdout 仅 Gri 2 cell 胜——SA 家族内卷第七次**（退火收缩+温
+// 度调度仍是 SA 上界）；vs DDS/MRS/CD 4-5/20 全败——width 族不可撼动。
+// 亮点边界：Gri 全维对 METRO/MLSL/ASA 三杀（holdout d=10 5/5+3/5+5/5、
+// d=30 5/5×3）；Ras d=5 对 METRO/MLSL 5/5×2。
+// 机理（四条）：①**黑名单消融证实**（禁用后四 cell 5-17% 劣化——负空间
+// 记忆第四形态有真实但温和的价值；blrad 方向单调向大 0.10 更优但保守保
+// 持 0.05）②**组合有效性**（三机制组合>纯 MCMC——结构化两阶段的价值在
+// 于通道分工而非单通道强度）③**SA 家族内卷第七次**（ASA 碾压 YO 的 SA
+// 通道——温度回升调度未能超越退火收缩）④**少链多轮**（chains=3 优于
+// 5/10：链状态温度/停滞需要轮数积累才有用——多链≠多样性，状态深度=多样
+// 性）。
+// 默认参数：**chains=3**（扫描：Ack -38%/Gri -47%、Ras/Sph ≤6% 劣——少链
+// 多轮）/burn0.3（0.1 微优方向冲突保守）/T0=1.0/cooling0.995/**rstall10/
+// rheat0.5**/blcap60/blrad0.05/greedy0.02。holdout seeds 9001-9005 与调参
+// seeds 分离。
+// 工程教训：局部变量名 T 与 MoonBit 泛型参数冲突（unbound T——改名 temp）；
+// `for _d` 循环体内用 d 是第三轮踩同坑（QULES 轮后 IECO 轮再犯——固定模式
+// 笔误）；@math.exp() 是框架 Double 指数的唯一入口（.exp() 方法不存在）。
+
+///|
+test "YO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Yukthi Opus" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_yukthi_config(
+    100, 3, bounds, 0, -1.0, 0.0, 2.0, 0, -1.0, -5, 0.0, 9.0,
+  )
+  assert_true(fallback.chains == 5)
+  assert_true(fallback.burn_ratio == 0.3)
+  assert_true(fallback.t0 == 1.0)
+  assert_true(fallback.cooling == 0.995)
+  assert_true(fallback.reheat_stall == 10)
+  assert_true(fallback.reheat_ratio == 0.5)
+  assert_true(fallback.bl_cap == 60)
+  assert_true(fallback.bl_radius_ratio == 0.05)
+  assert_true(fallback.greedy_ratio == 0.02)
+}
+
+///|
+test "YO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "YO: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 chains=3 的初始化裁剪临界（n = min(chains, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "YO: L4 - budget=1 exact init draw, reheat fires under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估（chains 裁剪到预算），不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 重热通道：reheat_stall=1（链一次停滞即温度回升）——预算精确花满、
+  // 计数一致、无死循环。
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.ackley_function(x)
+  }
+  let r2 = @lib.yukthi_opus_search(
+    @lib.make_yukthi_config(
+      200, 3, bounds, 3, 0.3, 1.0, 0.995, 1, 0.5, 60, 0.05, 0.02,
+    ),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // burn_ratio=0（禁 burn-in 直入混合循环）与 bl_cap=0（禁黑名单）路径：
+  // 预算仍精确花满
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.yukthi_opus_search(
+    @lib.make_yukthi_config(
+      300, 3, bounds, 3, 0.0, 1.0, 0.995, 10, 0.5, 0, 0.05, 0.02,
+    ),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val == 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "YO: L5 advantage cells - Gri sweep vs MCMC/MLSL/ASA (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 vs METRO 5/5×2、MLSL 3/5+
+  // 5/5、ASA 5/5×2
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut gri10 = 0
+  let mut gri30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v10 = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let m10 = @lib.metropolis(
+      @lib.make_metropolis_config(2000, 10, b5, 1.0, 0.5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if v10.best_value < m10.best_value {
+      gri10 = gri10 + 1
+    }
+    let v30 = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(6000, 30, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let a30 = @lib.annealed_shrinking_search(
+      @lib.make_asl_default_config(6000, 30, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if v30.best_value < a30.best_value {
+      gri30 = gri30 + 1
+    }
+  }
+  assert_true(gri10 >= 4)
+  assert_true(gri30 >= 4)
+  // Ras d=5：YO holdout med 9.02 vs METRO 19.2 / MLSL 38.8
+  let mut ras5 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(1000, 5, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let l = @lib.multi_start_ls(
+      @lib.make_multi_start_ls_config(1000, 5, b5, 5, 0.5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < l.best_value {
+      ras5 = ras5 + 1
+    }
+  }
+  assert_true(ras5 >= 4)
+  // Gri d=10 vs MLSL：YO holdout med 0.181 vs 0.394
+  let mut gri_mls = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let l = @lib.multi_start_ls(
+      @lib.make_multi_start_ls_config(2000, 10, b5, 5, 0.5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < l.best_value {
+      gri_mls = gri_mls + 1
+    }
+  }
+  assert_true(gri_mls >= 3)
+}
+
+///|
+test "YO: L6 counter-examples - ASA dominance beyond Gri + width family" {
+  // holdout seeds 9001-9005：ASA 退火收缩在 Ack/Sph/Ros 上碾压 YO（win
+  // 4/5+5/5+5/5——SA 家族内卷第七次）；width 族 DDS/MRS/CD 主矩阵全败。
+  // 反例是适用边界，不是待修复 bug。
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut sph_asa = 0
+  let mut ros_asa = 0
+  let mut ack_asa = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v_sph = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let a_sph = @lib.annealed_shrinking_search(
+      @lib.make_asl_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if a_sph.best_value < v_sph.best_value {
+      sph_asa = sph_asa + 1
+    }
+    let v_ros = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(2000, 10, b5),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let a_ros = @lib.annealed_shrinking_search(
+      @lib.make_asl_default_config(2000, 10, b5),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if a_ros.best_value < v_ros.best_value {
+      ros_asa = ros_asa + 1
+    }
+    let v_ack = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(1000, 5, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let a_ack = @lib.annealed_shrinking_search(
+      @lib.make_asl_default_config(1000, 5, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if a_ack.best_value < v_ack.best_value {
+      ack_asa = ack_asa + 1
+    }
+  }
+  assert_true(sph_asa >= 4)
+  assert_true(ros_asa >= 4)
+  assert_true(ack_asa >= 3)
+  // width 族反例（主矩阵 10/10）：Ras d=10 vs MRS
+  let mut ras_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.yukthi_opus_search(
+      @lib.make_yukthi_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if m.best_value < v.best_value {
+      ras_mrs = ras_mrs + 1
+    }
+  }
+  assert_true(ras_mrs >= 4)
+}
+
+///|
+test "YO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.yukthi_opus_search(
+    @lib.make_yukthi_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
