@@ -2977,6 +2977,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       )
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Calico Salmon Migration Algorithm",
+    run: (e, d, b, r, f) => {
+      calico_salmon_migration_search(make_csma_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

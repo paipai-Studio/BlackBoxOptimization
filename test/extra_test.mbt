@@ -1705,6 +1705,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.calico_salmon_migration_search(
+          @lib.make_csma_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -12401,6 +12410,384 @@ test "SHOA: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.shrike_optimization_search(
     @lib.make_shoa_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== CSMA (Calico Salmon Migration Algorithm) — 条款 1 正面登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_csma.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2311.05971 "Calico Salmon Migration Algorithm"（2023-11-10，
+//   摘要适配；摘要无公式，四阶段映射为串行预算调度）。矩阵：5 函数 ×
+//   d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros/Gri d=10
+//   B=200/2000/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描 shrink
+//   {0.75,0.8,0.85,0.9,0.95} × 份额组合 {rr=0.15/0.25/0.4} × river_width
+//   {0.05,0.15,0.3} × pop {10,25,50}；holdout seeds 2000-2009 复验。
+//   四阶段串行预算调度：river entry 0.15（全域初始化+河流缩小域聚焦）/
+//   ocean expansion 0.30（宽度指数反向扩张 river→span——注册表首个反向
+//   width 调度）/ migration refinement 0.40（几何收缩收敛通道）/
+//   breeding 0.15（池内凸组合，先例 recent_algorithms_2/3+SHOA）。
+// - 结果（条款 1 正面）：**Sph d=30 holdout 10/10 全胜**（1.15e-8 succ
+//   4/10 vs MRS 0.0101）+ **AckStd 大域双纪录**（d=10 med 2.17 / d=30
+//   med 3.40 vs MRS 19.49/19.54——10/10，超 TSD 2.32/11.08 与 EOSA 4.26）
+//   + Ros d=30 7/10（med 50.8 vs 108.9）。低维反例：Sph d=5/10 0/10 vs
+//   MRS（stage3 收缩深度不足）、Ras 全线 0/10（river 聚焦早熟困死，密集
+//   多峰）、Ack [-5,5] 全线 0/10（同困死）、RasStd d=30 0/10。
+// - 机理（三条）：① **收缩族的维度诅咒与宽度动态的反转**——MRS/DDL 全维
+//   均匀收缩采样命中率随维度指数衰减（MRS Sph d=10 4.6e-16 → d=30 0.0101，
+//   差 13 个数量级），高维下 CSMA 的 ocean 扩张通道+中等深度收缩反超
+//   （Sph d=30 10/10）——低维精度让位于高维鲁棒；② **大域聚焦-扩张机理**
+//   ——river 聚焦围绕全域初始化 best（25 粒子初始多样性，非 MRS 的 DDS
+//   起点缺陷），ocean 扩张保持多尺度采样——大域 AckStd 聚集 19.5 被打破；
+//   ③ **扩张通道的 incumbent 依赖反例**——ocean 扩张围绕 best 而非全局
+//   均匀，best 被密集多峰困死时扩张无效（Ras/Ack 全败 vs PCIA random/
+//   SHOA migration 的全局重生通道）——**多样性通道的位置依赖性**。
+// - 判定（build.md 0.6 条款 1）：Sph d=30 + AckStd d=10/30 稳定优于 RS
+//   与强基线 MRS（holdout 10/10）→ 正面登记；反例（Ras/Ack/RasStd/低维
+//   精度）同步固化。
+
+///|
+test "CSMA: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Calico Salmon Migration Algorithm" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_csma_config(
+    100, 3, bounds, 0, -1.0, 2.0, 0.0, 3.0, 1.5,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.river_ratio == 0.15)
+  assert_true(fallback.ocean_ratio == 0.3)
+  assert_true(fallback.migrate_ratio == 0.4)
+  assert_true(fallback.river_width == 0.15)
+  assert_true(fallback.shrink == 0.85)
+  // 三份额和超过 0.95 时全部重置
+  let reset = @lib.make_csma_config(
+    100, 3, bounds, 25, 0.8, 0.8, 0.8, 0.15, 0.85,
+  )
+  assert_true(reset.river_ratio == 0.15)
+  assert_true(reset.ocean_ratio == 0.3)
+  assert_true(reset.migrate_ratio == 0.4)
+}
+
+///|
+test "CSMA: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回且解固定在退化点
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "CSMA: budget boundary counts (0/1/2/49/50/51/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [1, 2, 3, 49, 50, 51, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let r0 = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(bad, 4, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+    assert_true(r0.best_solution.length() == 0)
+  }
+  // dim=0/-1：哨兵、0 次调用
+  for bad_dim in [0, -1] {
+    let rd = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(50, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(rd.evaluations == 0 && rd.best_value == 1.0e308)
+    assert_true(rd.best_solution.length() == 0)
+  }
+}
+
+///|
+test "CSMA: L4 stage boundaries - budget=1 evaluates exactly once" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // budget=1：初始化恰好 1 次，不进入任何阶段
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(1, 3, bounds),
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls.val == 1 && r.evaluations == 1)
+  assert_true(r.best_value.is_finite())
+  // budget=2：初始化 2 次（pool 2 个粒子），阶段全部跳过
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(2, 3, bounds),
+    f2,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls2.val == 2 && r2.evaluations == 2)
+  // 极小预算下 stage4 的池采样不会崩溃（pool 恰为空不可能：初始化至少 1）
+  let calls25 = Ref(0)
+  let f25 = fn(x : Array[Double]) {
+    calls25.val = calls25.val + 1
+    @lib.sphere_function(x)
+  }
+  let r25 = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(25, 3, bounds),
+    f25,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls25.val == 25 && r25.evaluations == 25)
+}
+
+///|
+test "CSMA: L5 advantage cells - Sph d=30 + AckStd wide-domain (holdout)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 优势固化 1：Sph d=30 B=6000 holdout 10/10（1.15e-8 vs MRS 0.0101）
+  let mut s30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(6000, 30, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      s30_wins = s30_wins + 1
+    }
+  }
+  assert_true(s30_wins >= 9)
+  // 优势固化 2：AckStd d=10 holdout 10/10（med 2.17 vs 19.49）
+  let mut w10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 9)
+  // 优势固化 3：AckStd d=30 holdout 10/10（med 3.40 vs 19.54）
+  let mut w30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rc.best_value < rm.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 9)
+}
+
+///|
+test "CSMA: L6 counter-examples - dense/deceptive multimodal trap + low-dim precision" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide_ras = @lib.make_bounds(-5.12, 5.12)
+  // 反例 1：Ras d=10 holdout 0/10（river 聚焦早熟困死，密集多峰）
+  let mut ras_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      ras_wins = ras_wins + 1
+    }
+  }
+  assert_true(ras_wins >= 9)
+  // 反例 2：Ack [-5,5] d=10 holdout 0/10（欺骗性多峰同困死）
+  let mut ack_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      ack_wins = ack_wins + 1
+    }
+  }
+  assert_true(ack_wins >= 9)
+  // 反例 3：RasStd d=30 大域标准 Rastrigin 0/10
+  let mut rs30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide_ras),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(6000, 30, wide_ras),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      rs30_wins = rs30_wins + 1
+    }
+  }
+  assert_true(rs30_wins >= 9)
+  // 反例 4：Sph d=10 低维精度（8.7e-10 vs MRS 4.6e-16，收缩深度差距）
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rc = @lib.calico_salmon_migration_search(
+      @lib.make_csma_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rc.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+}
+
+///|
+test "CSMA: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.calico_salmon_migration_search(
+    @lib.make_csma_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

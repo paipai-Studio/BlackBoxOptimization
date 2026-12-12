@@ -14300,3 +14300,351 @@ pub fn shrike_optimization_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Calico Salmon Migration Algorithm (CSMA: river-focused entry x
+// ocean expansion x migration refinement x subspecies breeding) =====
+//
+// CSMA is adapted from the arxiv abstract "Calico Salmon Migration
+// Algorithm: A novel meta-heuristic optimization algorithm"
+// (arXiv:2311.05971, 2023-11-10): calico salmon migrate for mating through
+// four stages. The abstract gives no formulas, so the registry-level
+// adaptation maps the four stages onto a SERIALIZED BUDGET SCHEDULER where
+// each stage owns a fixed share of the evaluation budget:
+//   1. RIVER ENTRY (share river_ratio): a full-domain uniform population
+//      followed by concentrated uniform sampling inside a REDUCED river
+//      domain centered on the incumbent best (width river_width * span) -
+//      the salmon "swimming into the river" to select the search space;
+//   2. RIVER -> OCEAN EXPANSION (share ocean_ratio): the sampling width
+//      GROWS geometrically from the river width back to the full span
+//      around the incumbent best - "expanding the search space from the
+//      river into the ocean". This is the framework's first explicit
+//      REVERSE width schedule (the shrinking families LJ/MRS/WCG/DDL are
+//      all monotone decreasing);
+//   3. MIGRATION PRECISE SEARCH (share migrate_ratio): uniform sampling
+//      around the best with a geometrically shrinking width per round
+//      ("precise search during the migrating process"; prior art: the
+//      TSD/DDL phase-2 shrinking hand-off). This is the convergence
+//      channel that avoids the fixed-step precision floor;
+//   4. BREEDING SUBSPECIES (remaining share): convex blends of two random
+//      pool particles with a small jitter ("breeding new subspecies";
+//      prior art: recent_algorithms_2/3, SHOA breeding). The pool absorbs
+//      every stage's discoveries by replacing its worst entry (O(pop) scan
+//      per draw), so the breeding source adapts to the search progress.
+//
+// Mechanism positioning (build.md 0.2): the stage-serialized budget
+// scheduler follows the TPAS/ATP/DDL two-phase prior art extended to four
+// stages; the river metaphor exists in RFD, but RFD switches channels
+// probabilistically inside a single loop while CSMA is a strict stage
+// pipeline with fixed budget shares; the reverse width schedule
+// (expansion) has no prior art in the registry. Main risks (build.md 0.3):
+// stage-rigid budget shares limit the stage-3 refinement depth (only
+// migrate_ratio * B draws), and the fixed breeding jitter cannot refine
+// below 0.05 * span (precision-floor family in the final stage).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (population init): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (river focus draws): guarded by `evaluations < river_cap`.
+//   E3 (ocean expansion draws): guarded by `evaluations < ocean_cap`.
+//   E4 (migration refinement draws): guarded by `evaluations < migrate_cap`
+//       and re-checked per draw inside the round loop.
+//   E5 (breeding draws): guarded by `evaluations < max_evaluations`.
+// The global best spans all stages; every draw is clamped into bounds.
+
+///|
+pub struct CsmaConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (also the breeding pool size).
+  population_size : Int32
+  /// Stage-1 budget share (full-domain init + river focus draws).
+  river_ratio : Double
+  /// Stage-2 budget share (river -> ocean expansion draws).
+  ocean_ratio : Double
+  /// Stage-3 budget share (migration refinement draws).
+  migrate_ratio : Double
+  /// River domain width as a fraction of the full span.
+  river_width : Double
+  /// Geometric shrink rate of the migration-refinement width per round.
+  shrink : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25; each stage ratio outside [0.05, 0.8] falls
+/// back to its default and a combined share above 0.95 resets all three
+/// ratios; river_width outside (0, 1] -> 0.15; shrink outside (0, 1) ->
+/// 0.85. The remaining budget share belongs to the breeding stage.
+pub fn make_csma_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  river_ratio : Double,
+  ocean_ratio : Double,
+  migrate_ratio : Double,
+  river_width : Double,
+  shrink : Double,
+) -> CsmaConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let def_r = 0.15
+  let def_o = 0.3
+  let def_m = 0.4
+  let ok_r = river_ratio >= 0.05 && river_ratio <= 0.8
+  let ok_o = ocean_ratio >= 0.05 && ocean_ratio <= 0.8
+  let ok_m = migrate_ratio >= 0.05 && migrate_ratio <= 0.8
+  let sum_ok = river_ratio + ocean_ratio + migrate_ratio <= 0.95
+  let safe_r = if ok_r && sum_ok { river_ratio } else { def_r }
+  let safe_o = if ok_o && sum_ok { ocean_ratio } else { def_o }
+  let safe_m = if ok_m && sum_ok { migrate_ratio } else { def_m }
+  let safe_width = if river_width > 0.0 && river_width <= 1.0 {
+    river_width
+  } else {
+    0.15
+  }
+  let safe_shrink = if shrink > 0.0 && shrink < 1.0 { shrink } else { 0.85 }
+  CsmaConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    river_ratio: safe_r,
+    ocean_ratio: safe_o,
+    migrate_ratio: safe_m,
+    river_width: safe_width,
+    shrink: safe_shrink,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), river 0.15 / ocean 0.30 / migrate
+/// 0.40 / breeding 0.15 (remaining), river width 0.15, shrink 0.85.
+/// Sweep-derived (probe, 10 tuning seeds 100-109): shrink shows an
+/// INVERTED-U optimum at 0.85 on Sph d=30 (0.80 -> 8.3e-6, 0.85 -> 3.1e-7,
+/// 0.90 -> 4.1e-4); moving the stage-1 river share down to 0.15 (budget
+/// handed to ocean/migrate) improves Sph d=30 by 7x and Ras d=10 by 1.2x;
+/// river_width 0.30 degrades Ack [-5,5] by 4 orders (fixed back to 0.15).
+pub fn make_csma_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> CsmaConfig {
+  make_csma_config(
+    max_evaluations, dimension, bounds, 25, 0.15, 0.3, 0.4, 0.15, 0.85,
+  )
+}
+
+///|
+/// Calico Salmon Migration Algorithm: a four-stage serialized budget
+/// scheduler. Stage 1 initializes a full-domain population and concentrates
+/// sampling inside a reduced river domain around the best; stage 2 grows
+/// the sampling width back to the full span (reverse width schedule);
+/// stage 3 refines around the best with a geometrically shrinking width;
+/// stage 4 breeds convex blends of pool particles with a small jitter. The
+/// pool absorbs good solutions from every stage, and the global best spans
+/// all stages.
+pub fn calico_salmon_migration_search(
+  config : CsmaConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let river_ratio = config.river_ratio
+  let ocean_ratio = config.ocean_ratio
+  let migrate_ratio = config.migrate_ratio
+  let shrink = config.shrink
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let n = if pop < max_evals { pop } else { max_evals }
+  let river_span = config.river_width * full_width
+
+  // Stage boundaries of the serialized budget scheduler.
+  let river_cap = if river_ratio * max_evals.to_double() < 1.0 {
+    1
+  } else {
+    (river_ratio * max_evals.to_double()).to_int()
+  }
+  let ocean_cap = river_cap + (ocean_ratio * max_evals.to_double()).to_int()
+  let migrate_cap = ocean_cap + (migrate_ratio * max_evals.to_double()).to_int()
+
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  // ---- Stage 1a: full-domain initialization (E1, per-particle guard) ----
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // Pool update shared by all stages: absorb a finished candidate into the
+  // breeding pool (push while under capacity, otherwise replace the worst
+  // entry when the candidate is better - O(pop) worst scan per draw).
+  // Candidates are freshly built arrays that are never mutated afterwards,
+  // so storing them is alias-safe.
+  fn pool_absorb(v : Double, x : Array[Double]) -> Unit {
+    if pop_x.length() < pop {
+      pop_x.push(x)
+      pop_v.push(v)
+    } else {
+      let mut worst = 0
+      for j in 1..<pop_v.length() {
+        if pop_v[j] > pop_v[worst] {
+          worst = j
+        }
+      }
+      if v < pop_v[worst] {
+        pop_x[worst] = x
+        pop_v[worst] = v
+      }
+    }
+  }
+
+  // ---- Stage 1b: river focus (E2, guarded per draw) ----
+  // Concentrated uniform sampling inside the reduced river domain centered
+  // on the incumbent best.
+  while evaluations < river_cap {
+    let candidate : Array[Double] = []
+    for d in 0..<dim {
+      let r = RNG::next(rng)
+      let offset = (r * 2.0 - 1.0) * river_span / 2.0
+      candidate.push(bounds.clamp(best[d] + offset))
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    pool_absorb(v, candidate)
+  }
+
+  // ---- Stage 2: river -> ocean expansion (E3, guarded per draw) ----
+  // The sampling width grows geometrically from the river width to the
+  // full span as the stage progresses (reverse width schedule).
+  let ocean_target = if ocean_ratio * max_evals.to_double() < 1.0 {
+    1
+  } else {
+    (ocean_ratio * max_evals.to_double()).to_int()
+  }
+  let growth = if river_span > 0.0 && full_width > 0.0 {
+    full_width / river_span
+  } else {
+    1.0
+  }
+  let mut drawn2 = 0
+  while evaluations < ocean_cap {
+    let t = if ocean_target > 1 {
+      drawn2.to_double() / (ocean_target - 1).to_double()
+    } else {
+      1.0
+    }
+    let w = river_span * @math.pow(growth, t)
+    let candidate : Array[Double] = []
+    for d in 0..<dim {
+      let r = RNG::next(rng)
+      let offset = (r * 2.0 - 1.0) * w / 2.0
+      candidate.push(bounds.clamp(best[d] + offset))
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    drawn2 = drawn2 + 1
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    pool_absorb(v, candidate)
+  }
+
+  // ---- Stage 3: migration precise search (E4, guarded per draw) ----
+  // LJ/TSD-style geometric shrinkage around the best: dim draws per round,
+  // then the width contracts. The floor follows the WCG lesson (protective
+  // clamps must stay far below the reachable minimum).
+  let batch = if dim < 1 { 1 } else { dim }
+  let mut width = if full_width < width_floor {
+    width_floor
+  } else {
+    full_width
+  }
+  while evaluations < migrate_cap {
+    for _s in 0..<batch {
+      if evaluations >= migrate_cap {
+        break
+      }
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let r = RNG::next(rng)
+        let offset = (r * 2.0 - 1.0) * width / 2.0
+        candidate.push(bounds.clamp(best[d] + offset))
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+      pool_absorb(v, candidate)
+    }
+    width = width * shrink
+    if width < width_floor {
+      width = width_floor
+    }
+  }
+
+  // ---- Stage 4: breeding subspecies (E5, guarded per draw) ----
+  // Convex blend of two random pool particles with a small fixed jitter
+  // (prior art: recent_algorithms_2/3, SHOA breeding).
+  while evaluations < max_evals {
+    let pool_size = pop_x.length()
+    let mut a = (RNG::next(rng) * pool_size.to_double()).to_int()
+    if a >= pool_size {
+      a = pool_size - 1
+    }
+    let mut b = (RNG::next(rng) * pool_size.to_double()).to_int()
+    if b >= pool_size {
+      b = pool_size - 1
+    }
+    let alpha = RNG::next(rng)
+    let candidate : Array[Double] = []
+    for d in 0..<dim {
+      let jitter = (RNG::next(rng) * 2.0 - 1.0) * full_width * 0.05 / 2.0
+      let blended = alpha * pop_x[a][d] + (1.0 - alpha) * pop_x[b][d] + jitter
+      candidate.push(bounds.clamp(blended))
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+    pool_absorb(v, candidate)
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
