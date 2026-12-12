@@ -2995,6 +2995,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       bezier_walk_evolution(make_bwe_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Loop-Extrusion Linkage",
+    run: (e, d, b, r, f) => {
+      loop_extrusion_linkage(make_lel_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

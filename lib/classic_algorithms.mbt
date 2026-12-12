@@ -15207,3 +15207,298 @@ pub fn bezier_walk_evolution(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Loop-Extrusion Linkage (LEL: interaction-graph ordering x
+// interval subspace search x width-shrink refinement) =====
+//
+// LEL is adapted from the arxiv abstract "Loop-Extrusion Linkage: Spectral
+// Ordering and Interval-Based Structure Discovery for Continuous
+// Optimization" (arXiv:2604.04273, 2026-04-05): a structure-learning
+// wrapper inspired by chromatin loop extrusion that combines online
+// variable-interaction estimation, a one-dimensional variable ordering, and
+// adaptive interval-based subspace search. The abstract gives no formulas,
+// so the registry-level adaptation keeps the two soul components
+// (interaction-driven ordering + interval subspaces) with four registered
+// deviations:
+//   1. INTERACTION GRAPH: every SUCCESSFUL optimization step (an accepted
+//      improvement) increments the co-occurrence counts of the variable
+//      pair jointly perturbed in that step (W[i][j] += 1 for the subspace
+//      pairs, W[i][i] += 1 for activity) - O(d^2) per success on a fixed
+//      d x d matrix (d=30 -> ~450 counters), no growing archive;
+//   2. ORDERING: a greedy nearest-neighbour chain over the interaction
+//      graph (start at the most active variable, repeatedly link the
+//      strongest-interacting unvisited variable). Deviation: the paper
+//      derives the ordering from the Fiedler vector (spectral seriation);
+//      an eigenvector computation is outside the framework's math library,
+//      and the greedy chain is the classic seriation heuristic for the
+//      same purpose - making strongly-interacting variables adjacent;
+//   3. INTERVALS: a random start plus a scheduled length on the ordering
+//      (span shrinks from d to span_min with budget progress, equal-share
+//      formula). Deviation: the paper modulates interval growth by learned
+//      boundary-crossing probabilities;
+//   4. SUBSPACE OPERATOR: copy the incumbent, perturb the subspace
+//      variables with a geometrically shrinking width (LJ-style prior
+//      art). Deviation: the paper wraps external optimizers.
+//
+// Mechanism positioning (build.md 0.2): the fixed-continuous-block family
+// (BCG/DCB, both registered negative) dies from credit monopoly, frozen
+// blocks, and misaligned blocks. LEL avoids all three death causes - no
+// UCB arms (a global periodic reorder instead), a random interval start
+// every draw (no freeze), and a LEARNED ordering (the alignment answer
+// that DCB explicitly left open: "the curving banana valley does not
+// align with fixed contiguous blocks"). The interval subspace skeleton
+// itself is prior art (SBCD random blocks, SSS p(t) subsets). Main risks
+// (build.md 0.3): co-occurrence counts from random successful steps are a
+// noisy proxy for true coupling, and the greedy chain may order variables
+// worse than spectral seriation would.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (population init): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (interval draw): guarded per draw (`evaluations < max_evals`);
+//       every draw consumes exactly one evaluation. Reordering consumes no
+//       evaluations (pure computation).
+// The incumbent best spans all draws; every candidate is clamped.
+
+///|
+pub struct LelConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Initial population size (incumbent seeding only).
+  population_size : Int32
+  /// Evaluations between order rebuilds.
+  reorder_interval : Int32
+  /// Geometric shrink rate of the perturbation width per round.
+  shrink : Double
+  /// Smallest interval length (late-phase per-variable refinement).
+  span_min : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25; reorder_interval <= 0 -> 200 (clamped to
+/// [1, max_evaluations] later); shrink outside (0, 1) -> 0.95;
+/// span_min outside [1, 6] -> 1.
+pub fn make_lel_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  reorder_interval : Int32,
+  shrink : Double,
+  span_min : Int32,
+) -> LelConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_ri = if reorder_interval > 0 { reorder_interval } else { 200 }
+  let safe_shrink = if shrink > 0.0 && shrink < 1.0 { shrink } else { 0.95 }
+  let safe_span = if span_min >= 1 && span_min <= 6 { span_min } else { 1 }
+  LelConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    reorder_interval: safe_ri,
+    shrink: safe_shrink,
+    span_min: safe_span,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): seed pool 25 (registry default), reorder every 200 evaluations,
+/// shrink 0.95 (LJ convention), span_min 1.
+pub fn make_lel_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> LelConfig {
+  make_lel_config(max_evaluations, dimension, bounds, 25, 200, 0.95, 1)
+}
+
+///|
+/// Loop-Extrusion Linkage: successful improvement steps co-occur-count
+/// their jointly perturbed variable pairs into a fixed interaction matrix;
+/// every reorder_interval evaluations a greedy nearest-neighbour chain
+/// turns the matrix into a one-dimensional variable ordering; each draw
+/// perturbs a random interval of that ordering with a geometrically
+/// shrinking width. The incumbent best spans all draws.
+pub fn loop_extrusion_linkage(
+  config : LelConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let reorder_interval = config.reorder_interval
+  let shrink = config.shrink
+  let span_min = config.span_min
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let width_floor = if full_width > 0.0 { full_width * 1.0e-300 } else { 1.0 }
+  let n = if pop < max_evals { pop } else { max_evals }
+
+  let pop_x : Array[Array[Double]] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  // ---- Initialization (E1, per-particle guard) ----
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Interaction matrix (fixed d x d, no growing archive) ----
+  let w : Array[Double] = Array::make((dim * dim).to_int(), 0.0)
+
+  // ---- Variable ordering (greedy nearest-neighbour chain) ----
+  // order[k] = variable index at position k of the learned 1-D ordering.
+  let order : Array[Int32] = Array::make(dim.to_int(), 0)
+  fn rebuild_order() -> Unit {
+    let visited : Array[Bool] = Array::make(dim.to_int(), false)
+    // Start at the most active variable (diagonal co-occurrence count).
+    let mut start = 0
+    for i in 1..<dim {
+      if w[(i * dim + i).to_int()] > w[(start * dim + start).to_int()] {
+        start = i
+      }
+    }
+    order[0] = start
+    visited[start.to_int()] = true
+    let mut tail = start
+    for k in 1..<dim {
+      let mut best_k = -1
+      let mut best_w = -1.0
+      for cand in 0..<dim {
+        let ci = cand.to_int()
+        if visited[ci] {
+          continue
+        }
+        let weight = w[(tail * dim + cand).to_int()] +
+          w[(cand * dim + tail).to_int()]
+        if best_k < 0 || weight > best_w {
+          best_k = cand
+          best_w = weight
+        }
+      }
+      // Isolated variables (all-zero rows) keep a stable order: append in
+      // index sequence.
+      if best_k < 0 {
+        for cand in 0..<dim {
+          if !visited[cand.to_int()] {
+            best_k = cand
+            break
+          }
+        }
+      }
+      order[k] = best_k
+      visited[best_k.to_int()] = true
+      tail = best_k
+    }
+  }
+  rebuild_order()
+
+  // ---- Interval draws (E2, guarded per draw) ----
+  // span_max shrinks from d to span_min with equal shares (BWE lesson:
+  // float decay + truncation collapses schedules).
+  let span_shares = (dim - span_min + 1).to_double()
+  let batch = if dim < 1 { 1 } else { dim }
+  let mut width = if full_width < width_floor {
+    width_floor
+  } else {
+    full_width
+  }
+  let mut since_reorder = 0
+  let mut drawn_in_round = 0
+  while evaluations < max_evals {
+    // Periodic reorder of the learned ordering (no evaluation cost).
+    if since_reorder >= reorder_interval {
+      rebuild_order()
+      since_reorder = 0
+    }
+    // Scheduled interval span with equal shares.
+    let progress = evaluations.to_double() / max_evals.to_double()
+    let mut span_max = dim - (progress * span_shares).to_int()
+    if span_max < span_min {
+      span_max = span_min
+    }
+    if span_max > dim {
+      span_max = dim
+    }
+    // Random length and random start on the learned ordering.
+    let span_range = (span_max - span_min + 1).to_double()
+    let mut span = span_min + (RNG::next(rng) * span_range).to_int()
+    if span > span_max {
+      span = span_max
+    }
+    if span < 1 {
+      span = 1
+    }
+    let start_pos = (RNG::next(rng) * (dim - span + 1).to_double()).to_int()
+    // Candidate: incumbent copy + width perturbation inside the interval.
+    let candidate = best.copy()
+    for m in 0..<span {
+      let pos = start_pos + m
+      let var_idx = order[pos].to_int()
+      let r = RNG::next(rng)
+      let offset = (r * 2.0 - 1.0) * width / 2.0
+      candidate[var_idx] = bounds.clamp(best[var_idx] + offset)
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    since_reorder = since_reorder + 1
+    if v < best_value {
+      best_value = v
+      best = candidate
+      // Successful step: co-occurrence counts for the perturbed pair set.
+      for m1 in 0..<span {
+        let i1 = order[start_pos + m1]
+        w[(i1.to_int() * dim + i1.to_int()).to_int()] = w[(i1.to_int() * dim +
+          i1.to_int()).to_int()] +
+          1.0
+        for m2 in 0..<span {
+          if m1 == m2 {
+            continue
+          }
+          let i2 = order[start_pos + m2]
+          let key = if i1 <= i2 {
+            i1.to_int() * dim + i2.to_int()
+          } else {
+            i2.to_int() * dim + i1.to_int()
+          }
+          w[key.to_int()] = w[key.to_int()] + 1.0
+        }
+      }
+    }
+    drawn_in_round = drawn_in_round + 1
+    if drawn_in_round >= batch {
+      width = width * shrink
+      if width < width_floor {
+        width = width_floor
+      }
+      drawn_in_round = 0
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

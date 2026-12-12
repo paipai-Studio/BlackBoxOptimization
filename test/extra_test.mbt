@@ -1732,6 +1732,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.loop_extrusion_linkage(
+          @lib.make_lel_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -13529,6 +13538,387 @@ test "BWE: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.bezier_walk_evolution(
     @lib.make_bwe_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== LEL (Loop-Extrusion Linkage) — 条款 1 正面登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_lel.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2604.04273 "Loop-Extrusion Linkage"（2026-04-05，摘要适配；
+//   摘要无公式，四处偏差登记：①交互估计=成功步骤子空间变量两两共现计数
+//   ②谱排序→贪心最近邻链（Fiedler 向量超出框架数值库能力，贪心链为
+//   seriation 经典启发式）③区间长度=进度份额均等调度（论文为学习的边界
+//   穿越概率）④子空间算子=width 收缩扰动（LJ 先例）。矩阵：5 函数 ×
+//   d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲线 Sph/Ros d=10
+//   B=200/20000；大域 AckStd d=10/30、RasStd d=30；参数扫描
+//   reorder_interval {100,200,400} × shrink {0.9,0.95,0.99} × span_min
+//   {1,2}；holdout seeds 2000-2009 复验。参照含 BCG（固定块直接对照）与
+//   SBCD（随机块）。
+// - 结果（条款 1 正面）：**AckStd 大域双维度突破**（holdout d=10 med
+//   3.9e-4 / d=30 med 1.78 vs 全员 19.28-19.50——10/10×4，3-4 个数量级，
+//   仅次于 ZIVARI 王座 2.11e-4/1.47e-14）+ **vs BCG 固定块全面碾压**
+//   （Sph B=20000 1.4e-89 succ 10/10 vs BCG 2.8e-4 冻结天花板 10/10——
+//   BCG 三死因的块对齐死因被学习排序直接修复）+ **Ros d=30 holdout 9/10
+//   胜 BCG/MRS**（28.0 vs 138.0/108.9——谷底连续交互块对齐假设兑现）+
+//   Sph d=20 holdout 10/10 vs MRS（8.3e-9 succ 6/10 vs 8.4e-5——高维反
+//   超）+ Gri d=10 调参 8/8/8（holdout 弱化 6/10 未固化）。灾难：**Ras
+//   全维 0-3/10 vs SBCD（d=10 21 倍劣化）**——密集局部最优的成功步骤是
+//   噪声样本，共现计数学不到真实耦合；Ack [-5,5] d=10 0/10 vs MRS；
+//   Sph d=10 低维 1/10 vs SBCD（6.5e-10 vs 3.5e-9）。
+// - 机理（三条，入记忆）：①**学习排序兑现块对齐假设**（BCG 三死因回
+//   避的直接验证：无 UCB 臂防垄断/随机起点+周期重排防冻结/学习排序解对
+//   齐——Sph 指数精度 1.4e-89 证明冻结修复、Ros d=30 9/10 证明对齐价
+//   值）；②**AckStd 大域突破机理**——学习排序把强欺骗耦合变量排成相邻
+//   区间 → 区间联合扰动保持欺骗结构内相干移动（大域 MRS/BCG/SBCD 全员
+//   19.5 聚集被打破，弱于 ZIVARI 确定性教师但遥遥领先其余）；③**密集多
+//   峰下结构学习失败**（Rastrigin 成功步骤共现 = 随机接受噪声而非真实
+//   耦合 → 排序学的是噪声——学习排序需要成功信号真实反映耦合结构，
+//   SBCD 固定小块反而稳定）。
+// - 判定（build.md 0.6 条款 1）：AckStd d=10/30 + Ros d=30 + Sph d=20
+//   稳定优于 RS 与强基线 MRS（holdout 复现）→ 正面登记；反例（Ras 密
+//   集多峰/Ack [-5,5] 中高维/Sph 低维精度）同步固化。文献路线第十八轮。
+
+///|
+test "LEL: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Loop-Extrusion Linkage" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_lel_config(100, 3, bounds, 0, -5, 1.5, 9)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.reorder_interval == 200)
+  assert_true(fallback.shrink == 0.95)
+  assert_true(fallback.span_min == 1)
+}
+
+///|
+test "LEL: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "LEL: budget boundary counts (0/1/2/49/50/51/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [1, 2, 3, 49, 50, 51, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let r0 = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(bad, 4, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+    assert_true(r0.best_solution.length() == 0)
+  }
+  // dim=0/-1：哨兵、0 次调用
+  for bad_dim in [0, -1] {
+    let rd = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(50, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(rd.evaluations == 0 && rd.best_value == 1.0e308)
+    assert_true(rd.best_solution.length() == 0)
+  }
+}
+
+///|
+test "LEL: L4 boundary - budget=1 exactly one init evaluation" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // budget=1：初始化恰好 1 次，不进入区间绘制
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(1, 3, bounds),
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls.val == 1 && r.evaluations == 1)
+  assert_true(r.best_value.is_finite())
+  // budget=2：初始化 2 个后区间绘制守卫生效
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(2, 3, bounds),
+    f2,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls2.val == 2 && r2.evaluations == 2)
+}
+
+///|
+test "LEL: L5 advantage cells - AckStd wide-domain + Ros d=30 (holdout)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 优势固化 1：AckStd d=10 holdout 10/10 vs MRS（med 3.9e-4 vs 19.49）
+  let mut w10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rl.best_value < rm.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 9)
+  // 优势固化 2：AckStd d=30 holdout 10/10 vs MRS（med 1.78 vs 19.54）
+  let mut w30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rl.best_value < rm.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 9)
+  // 优势固化 3：Ros d=30 holdout 9/10 vs MRS（28.0 vs 108.9——谷底对齐）
+  let mut r30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, bounds),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if rl.best_value < rm.best_value {
+      r30_wins = r30_wins + 1
+    }
+  }
+  assert_true(r30_wins >= 8)
+  // 优势固化 4：Sph d=20 holdout 10/10 vs MRS（8.3e-9 vs 8.4e-5）
+  let mut s20_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(4000, 20, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(4000, 20, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rl.best_value < rm.best_value {
+      s20_wins = s20_wins + 1
+    }
+  }
+  assert_true(s20_wins >= 9)
+}
+
+///|
+test "LEL: L6 counter-examples - dense multimodal kills structure learning" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide_ras = @lib.make_bounds(-5.12, 5.12)
+  let bs = if 10 >= 4 { 2 } else { 1 }
+  // 反例 1：Ras d=10 holdout 0/10 vs SBCD（21.9 vs 2.5——成功步骤共现
+  // 是随机接受噪声，学习排序学不到真实耦合）
+  let mut ras_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stochastic_block_cd(
+      @lib.make_sbcd_config(2000, 10, bounds, bs, 1.0, 0.5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < rl.best_value {
+      ras_wins = ras_wins + 1
+    }
+  }
+  assert_true(ras_wins >= 9)
+  // 反例 2：RasStd d=30 holdout 0/10 vs SBCD（101.5 vs 5.5）
+  let mut rs30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stochastic_block_cd(
+      @lib.make_sbcd_config(6000, 30, wide_ras, bs, 1.0, 0.5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(6000, 30, wide_ras),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < rl.best_value {
+      rs30_wins = rs30_wins + 1
+    }
+  }
+  assert_true(rs30_wins >= 9)
+  // 反例 3：Ack [-5,5] d=10 holdout 0/10 vs MRS（5.8e-5 vs 3.1e-8）
+  let mut ack_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rl.best_value {
+      ack_wins = ack_wins + 1
+    }
+  }
+  assert_true(ack_wins >= 9)
+  // 反例 4：Sph d=10 低维精度 holdout 1/10 vs SBCD（3.5e-9 vs 6.5e-10）
+  let mut s10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rs = @lib.stochastic_block_cd(
+      @lib.make_sbcd_config(2000, 10, bounds, bs, 1.0, 0.5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rl = @lib.loop_extrusion_linkage(
+      @lib.make_lel_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rs.best_value < rl.best_value {
+      s10_wins = s10_wins + 1
+    }
+  }
+  assert_true(s10_wins >= 9)
+}
+
+///|
+test "LEL: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.loop_extrusion_linkage(
+    @lib.make_lel_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
