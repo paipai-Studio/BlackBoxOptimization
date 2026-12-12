@@ -1723,6 +1723,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.bezier_walk_evolution(
+          @lib.make_bwe_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -13195,6 +13204,331 @@ test "TAO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.tumoral_angiogenic_optimization(
     @lib.make_tao_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== BWE (Bezier Walk Evolution) — 条款 4 负结果/多样性登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_bwe.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2606.26714 "Bezier Walk Evolution"（2026-06-25，摘要适配；
+//   摘要无公式）。矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；
+//   预算曲线 Sph d=10 B=200/20000；大域 AckStd d=10/30、RasStd d=30；参数
+//   扫描 order_max {1,2,3} × p_best {0.5,0.8,1.0}；holdout seeds 2000-2009
+//   复验。参照含机制最近算法 TSD（数学曲线家族直接对照）。四机制适配：
+//   随机起点粒子 / p_best 终点选 best / **阶数等份额降阶调度**（3→1 线性，
+//   k_max-k_min+1 均分预算）/ 沿贝塞尔曲线共享参数 u 采样（候选=控制点
+//   Bernstein 加权和，曲线在控制点凸包内）。
+// - **调度截断 bug 与修复**：首版 k_float 线性降阶 + to_int() 截断把几乎
+//   全部预算塌缩到 order=1（k_float 在极小 progress 后即低于 2）——扫描
+//   中 order_max=1/2 逐位相同暴露；修复为份额均等降阶 order = k_max -
+//   floor(progress × (k_max-k_min+1))，三阶各占 ~1/3 预算。修复后 Gri
+//   d=5 从 6/10 升至 8/10，整体判定不变。
+// - 结果（条款 4 负结果）：**vs TSD 几乎全败**（Sph/Ras 全维 0-2/10、
+//   Ros 0-2/10、AckStd 0/10——同族更强成员存在）+ **Sph 全维 0/10 vs
+//   MRS**（⑮精度地板 0.116 恒定——B=20000 不变，vs TSD 3.9e-118 差 115
+//   个数量级）+ Ros/Ras 劣化。亮点边界真实：**Gri d=5/d=20 holdout 9/10
+//   + 9/10 vs MRS**（弱耦合多峰上多点插值轨迹密度优势）、**AckStd d=10
+//   10/10 vs MRS**（8.09 vs 19.49）、**Ack d=30 8/10 vs TSD**（3.09 vs
+//   3.52——高维强欺骗面上贝塞尔多点插值微胜摆线旋转）。
+// - 机理（三条，入记忆）：① **凸包包含 ≠ 尺度收缩**（贝塞尔轨迹永远在
+//   控制点凸包内，精度下限=种群散布度；阶数调度降的是轨迹自由度不是采样
+//   尺度——低阶线性插值端点距离不随搜索收缩 → ⑮ 地板；TSD 靠显式 width
+//   收缩达 4.2e-118——数学曲线家族的收缩通道必需性确认）；② **Gri 弱耦
+//   合多峰是多点插值轨迹的优势区**（holdout 9/10+9/10 vs MRS——种群多
+//   控制点在弱耦合面上的路径密度优于全维均匀采样；但 TSD 同 cell 更强，
+//   Gri 优势不构成独立价值）；③ **Ack d=30 高维强欺骗面上多点凸包插值
+//   微胜摆线旋转**（8/10——多点插值的多样性通道在高维略优，与 TAO 空间
+//   链的 Gri 优势同属多点交互家族）。
+// - 判定（build.md 0.6 条款 4）：vs TSD 同族全面劣势（唯一 vs TSD 正 cell
+//   为 Ack d=30 8/10）→ 负结果/多样性登记（首个阶数调度轨迹族的机理与
+//   凸包地板教学价值）→ 双反例 + 亮点边界固化。
+
+///|
+test "BWE: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Bezier Walk Evolution" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_bwe_config(100, 3, bounds, 0, 9, 9, 2.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.order_max == 3)
+  assert_true(fallback.order_min == 1)
+  assert_true(fallback.p_best == 0.5)
+  // order_min 高于 order_max 时钳到 order_max
+  let clamped = @lib.make_bwe_config(100, 3, bounds, 25, 2, 5, 0.5)
+  assert_true(clamped.order_max == 2)
+  assert_true(clamped.order_min == 2)
+}
+
+///|
+test "BWE: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "BWE: budget boundary counts (0/1/2/49/50/51/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  for budget in [1, 2, 3, 49, 50, 51, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let r0 = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(bad, 4, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+    assert_true(r0.best_solution.length() == 0)
+  }
+  // dim=0/-1：哨兵、0 次调用
+  for bad_dim in [0, -1] {
+    let rd = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(50, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(rd.evaluations == 0 && rd.best_value == 1.0e308)
+    assert_true(rd.best_solution.length() == 0)
+  }
+}
+
+///|
+test "BWE: L4 boundary - budget=1 exactly one init evaluation" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // budget=1：初始化恰好 1 次，不进入贝塞尔绘制
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(1, 3, bounds),
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls.val == 1 && r.evaluations == 1)
+  assert_true(r.best_value.is_finite())
+  // budget=2：初始化 2 个后绘制守卫生效
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(2, 3, bounds),
+    f2,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls2.val == 2 && r2.evaluations == 2)
+}
+
+///|
+test "BWE: L6 counter-example - curve-family loss vs TSD + precision floor" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1：Sph d=10 B=20000 holdout 0/10 vs TSD（0.116 地板 vs 3.9e-118
+  // ——凸包包含不是尺度收缩，无 width 收缩通道）
+  let mut s_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(20000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(20000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rb.best_value {
+      s_wins = s_wins + 1
+    }
+  }
+  assert_true(s_wins >= 9)
+  // 反例 2：Ras d=10 holdout 2/10 vs TSD（33.9 vs 23.9——密集多峰插值劣化）
+  let mut ras_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rb = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rt.best_value < rb.best_value {
+      ras_wins = ras_wins + 1
+    }
+  }
+  assert_true(ras_wins >= 8)
+}
+
+///|
+test "BWE: L6 advantage boundaries - Gri chain vs MRS + Ack d=30 vs TSD" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 亮点边界 1：Gri d=5 holdout 9/10 vs MRS（多点插值轨迹 vs 全维均匀采样）
+  let mut g5_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rb.best_value < rm.best_value {
+      g5_wins = g5_wins + 1
+    }
+  }
+  assert_true(g5_wins >= 8)
+  // 亮点边界 2：Ack d=30 holdout 8/10 vs TSD（高维强欺骗上多点插值微胜）
+  let mut a30_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(6000, 30, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rb.best_value < rt.best_value {
+      a30_wins = a30_wins + 1
+    }
+  }
+  assert_true(a30_wins >= 7)
+  // 亮点边界 3：AckStd d=10 大域 holdout 10/10 vs MRS（8.09 vs 19.49）
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  let mut w10_wins = 0
+  for s in 0..<10 {
+    let seed = (2000 + s).to_double()
+    let rb = @lib.bezier_walk_evolution(
+      @lib.make_bwe_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rb.best_value < rm.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 9)
+}
+
+///|
+test "BWE: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.bezier_walk_evolution(
+    @lib.make_bwe_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

@@ -14953,3 +14953,257 @@ pub fn tumoral_angiogenic_optimization(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+// ===== Bezier Walk Evolution (BWE: bezier trajectory sampling x
+// distance-aware endpoints x adaptive curve-order schedule) =====
+//
+// BWE is adapted from the arxiv abstract "Bezier Walk Evolution (BWE), a
+// geometry-driven optimization framework" (arXiv:2606.26714, 2026-06-25):
+// evolutionary search is reformulated as adaptive trajectory construction -
+// every draw samples a point along a Bezier curve B(u), u ~ U(0,1), whose
+// control points are population members; the curve order ADAPTIVELY varies
+// during evolution, providing a smooth transition from diversified global
+// exploration (high order - many population-derived control points, the
+// trajectory wanders through the population convex hull) to refined local
+// exploitation (low order - near-linear trajectories toward the incumbent
+// best). The abstract gives no formulas, so the registry-level adaptation:
+//   1. START POINT: a random particle (the population keeps feeding the
+//      trajectory geometry);
+//   2. END POINT: with probability p_best the incumbent best (the
+//      distance-aware convergence pull), otherwise another random particle
+//      (pure exploration trajectory);
+//   3. CURVE ORDER k (a degree-k Bezier has k+1 control points): linearly
+//      decreasing from k_max (early, wander through the convex hull of
+//      k-1 random intermediate control points) to k_min = 1 (late,
+//      near-linear interpolation between the two endpoint particles). The
+//      order schedule IS an implicit shrink schedule: high order + random
+//      control points covers the population convex hull, low order confines
+//      the trajectory to the segment between two particles - this directly
+//      answers the TSD lesson (curve-driven motion needs scale matching)
+//      because the shrinkage is built into the order schedule rather than
+//      an explicit width parameter;
+//   4. SAMPLING: candidate = B(u) with a single shared parameter u per
+//      draw (all dimensions move along the same curve point - the walk is
+//      geometry-coherent, unlike per-dimension independent perturbations).
+//
+// Mechanism positioning (build.md 0.2): the math-curve-driven family now
+// has two members - TSD (trochoid: single-point rotation perturbation
+// around a moving particle, registered negative) and BWE (bezier:
+// multi-control-point parameterized path with an order schedule, the
+// registry's first ORDER-scheduled trajectory family). Convex blends of
+// two particles exist (recent_algorithms_2/3, SHOA breeding prior art) but
+// they sample a FIXED point; BWE samples ALONG a parameterized path whose
+// control points change per draw. Main risks (build.md 0.3): when the
+// population has not converged, late low-order trajectories still start at
+// scattered particles - the precision floor is bounded by the
+// particle-to-best distances (no width contraction), and early high-order
+// draws spend budget inside the initial convex hull (wasted on unimodal
+// functions).
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (population init): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (bezier walk draws): guarded per draw (`evaluations < max_evals`);
+//       every draw consumes exactly one evaluation.
+// The global best spans all draws; every candidate is clamped into bounds.
+
+///|
+pub struct BweConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (control-point pool).
+  population_size : Int32
+  /// Maximum curve degree (early-phase exploration depth; degree k has
+  /// k+1 control points).
+  order_max : Int32
+  /// Minimum curve degree (late-phase near-linear exploitation).
+  order_min : Int32
+  /// Probability that the trajectory end point is the incumbent best.
+  p_best : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25; order_max outside [1, 6] -> 3;
+/// order_min outside [1, 6] or above order_max -> 1; p_best outside
+/// [0, 1] -> 0.5.
+pub fn make_bwe_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  order_max : Int32,
+  order_min : Int32,
+  p_best : Double,
+) -> BweConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_max = if order_max >= 1 && order_max <= 6 { order_max } else { 3 }
+  let mut safe_min = if order_min >= 1 && order_min <= 6 {
+    order_min
+  } else {
+    1
+  }
+  if safe_min > safe_max {
+    safe_min = safe_max
+  }
+  let safe_pb = if p_best >= 0.0 && p_best <= 1.0 { p_best } else { 0.5 }
+  BweConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    order_max: safe_max,
+    order_min: safe_min,
+    p_best: safe_pb,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): pool 25 (registry default), degree 3 -> 1 linear schedule,
+/// p_best 0.5.
+pub fn make_bwe_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> BweConfig {
+  make_bwe_config(max_evaluations, dimension, bounds, 25, 3, 1, 0.5)
+}
+
+///|
+/// Bernstein basis b_{i,k}(u) = C(k, i) (1-u)^(k-i) u^i for degree k with
+/// k+1 control points. Small degrees only (k <= 6), so the binomial
+/// coefficients are inlined as rows.
+fn bwe_bernstein(k : Int32, i : Int32, u : Double) -> Double {
+  let c = match k {
+    1 => [1.0, 1.0][i]
+    2 => [1.0, 2.0, 1.0][i]
+    3 => [1.0, 3.0, 3.0, 1.0][i]
+    4 => [1.0, 4.0, 6.0, 4.0, 1.0][i]
+    5 => [1.0, 5.0, 10.0, 10.0, 5.0, 1.0][i]
+    _ => [1.0, 6.0, 15.0, 20.0, 15.0, 6.0, 1.0][i]
+  }
+  c * @math.pow(1.0 - u, (k - i).to_double()) * @math.pow(u, i.to_double())
+}
+
+///|
+/// Bezier Walk Evolution: every draw samples a point along a degree-k
+/// Bezier curve with k+1 control points - a random start particle, k-1
+/// random intermediate particles, and an end point that is the incumbent
+/// best with probability p_best (else another random particle). The degree
+/// decays linearly from order_max to order_min as the budget is spent, so
+/// early draws wander through the population convex hull and late draws
+/// interpolate near-linearly toward the best. The global best spans all
+/// draws.
+pub fn bezier_walk_evolution(
+  config : BweConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let k_max = config.order_max
+  let k_min = config.order_min
+  let p_best = config.p_best
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let n = if pop < max_evals { pop } else { max_evals }
+
+  let pop_x : Array[Array[Double]] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+
+  // ---- Initialization (E1, per-particle guard) ----
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Bezier walk draws (E2, guarded per draw) ----
+  while evaluations < max_evals {
+    // Adaptive degree: equal-share decay - each degree in [k_min, k_max]
+    // owns ~1/(k_max-k_min+1) of the budget. (A plain float decay followed
+    // by truncation collapses the schedule: k_float = k_max - p*(k_max-
+    // k_min) drops below k_min+1 after tiny progress, putting nearly the
+    // whole budget on k_min - sweep evidence: order_max=1 and 2 produced
+    // bit-identical results before this fix.)
+    let progress = evaluations.to_double() / max_evals.to_double()
+    let share = (k_max - k_min + 1).to_double()
+    let mut order = k_max - (progress * share).to_int()
+    if order < k_min {
+      order = k_min
+    }
+    if order > k_max {
+      order = k_max
+    }
+    let n_mid = order - 1 // intermediate control points
+
+    // Control points: start (random particle), order-1 random intermediates,
+    // end (best with probability p_best, else random particle).
+    let mut start = (RNG::next(rng) * pop_x.length().to_double()).to_int()
+    if start >= pop_x.length() {
+      start = pop_x.length() - 1
+    }
+    let mut end = start
+    if RNG::next(rng) < p_best {
+      end = -1 // the best plays the end control point directly
+    } else {
+      end = (RNG::next(rng) * pop_x.length().to_double()).to_int()
+      if end >= pop_x.length() {
+        end = pop_x.length() - 1
+      }
+    }
+    let mids : Array[Array[Double]] = []
+    for _m in 0..<n_mid {
+      let mut mi = (RNG::next(rng) * pop_x.length().to_double()).to_int()
+      if mi >= pop_x.length() {
+        mi = pop_x.length() - 1
+      }
+      mids.push(pop_x[mi])
+    }
+
+    let u = RNG::next(rng)
+    let candidate : Array[Double] = []
+    for d in 0..<dim {
+      let mut acc = 0.0
+      // P_0: start particle
+      acc = acc + bwe_bernstein(order, 0, u) * pop_x[start][d]
+      // P_1 .. P_{order-1}: intermediate random particles
+      for m in 0..<n_mid {
+        acc = acc + bwe_bernstein(order, m + 1, u) * mids[m][d]
+      }
+      // P_order: end point (best or random particle)
+      let end_val = if end < 0 { best[d] } else { pop_x[end][d] }
+      acc = acc + bwe_bernstein(order, order, u) * end_val
+      candidate.push(bounds.clamp(acc))
+    }
+    let v = evaluate(f, candidate)
+    evaluations = evaluations + 1
+    if v < best_value {
+      best_value = v
+      best = candidate
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

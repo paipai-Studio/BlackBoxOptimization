@@ -2989,6 +2989,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       tumoral_angiogenic_optimization(make_tao_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Bezier Walk Evolution",
+    run: (e, d, b, r, f) => {
+      bezier_walk_evolution(make_bwe_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
