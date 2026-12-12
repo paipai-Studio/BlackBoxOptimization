@@ -13927,3 +13927,370 @@ test "LEL: L7 stress (d=30 B=2000 completes with exact accounting)" {
   assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
   assert_true(r.best_solution.length() == 30)
 }
+
+// ===== DVO (Drain-Vortex Optimization) — 条款 1 正面登记 =====
+//
+// Phase 3 探针口径与结论（test/probe_dvo.mbt 已按 build.md 3.10 删除）：
+// - 来源：arxiv 2605.08883 "Drain-Vortex Optimization"（2026-05-09，摘要
+//   适配；摘要无公式，偏差登记：①切向平面=Gram-Schmidt 随机正交化 ②
+//   正则化自由涡 v_t=γ·ε²·r/(r²+ε²)——1/r 灵魂保留+近场线性归零（步长
+//   尺度 O(γ·r) 而非 O(span)）③drain 中心=按适应度 top-k 选择 ④core
+//   算子=逐轮 width 收缩（LJ 先例）⑤远场噪声=半径尺度 0.15·r（span 尺
+//   度噪声使高维粒子永困 far——Δr² 增量∝d 压倒 ∝r² 的引力收缩）。
+//   矩阵：5 函数 × d=5,10,20,30 × B=200d × 10 seeds（[-5,5]）；预算曲
+//   线 Sph/Ros/Gri B=20d/2000d；大域 GriStd/AckStd/RasStd d=10/30；参
+//   数扫描 gamma {0.1,0.2,0.3,0.5,1.0} × n_drains {1,3,6} × shrink
+//   {0.85,0.90,0.95} × switch_prob {0,0.05,0.2}；holdout seeds 201-205
+//   复验。参照 RS/DDS/CD/VSA/TSD/MRS。
+// - 结果（条款 1 正面）：**AckStd 大域 holdout d=10 4/5、d=20 5/5、d=30
+//   5/5**（med 3.87/4.38/5.65 vs MRS 19.4——-72~-80%）+ **Gri d=10 聚集
+//   打破三重复现**（调参 7/10 vs MRS + 8/10 vs DDS、holdout 5/5、高预算
+//   B=20000 9/10——med 0.0066 vs 0.4221 = -98%）+ **vs TSD 机制对照全
+//   线碾压**（Ack d=10 9/10、Ack d=30 10/10、Sph d=30 10/10、Ros d=30
+//   10/10、Gri d=30 7/10）+ Sph d=5 B=10000 指数精度 1.3e-16 succ 10/10
+//   （低维高预算下 width 通道完整）。灾难：Sph 中高维精度地板（d=10
+//   0.05-0.003 / d=30 0.69 vs MRS 1e-15 级——多粒子聚拢共享 width 的结
+//   构性代价）、Ack [-5,5] 全维 0/10 vs MRS、Ras 全维 0/10（密集局部最
+//   优困死）、Ros d=30 180 vs MRS 109。
+// - 机理（三条，入记忆）：①**距离调度的旋转 > 相位调度的旋转**（vs TSD
+//   全线碾压——自由涡正则化使旋转强度随半径衰减，旋转与精修兼容；TSD
+//   固定相位旋转在精修期干扰——旋转类运动必需距离调度）；②**多 drain
+//   盆地分配打破 Gri 聚集**（3 个独立聚拢中心 vs 单 incumbent 聚集
+//   0.4221 恒定——空间化的组间分层，ZIVARI 分组接力的引力版）；③
+//   **width 时钟必须以轮为单位**（逐评估调度在 d=30 灾难 4.41 vs 0.27
+//   ——高维聚拢完成前 width 已耗尽；精度地板=多粒子聚拢残余散布，单点
+//   incumbent 族无此约束）。
+// - 判定（build.md 0.6 条款 1）：AckStd d=10/20/30 + Gri d=10 稳定优于
+//   RS 与强基线 MRS/DDS（holdout 复现）→ 正面登记；反例（Sph 中高维地
+//   板 / Ack [-5,5] / Ras 密集多峰 / Ros d=30）同步固化。文献路线第十九轮。
+
+///|
+test "DVO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Drain-Vortex Optimization" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_dvo_config(100, 3, bounds, 0, 99, 5.0, 1.5, 2.0)
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.n_drains == 3)
+  assert_true(fallback.gamma == 0.3)
+  assert_true(fallback.shrink == 0.95)
+  assert_true(fallback.switch_prob == 0.05)
+}
+
+///|
+test "DVO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "DVO: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let r0 = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(bad, 4, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(r0.evaluations == 0 && r0.best_value == 1.0e308)
+    assert_true(r0.best_solution.length() == 0)
+  }
+  // dim=0/-1：哨兵、0 次调用
+  for bad_dim in [0, -1] {
+    let rd = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(50, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(1.0),
+    )
+    assert_true(rd.evaluations == 0 && rd.best_value == 1.0e308)
+    assert_true(rd.best_solution.length() == 0)
+  }
+}
+
+///|
+test "DVO: L4 boundary - budget=1 exactly one init evaluation" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // budget=1：初始化恰好 1 次，不进入主循环（E2 守卫）
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.sphere_function(x)
+  }
+  let r = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(1, 3, bounds),
+    f,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls.val == 1 && r.evaluations == 1)
+  assert_true(r.best_value.is_finite())
+  // budget=2：初始化 2 个后主循环守卫生效（E2 逐粒子守卫）
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(2, 3, bounds),
+    f2,
+    @lib.make_rng(9.0),
+  )
+  assert_true(calls2.val == 2 && r2.evaluations == 2)
+}
+
+///|
+test "DVO: L5 advantage cells - AckStd wide-domain + Gri aggregation (holdout)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let wide = @lib.make_bounds(-32.768, 32.768)
+  // 优势固化 1：AckStd d=10 holdout 4/5 vs MRS（med 3.87 vs 19.4）
+  let mut w10_wins = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rv.best_value < rm.best_value {
+      w10_wins = w10_wins + 1
+    }
+  }
+  assert_true(w10_wins >= 3)
+  // 优势固化 2：AckStd d=30 holdout 5/5 vs MRS（med 5.65 vs 19.5）
+  let mut w30_wins = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, wide),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rv.best_value < rm.best_value {
+      w30_wins = w30_wins + 1
+    }
+  }
+  assert_true(w30_wins >= 4)
+  // 优势固化 3：Gri d=10 holdout 5/5 vs MRS（med 0.0066 vs 0.4221 = -98%）
+  let mut g10_wins = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if rv.best_value < rm.best_value {
+      g10_wins = g10_wins + 1
+    }
+  }
+  assert_true(g10_wins >= 4)
+  // 优势固化 4：vs TSD 机制对照 Ack d=10（调参 seeds 9/10——距离调度的
+  // 旋转对相位调度的旋转）
+  let mut t10_wins = 0
+  for s in 0..<10 {
+    let seed = (11 + s).to_double()
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rt = @lib.trochoid_search(
+      @lib.make_tsd_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rv.best_value < rt.best_value {
+      t10_wins = t10_wins + 1
+    }
+  }
+  assert_true(t10_wins >= 7)
+}
+
+///|
+test "DVO: L6 counter-examples - precision floor + deception traps" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 反例 1：Sph d=10 holdout 0/5 vs MRS（0.035 vs 1e-15 级——多粒子聚拢
+  // 共享 width 的精度地板）
+  let mut s10_mrs = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rv.best_value {
+      s10_mrs = s10_mrs + 1
+    }
+  }
+  assert_true(s10_mrs >= 4)
+  // 反例 2：Ack [-5,5] d=10 holdout 0/5 vs MRS（0.72 vs 3.1e-8——强欺骗
+  // 多峰困死）
+  let mut ack_mrs = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, bounds),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rv.best_value {
+      ack_mrs = ack_mrs + 1
+    }
+  }
+  assert_true(ack_mrs >= 4)
+  // 反例 3：Ras d=10 holdout 0/5 vs MRS（38.4 vs 11.3——密集局部最优下
+  // drain 聚拢早熟困死）
+  let mut ras_mrs = 0
+  for s in 0..<5 {
+    let seed = (201 + s).to_double()
+    let rm = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let rv = @lib.drain_vortex_optimization(
+      @lib.make_dvo_default_config(2000, 10, bounds),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if rm.best_value < rv.best_value {
+      ras_mrs = ras_mrs + 1
+    }
+  }
+  assert_true(ras_mrs >= 4)
+}
+
+///|
+test "DVO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.drain_vortex_optimization(
+    @lib.make_dvo_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}

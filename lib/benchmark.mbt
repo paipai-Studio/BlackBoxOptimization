@@ -3001,6 +3001,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       loop_extrusion_linkage(make_lel_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Drain-Vortex Optimization",
+    run: (e, d, b, r, f) => {
+      drain_vortex_optimization(make_dvo_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

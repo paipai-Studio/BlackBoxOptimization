@@ -15502,3 +15502,359 @@ pub fn loop_extrusion_linkage(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Drain-Vortex Optimization (DVO: multi-drain vortex field x
+// radial-tangential decomposition x distance-scheduled three phases) =====
+//
+// DVO is adapted from the arxiv abstract "Drain-Vortex Optimization: A
+// Population-Based Metaheuristic Inspired by Multi-Drain Free-Vortex Flow"
+// (arXiv:2605.08883, 2026-05-09): a population-based metaheuristic that
+// models each candidate solution as a particle moving in a multi-drain
+// vortex field. The abstract gives no formulas, so the registry-level
+// adaptation keeps the four soul components with registered deviations:
+//   1. RADIAL-TANGENTIAL DECOMPOSITION: the update rule decomposes motion
+//      into radial attraction toward the assigned drain centre and a
+//      tangential rotation governed by a regularized free-vortex law
+//      (v_t = gamma * r_n / (r_n^2 + eps^2) in normalized distance units:
+//      far particles rotate slowly, near particles rotate at the capped
+//      rate - the abstract's "regularized free-vortex law" without
+//      formulas). Deviation: the tangential plane is chosen per draw by
+//      Gram-Schmidt orthogonalization of a random vector against the
+//      radial direction (the abstract does not specify the plane rule);
+//   2. THREE-PHASE DISTANCE SCHEDULE: far-field exploration (normalized
+//      distance > 0.5: isotropic large steps), spiral inward motion
+//      (radial shrink + tangential rotation), and localized core
+//      exploitation (<= 0.15: pure geometric width-shrink sampling,
+//      LJ-style prior art) - the abstract's "three-phase mechanism
+//      switches between far-field exploration, spiral inward motion, and
+//      localized core exploitation according to the normalized distance to
+//      the assigned drain";
+//   3. BASIN ASSIGNMENT: each particle is assigned to one of the top-k
+//      fitness particles used as drain centres (population-level vortex
+//      basin assignment) with a small per-round probability of random
+//      basin switching. Deviation: the abstract does not specify how
+//      drain centres are chosen - top-fitness selection is the greedy
+//      reading of "radial attraction toward selected drain centres";
+//   4. CORE OPERATOR: geometric width shrink per round (LJ convention;
+//      the abstract states "adaptive spiral exploitation" without a
+//      schedule). Without an explicit shrink channel the family stays at
+//      population-scatter precision (the 0.2b precision-floor lesson:
+//      PCIA/BSO/AHO/EOSA/CMDO/SHOA all registered negative for exactly
+//      this).
+//
+// Mechanism positioning (build.md 0.2): closest neighbours are VSA
+// (single-vortex centre with a per-round radius collapse around the best),
+// SPO (2-D spiral rotation matrices around the best), and TSD (cycloidal
+// phase-scheduled translation + rotation). DVO differs by (a) MULTI drains
+// with basin assignment (basin-level diversity vs single-centre collapse),
+// (b) the DISTANCE schedule - rotation strength decays with radius, while
+// TSD rotates on phase regardless of distance and paid a 550x Sphere
+// penalty for small-domain oscillation, and (c) an explicit core phase
+// with geometric width shrink. Main risks (build.md 0.3): the paper itself
+// reports DVO is "less competitive on simple scalable classical functions"
+// (Sphere cells are expected counterexamples), and the spiral rotation may
+// hurt Rosenbrock's narrow valley.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1 (population init): each of the pop particles is evaluated once with
+//       the shared guard; pop is clamped to [1, max_evaluations].
+//   E2 (per-particle move): guarded per particle (`evaluations <
+//       max_evals`); every moved particle consumes exactly one evaluation.
+//       Drain re-selection, basin switching, and phase scheduling consume
+//       no evaluations (pure computation).
+// The global best spans all rounds; every candidate is clamped.
+
+///|
+pub struct DvoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Population size (clamped to [1, max_evaluations] at run time).
+  population_size : Int32
+  /// Number of drain centres (top-fitness particles).
+  n_drains : Int32
+  /// Tangential vortex strength (normalized span ratio).
+  gamma : Double
+  /// Geometric shrink rate of the core-phase width per round.
+  shrink : Double
+  /// Per-round probability of random basin switching.
+  switch_prob : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25; n_drains outside [1, pop] -> 3; gamma
+/// outside (0, 2] -> 0.3; shrink outside (0, 1) -> 0.95; switch_prob
+/// outside [0, 1) -> 0.05.
+pub fn make_dvo_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  n_drains : Int32,
+  gamma : Double,
+  shrink : Double,
+  switch_prob : Double,
+) -> DvoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_drains = if n_drains >= 1 && n_drains <= safe_pop {
+    n_drains
+  } else {
+    3
+  }
+  let safe_gamma = if gamma > 0.0 && gamma <= 2.0 { gamma } else { 0.3 }
+  let safe_shrink = if shrink > 0.0 && shrink < 1.0 { shrink } else { 0.95 }
+  let safe_switch = if switch_prob >= 0.0 && switch_prob < 1.0 {
+    switch_prob
+  } else {
+    0.05
+  }
+  DvoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    n_drains: safe_drains,
+    gamma: safe_gamma,
+    shrink: safe_shrink,
+    switch_prob: safe_switch,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): seed pool 25 (registry convention), 3 drains, vortex strength
+/// 0.3, core shrink 0.95 per round, basin switch probability 0.05.
+pub fn make_dvo_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> DvoConfig {
+  make_dvo_config(max_evaluations, dimension, bounds, 25, 3, 0.3, 0.95, 0.05)
+}
+
+///|
+/// Drain-Vortex Optimization: each particle lives in a multi-drain vortex
+/// field. Every round the top-fitness particles become drain centres; each
+/// particle either switches basin at random, or moves according to its
+/// normalized distance to the assigned drain - far-field isotropic
+/// exploration, spiral inward motion (radial attraction + free-vortex
+/// tangential rotation), or localized core width-shrink exploitation. The
+/// core width shrinks geometrically per round. Greedy acceptance: a
+/// particle moves only onto a strictly better position.
+pub fn drain_vortex_optimization(
+  config : DvoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let gamma = config.gamma
+  let shrink = config.shrink
+  let switch_prob = config.switch_prob
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let span = (bounds.max - bounds.min).abs()
+  let width_floor = if span > 0.0 { span * 1.0e-300 } else { 1.0 }
+  // Distance-schedule thresholds (normalized units) and the radial gain
+  // are fixed constants; the tunable surface is (gamma, shrink,
+  // switch_prob, n_drains).
+  let far_th = 0.5
+  let core_th = 0.15
+  let radial_gain = 0.2
+  let vortex_eps = 0.5
+  let far_step = 0.15
+
+  let n : Int32 = (if pop < max_evals { pop } else { max_evals }).to_int()
+  let nd : Int32 = (if config.n_drains < n { config.n_drains } else { n }).to_int()
+  if nd < 1 {
+    // Unreachable (n >= 1 and n_drains >= 1), kept as a defensive clamp.
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  // ---- Initialization (E1, per-particle guard) ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_f : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_f.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Basin assignment: particle -> drain slot (round-robin seed) ----
+  let assign : Array[Int32] = []
+  for j in 0..<n {
+    assign.push(j % nd)
+  }
+
+  // Drain centre selection: the nd best-fitness particles (pure
+  // computation, O(nd * n) partial selection, nd <= 3 by default).
+  fn select_drains() -> Array[Int32] {
+    let chosen : Array[Bool] = Array::make(n, false)
+    let out : Array[Int32] = []
+    for _k in 0..<nd {
+      let mut bi = -1
+      for i in 0..<n {
+        if chosen[i] {
+          continue
+        }
+        if bi < 0 || pop_f[i] < pop_f[bi] {
+          bi = i
+        }
+      }
+      if bi < 0 {
+        break
+      }
+      chosen[bi] = true
+      out.push(bi)
+    }
+    out
+  }
+
+  let mut width = if span < width_floor { width_floor } else { span }
+
+  // ---- Main loop (E2, guarded per particle) ----
+  while evaluations < max_evals {
+    // Re-select drain centres (no evaluation cost).
+    let drains = select_drains()
+    for p in 0..<n {
+      if evaluations >= max_evals {
+        break
+      }
+      // Random basin switching (no evaluation cost).
+      if RNG::next(rng) < switch_prob {
+        let mut slot = (RNG::next(rng) * nd.to_double()).to_int()
+        if slot >= nd {
+          slot = nd - 1
+        }
+        assign[p] = slot
+      }
+      let drain = pop_x[drains[assign[p]]]
+      // Radial distance to the assigned drain.
+      let mut r_norm = 0.0
+      for d in 0..<dim {
+        let diff = pop_x[p][d] - drain[d]
+        r_norm = r_norm + diff * diff
+      }
+      r_norm = r_norm.sqrt()
+      // Normalized distance; degenerate bounds (span == 0) force the core
+      // phase, where clamping already collapses every coordinate.
+      let r_n = if span > 0.0 { r_norm / span } else { 0.0 }
+      let candidate = pop_x[p].copy()
+      if r_n > far_th {
+        // Far-field exploration: radial attraction plus exploration
+        // noise scaling with the radius. A span-scaled noise makes the
+        // per-round squared-distance increment grow like d while the
+        // pull only shrinks like r^2, so in high dimensions the balance
+        // point sits outside the far threshold and particles freeze far
+        // from every drain forever; radius-scaled noise keeps the net
+        // drift contractive for every d (far_step^2 * d / 3 stays below
+        // 2 * radial_gain over the tested dimension range).
+        let step = far_step * r_norm
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate[d] = bounds.clamp(
+            pop_x[p][d] + u * step + radial_gain * (drain[d] - pop_x[p][d]),
+          )
+        }
+      } else if r_n > core_th {
+        // Spiral inward: radial attraction + tangential rotation. The
+        // tangential plane is picked per draw by Gram-Schmidt
+        // orthogonalization of a random vector against the radial
+        // direction; dim == 1 degenerates to pure radial motion.
+        let tang : Array[Double] = []
+        for _d in 0..<dim {
+          tang.push(RNG::next(rng) * 2.0 - 1.0)
+        }
+        let mut tang_norm = 0.0
+        if r_norm > 0.0 {
+          let mut dot = 0.0
+          for d in 0..<dim {
+            let ru = (pop_x[p][d] - drain[d]) / r_norm
+            dot = dot + tang[d] * ru
+          }
+          for d in 0..<dim {
+            let ru = (pop_x[p][d] - drain[d]) / r_norm
+            tang[d] = tang[d] - dot * ru
+            tang_norm = tang_norm + tang[d] * tang[d]
+          }
+          tang_norm = tang_norm.sqrt()
+        }
+        // Regularized free-vortex tangential speed: far field decays as
+        // 1/r (the free-vortex soul), near field falls off linearly to
+        // zero so the rotation melts into the core precision channel
+        // (v_t ~ gamma * eps^2 * r_n / (r_n^2 + eps^2), no singularity,
+        // step scale O(gamma * r_norm) instead of O(span)).
+        let v_t = gamma *
+          vortex_eps *
+          vortex_eps *
+          r_n /
+          (r_n * r_n + vortex_eps * vortex_eps)
+        let t_amp = if tang_norm > 1.0e-12 {
+          v_t * span / tang_norm
+        } else {
+          0.0
+        }
+        for d in 0..<dim {
+          let delta = -radial_gain * (pop_x[p][d] - drain[d]) + t_amp * tang[d]
+          candidate[d] = bounds.clamp(pop_x[p][d] + delta)
+        }
+      } else {
+        // Core exploitation: geometric width-shrink sampling (no rotation,
+        // no radial pull - the LJ-style precision channel).
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate[d] = bounds.clamp(pop_x[p][d] + u * width / 2.0)
+        }
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_f[p] {
+        pop_x[p] = candidate
+        pop_f[p] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    // Geometric width shrink per ROUND (with a floor far below the
+    // reachable minimum: the protective-clamp lesson from WCG). A
+    // per-evaluation schedule burns the width before high-dimensional
+    // populations finish converging onto their drains (probed: Sph d=30
+    // 0.265 per-round vs 4.41 per-evaluation) - the width clock must run
+    // on rounds, not evaluations.
+    width = width * shrink
+    if width < width_floor {
+      width = width_floor
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
