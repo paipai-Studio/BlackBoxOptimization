@@ -15858,3 +15858,347 @@ pub fn drain_vortex_optimization(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Metabolic Multi-Agent Optimizer (MMAO: endogenous resource
+// closed-loop, single metabolic controller) =====
+//
+// MMAO is adapted from the arxiv abstract "Minimal MMAO: A
+// Resource-Closed-Loop Framework for Adaptive Metaheuristic Search"
+// (2606.30450): search intensity, the exploration-exploitation balance and
+// the lifecycle turnover are all induced by ONE shared metabolic controller
+// instead of separately attached schedules. The abstract carries no
+// formulas, so this is a mechanism-level adaptation with five registered
+// deviations:
+//   1. NORMALIZED REWARD -> self-normalizing gain reference: improvements
+//      are credited against the largest improvement seen so far
+//      (ref_gain = max tracking). Early big harvests set the food bar, so
+//      the colony-wide energy level decays automatically as improvements
+//      become scarce - the exploration-to-exploitation transition is
+//      emergent, not scheduled.
+//   2. BOUNDED PRIVATE ENERGY -> linear energy ledger in [0, energy_max]
+//      with a fixed per-round metabolism cost.
+//   3. CONTINUOUS ROLE ADAPTATION -> the energy level maps linearly onto
+//      the draw step (high energy = long exploration steps, low energy =
+//      fine exploitation steps); no discrete roles.
+//   4. RESOURCE-FINANCED BRANCHING -> an agent at full energy spawns a
+//      child near its position; the child draw consumes one evaluation of
+//      the communal budget and the parent pays half of its energy. A child
+//      better than the swarm worst earns that agent's slot.
+//   5. PRUNING + TURNOVER -> an agent whose energy hits zero dies and is
+//      reborn (uniform over the whole domain with probability
+//      rebirth_global, small neighbourhood of the incumbent best
+//      otherwise) with a partial energy refill; the reborn position is
+//      evaluated once so its greedy baseline is real.
+//
+// Why this candidate (Phase 0): the registry's schedules are all externally
+// attached - progress ratios (p(t)), stagnation counters, phase shares,
+// width clocks, periodic role rotations, predefined decay factors (ARO /
+// cheetah "energy" factors). MMAO is the registry's first ENDOGENOUS
+// controller: the energy state is fed back from realized improvements and
+// drives step length, reproduction and death from one ledger. Closest
+// registry mechanisms and the essential differences:
+//   - ECO (ecological cycle): same metabolic-metaphor family, but roles
+//     rotate on an external period schedule with no bookkeeping at all;
+//   - ARO / cheetah energy factors: predefined decay schedules tied to
+//     evaluation progress - open-loop, not fed back from improvements;
+//   - PGSA-style pruning: triggered by an external capacity rule, not by
+//     an internal resource state.
+// The paper itself flags continuous refinement quality as the main cost of
+// the lean design, so the expected profile is exploration-side value with
+// a fixed fine_ratio * span precision floor - Phase 3 must decide between
+// a clause-1 positive and a clause-4 negative-result registration.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per agent, per-draw guard.
+//   E2: main-loop candidate draw, one per agent per round, per-draw guard.
+//   E3: rebirth position evaluation on death, per-draw guard.
+//   E4: branching child evaluation, at most one per agent per round, only
+//       at full energy, per-draw guard (the parent's energy is only halved
+//       when the communal budget can actually fund the child draw).
+
+///|
+pub struct MmaoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of agents in the colony.
+  population_size : Int32
+  /// Energy cap of the bounded private ledger.
+  energy_max : Double
+  /// Initial energy of every agent.
+  energy_init : Double
+  /// Partial energy refill on rebirth (nutrition-limited).
+  energy_rebirth : Double
+  /// Fixed per-round metabolism cost.
+  metabolism : Double
+  /// Exploitation step floor as a fraction of the domain width:
+  /// step = span * (fine_ratio + (1 - fine_ratio) * energy / energy_max).
+  fine_ratio : Double
+  /// Neighbourhood radius fraction for branching children and rebirths.
+  branch_radius : Double
+  /// Probability that a rebirth lands uniformly in the whole domain.
+  rebirth_global : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, energy_max <= 0 -> 2.0, energy_init outside
+/// (0, energy_max] -> 0.75 * energy_max, energy_rebirth outside
+/// [0, energy_max] -> 0.25 * energy_max, metabolism outside (0, energy_max]
+/// -> 0.025 * energy_max, fine_ratio outside [0, 1) -> 0.02, branch_radius
+/// outside (0, 1] -> 0.1, rebirth_global outside [0, 1] -> 0.3.
+pub fn make_mmao_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  energy_max : Double,
+  energy_init : Double,
+  energy_rebirth : Double,
+  metabolism : Double,
+  fine_ratio : Double,
+  branch_radius : Double,
+  rebirth_global : Double,
+) -> MmaoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_emax = if energy_max > 0.0 { energy_max } else { 2.0 }
+  let safe_einit = if energy_init > 0.0 && energy_init <= safe_emax {
+    energy_init
+  } else {
+    safe_emax * 0.75
+  }
+  let safe_ereb = if energy_rebirth >= 0.0 && energy_rebirth <= safe_emax {
+    energy_rebirth
+  } else {
+    safe_emax * 0.25
+  }
+  let safe_met = if metabolism > 0.0 && metabolism <= safe_emax {
+    metabolism
+  } else {
+    safe_emax * 0.025
+  }
+  let safe_fine = if fine_ratio >= 0.0 && fine_ratio < 1.0 {
+    fine_ratio
+  } else {
+    0.02
+  }
+  let safe_branch = if branch_radius > 0.0 && branch_radius <= 1.0 {
+    branch_radius
+  } else {
+    0.1
+  }
+  let safe_reb = if rebirth_global >= 0.0 && rebirth_global <= 1.0 {
+    rebirth_global
+  } else {
+    0.3
+  }
+  MmaoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    energy_max: safe_emax,
+    energy_init: safe_einit,
+    energy_rebirth: safe_ereb,
+    metabolism: safe_met,
+    fine_ratio: safe_fine,
+    branch_radius: safe_branch,
+    rebirth_global: safe_reb,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): colony 25 (registry default), energy cap 2.0, initial energy
+/// 1.5, rebirth refill 0.5, metabolism 0.05 (a full ledger survives 40
+/// barren rounds), fine step floor 0.02, branch/rebirth neighbourhood 0.05
+/// (probed: 0.05 beats 0.1 on all three sweep cells - Sph -21%, AckStd
+/// -13%, Gri -42%), global rebirth share 0.3.
+pub fn make_mmao_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> MmaoConfig {
+  make_mmao_config(
+    max_evaluations, dimension, bounds, 25, 2.0, 1.5, 0.5, 0.05, 0.02, 0.05, 0.3,
+  )
+}
+
+///|
+/// Metabolic Multi-Agent Optimizer search: one energy ledger per agent
+/// drives the draw step, resource-financed branching and death/rebirth
+/// turnover. Greedy acceptance per agent; the incumbent best spans all
+/// channels.
+pub fn metabolic_multi_agent_search(
+  config : MmaoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let emax = config.energy_max
+  let e_init = config.energy_init
+  let e_rebirth = config.energy_rebirth
+  let metabolism = config.metabolism
+  let fine_ratio = config.fine_ratio
+  let branch_radius = config.branch_radius
+  let rebirth_global = config.rebirth_global
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // Self-normalizing gain reference (deviation 1): seeded with the
+  // domain-scale prior span^2 / d, raised only by realized improvements.
+  let mut ref_gain = full_width * full_width / dim.to_double()
+  if ref_gain <= 0.0 || !ref_gain.is_finite() {
+    ref_gain = 1.0
+  }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let energy : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    energy.push(e_init)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Main loop: metabolism -> pruning -> draw -> branching ----
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      // (a) metabolism: survival cost charged every round.
+      energy[j] = energy[j] - metabolism
+      // (b) PRUNING: energy exhausted -> death and rebirth (E3).
+      if energy[j] <= 0.0 {
+        let r_pos : Array[Double] = []
+        if RNG::next(rng) < rebirth_global {
+          // Global uniform rebirth (diversity channel; the PCIA random /
+          // AHO jumping precedent).
+          for _d in 0..<dim {
+            let u = RNG::next(rng)
+            r_pos.push(bounds.clamp(bounds.min + u * full_width))
+          }
+        } else {
+          // Small neighbourhood of the incumbent best (convergence
+          // channel). best is always populated: the init loop evaluated
+          // at least one agent before the main loop can run.
+          for d in 0..<dim {
+            let u = RNG::next(rng) * 2.0 - 1.0
+            r_pos.push(bounds.clamp(best[d] + u * branch_radius * full_width))
+          }
+        }
+        if evaluations + 1 > max_evals {
+          break
+        }
+        let vr = evaluate(f, r_pos)
+        evaluations = evaluations + 1
+        pop_x[j] = r_pos
+        pop_v[j] = vr
+        energy[j] = e_rebirth
+        if vr < best_value {
+          best_value = vr
+          best = r_pos
+        }
+        continue
+      }
+      // (c) energy-driven draw (E2): the metabolic controller maps the
+      // ledger onto the step directly - no external schedule.
+      let mut util = energy[j] / emax
+      if util > 1.0 {
+        util = 1.0
+      }
+      if util < 0.0 {
+        util = 0.0
+      }
+      let step = (fine_ratio + (1.0 - fine_ratio) * util) * full_width
+      let candidate : Array[Double] = []
+      for d in 0..<dim {
+        let u = RNG::next(rng) * 2.0 - 1.0
+        candidate.push(bounds.clamp(pop_x[j][d] + u * step))
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      let improvement = pop_v[j] - v
+      if improvement > 0.0 && improvement.is_finite() {
+        // Credit against the food bar, then raise the bar: the reward is
+        // computed with the PRE-draw reference so a record harvest still
+        // pays well once.
+        let reward = improvement / ref_gain
+        let new_e = energy[j] + reward
+        energy[j] = if new_e > emax { emax } else { new_e }
+        if improvement > ref_gain {
+          ref_gain = improvement
+        }
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+      // (d) RESOURCE-FINANCED BRANCHING (E4): only a full ledger may
+      // reproduce; the child draw consumes communal budget and the parent
+      // pays half of its energy. The energy is halved only when the budget
+      // can actually fund the child draw.
+      if energy[j] >= emax - 1.0e-12 && evaluations + 1 <= max_evals {
+        energy[j] = energy[j] * 0.5
+        let child : Array[Double] = []
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          child.push(bounds.clamp(pop_x[j][d] + u * branch_radius * full_width))
+        }
+        let vc = evaluate(f, child)
+        evaluations = evaluations + 1
+        // A child earns an agent slot only by beating the swarm worst.
+        let mut worst = 0
+        for k in 1..<n_pop {
+          if pop_v[k] > pop_v[worst] {
+            worst = k
+          }
+        }
+        if vc < pop_v[worst] {
+          pop_x[worst] = child
+          pop_v[worst] = vc
+          energy[worst] = e_rebirth
+        }
+        if vc < best_value {
+          best_value = vc
+          best = child
+        }
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}

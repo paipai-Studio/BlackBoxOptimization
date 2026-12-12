@@ -3007,6 +3007,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       drain_vortex_optimization(make_dvo_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Metabolic Multi-Agent Optimizer",
+    run: (e, d, b, r, f) => {
+      metabolic_multi_agent_search(make_mmao_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

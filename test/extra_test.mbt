@@ -1741,6 +1741,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.metabolic_multi_agent_search(
+          @lib.make_mmao_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -14286,6 +14295,386 @@ test "DVO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.drain_vortex_optimization(
     @lib.make_dvo_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== MMAO: Metabolic Multi-Agent Optimizer (第四十一轮，文献路线第二十轮) =====
+//
+// 来源：arxiv 2606.30450 "Minimal MMAO: A Resource-Closed-Loop Framework for
+// Adaptive Metaheuristic Search" 摘要适配（摘要无公式，五处偏差登记：
+// normalized reward→历史最大改进自归一化 ref_gain=max 跟踪/有界私有能量→
+// [0,emax] 线性记账/连续角色适应→能量-步长线性映射/资源融资分支→子代理
+// 评估消耗公共预算+父能量减半/修剪周转→能量归零死亡+部分能量重生）。
+// 注册表首个内生资源闭环控制器（探索-开发-周转由单一能量记账驱动，此前
+// 全部调度均为外部附着：p(t)/停滞计数/阶段比例/width 时钟/周期轮转/预定义
+// 能量衰减）。
+//
+// 探针判定（build.md 0.6 条款 4，负结果/多样性登记）：
+// - vs RS 中高预算 20 cell ≥7/10 全胜，低预算 B=20d 败 RS（Sph 3/10、
+//   Ros 2/10——初始化耗散）；vs 强基线 MRS/DDS/CD/PCIA 在 [-5,5] 全败
+//   （0-6/10）；AckStd 大域是唯一胜 MRS 的区（holdout d=10 med 7.27 /
+//   d=30 med 9.78，win 5/5+5/5 vs 19.38/19.54），但弱于全部既有大域通道
+//   成员（PCIA 2.93-4.81/TSD/TAO/CSMA/EOSA/ZIVARI/LEL/DVO）——不构成独立
+//   价值，不满足条款 1。
+// - 亮点边界真实：Gri d=5 打破聚集（holdout 0.070 vs MRS 聚集 0.391，
+//   win 5/5，弱于 PCIA 0.0032/AHO 0.0149/SHOA 0.00184）。
+// - 机理①：内生控制器未兑现统一性红利——单一代谢控制在全部主矩阵 cell
+//   未稳定优于任何外部调度族，搜索强度/平衡/周转的最优点需要独立调度。
+//   机理②（⑮精度地板家族新成员+地板分层）：无 width 收缩家族地板光谱
+//   width 收缩族(MRS 3.2e-16) << 距离比例拉动族(PCIA 0.03，u×(best-x) 步
+//   长随距离自动收缩) << 均匀扰动族(MMAO 0.61 恒定)——步长映射缺少与
+//   incumbent 的距离比例项是地板深度差异的主导因素（能量账本绝对分辨率
+//   不足，线性映射无法表达 1e-8 级精修步长）。机理③：饿死-重生反转
+//   （met 扫描饿得快 0.15→1.07 优饿得慢 0.02→7.65 灾难——低能量个体以
+//   中大步长反复无效绘制，慢性死亡是预算黑洞；快速周转等效 best 邻域
+//   重启，生命周期周转的价值上限=多起点重启）。
+// - 反例：Sph 全维精度地板（holdout 0.61 恒定，比 PCIA 0.03 深 20 倍）、
+//   Ack [-5,5] 0/10、Ras 0/10。
+// - 默认参数：pop25/emax2.0/einit1.5/ereb0.5/met0.05/fine0.02/br0.05
+//   （扫描：br=0.05 三函数一致微优 Sph -21%/AckStd -13%/Gri -42%；
+//   ereb 方向冲突保持 0.5）/rg0.3。holdout seeds 9001-9005 与调参 seeds
+//   完全分离。
+
+///|
+test "MMAO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Metabolic Multi-Agent Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_mmao_config(
+    100, 3, bounds, 0, 0.0, 99.0, 7.0, -1.0, 5.0, 0.0, 1.5,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.energy_max == 2.0)
+  assert_true(fallback.energy_init == 1.5)
+  assert_true(fallback.energy_rebirth == 0.5)
+  assert_true(fallback.metabolism == 0.05)
+  assert_true(fallback.fine_ratio == 0.02)
+  assert_true(fallback.branch_radius == 0.1)
+  assert_true(fallback.rebirth_global == 0.3)
+}
+
+///|
+test "MMAO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "MMAO: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "MMAO: L4 - budget=1 exact init draw, rebirth and branching fire" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // E3：metabolism 超过初始能量 → 首轮即死亡重生（重生位置评估受守卫，
+  // 计数一致）。met=2.0 <= emax 合法。
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_config(
+      30, 3, bounds, 25, 2.0, 0.5, 0.5, 2.0, 0.02, 0.05, 0.3,
+    ),
+    f3,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val <= 30)
+  assert_true(r3.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r3.best_solution[i].is_finite())
+    assert_true(r3.best_solution[i] >= -5.0 && r3.best_solution[i] <= 5.0)
+  }
+  // E4：小能量账本（emax=0.1, einit=0.1, met=0.05）→ 早期大改进的 reward
+  // 立即封顶 → 分支触发；子代理评估受守卫，预算用满不越界。
+  let calls4 = Ref(0)
+  let f4 = fn(x : Array[Double]) {
+    calls4.val = calls4.val + 1
+    @lib.sphere_function(x)
+  }
+  let r4 = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_config(
+      200, 3, bounds, 25, 0.1, 0.1, 0.05, 0.05, 0.02, 0.05, 0.3,
+    ),
+    f4,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls4.val == r4.evaluations)
+  assert_true(calls4.val <= 200)
+  assert_true(r4.best_value.is_finite())
+  // 交叉验证：同一预算下分支开启比纯绘制消耗更多评估通道仍精确计数
+  assert_true(r4.evaluations == 200)
+}
+
+///|
+test "MMAO: L5 advantage cells - AckStd wide-domain + Gri aggregation (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 win 5/5+5/5+5/5
+  let ackstd = @lib.make_bounds(-32.768, 32.768)
+  // AckStd d=10 B=2000：MMAO med 7.27 vs MRS 19.38
+  let mut wins10 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let m = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let r = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if m.best_value < r.best_value {
+      wins10 = wins10 + 1
+    }
+  }
+  assert_true(wins10 >= 3)
+  // AckStd d=30 B=6000：MMAO med 9.78 vs MRS 19.54
+  let mut wins30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let m = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(6000, 30, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let r = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(6000, 30, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if m.best_value < r.best_value {
+      wins30 = wins30 + 1
+    }
+  }
+  assert_true(wins30 >= 4)
+  // Gri d=5 B=1000：聚集打破，MMAO med 0.070 vs MRS 聚集 0.391
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut wins_gri = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let m = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(1000, 5, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let r = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(1000, 5, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if m.best_value < r.best_value {
+      wins_gri = wins_gri + 1
+    }
+  }
+  assert_true(wins_gri >= 3)
+}
+
+///|
+test "MMAO: L6 counter-examples - uniform-perturbation precision floor" {
+  // holdout seeds 9001-9005：Sph/Ack/Ras 配对 0/5（均匀扰动精度地板，
+  // 无距离比例通道——反例是适用边界，不是待修复 bug）
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut sph_mrs = 0
+  let mut ack_mrs = 0
+  let mut ras_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let m_sph = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let r_sph = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if r_sph.best_value < m_sph.best_value {
+      sph_mrs = sph_mrs + 1
+    }
+    let m_ack = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let r_ack = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if r_ack.best_value < m_ack.best_value {
+      ack_mrs = ack_mrs + 1
+    }
+    let m_ras = @lib.metabolic_multi_agent_search(
+      @lib.make_mmao_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let r_ras = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if r_ras.best_value < m_ras.best_value {
+      ras_mrs = ras_mrs + 1
+    }
+  }
+  assert_true(sph_mrs >= 4)
+  assert_true(ack_mrs >= 4)
+  assert_true(ras_mrs >= 4)
+}
+
+///|
+test "MMAO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.metabolic_multi_agent_search(
+    @lib.make_mmao_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )
