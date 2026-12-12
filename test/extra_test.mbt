@@ -1813,6 +1813,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.tiered_latency_search(
+          @lib.make_tls_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -17529,6 +17538,357 @@ test "CWPS: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.clocked_width_proportional_search(
     @lib.make_cwps_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== TLS: Tiered Latency Search (第四十九轮，组合条款 2 自研立项——IECO
+// 底层淘汰→潜伏改造) =====
+//
+// 立项路径：上轮配比自适应候选立项后被双重查重排除（缩写 ACS 被 2496 行
+// 占用/**通道信用自适应族已有 4 个算法**——credit_guided_subset/
+// width_credit_multi_resolution/block_credit BCG/decoupled_width_credit_
+// blocks——配比自适应=credit 族第 5 成员同族内卷排除）→ 换组合方向：
+// **IECO 分层骨架 × VDO 潜伏机理①**——bottom 层"淘汰重置（花评估）"改
+// "潜伏暂停（免费）"+激活 burst 向 best。组合主张=淘汰 vs 潜伏的预算效率
+// 同池配对对照（IECO vs TLS——延续配对实验传统）。
+// 机制（IECO 反转版骨架全保留+单 delta）：三等分层（top 全体对角协方差漫
+// 游强者探索/mid 差分竞争/bottom 教师收敛）+分层协方差估计（top 层自身散
+// 布+全体散布）+ **bottom 停滞潜伏**（stall≥3 潜伏保留位置暂停预算，
+// p_react/latent_cap 激活，激活 burst 向 best 凸组合+精英散布噪声）+全潜
+// 伏安全阀。
+//
+// 探针判定（build.md 0.6 条款 4 组合登记）：**P1 修正案（本轮机理产出）
+// ——淘汰与潜伏是互补双形态而非替代**：Ack 全维 TLS 优（d=5 -61%/d=30
+// -12%——plateau 上淘汰重置的随机彩票必差，潜伏+best 锚定 burst 更优）；
+// **Gri d=10/20 IECO 碾压 TLS**（38 倍/1.9 倍——淘汰重置的全域随机彩票是
+// Gri 打破聚集的多样性引擎，潜伏替代后打破能力消失）；Ras 全维 IECO 优
+// （d=20/30 碾压 10/10）；Ros/Gri d=30/Sph 持平。vs RS 20/20 全胜；vs
+// DDS/MRS/CD 全败（同 IECO）——条款 1 不满足。
+// 机理（P1 修正案+两条）：①**淘汰与潜伏的互补双形态**——重置彩票=强多样
+// 性低质量（多峰打破引擎），潜伏=高质量低多样性（plateau 逃逸），函数结
+// 构决定权衡（plateau 潜伏优/多峰打破需求淘汰优）——**底部停滞的两种处
+// 置各有适用域，混合调度（部分淘汰+部分潜伏）是未探方向**②淘汰重置的双
+// 重角色（多样性引擎+预算消耗）此前未分离——潜伏改造分离出多样性角色后
+// 显形③预算效率不是停滞处置的唯一维度。默认参数：pop25/pf0.5/tp0.6/
+// sfr1e-12/sdec1.0/**lstall3**/lcap10/preact0.2/rblend0.5（IECO 默认+
+// 潜伏参数）。holdout seeds 9001-9005 与调参分离。
+
+///|
+test "TLS: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Tiered Latency Search" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_tls_config(
+    100, 3, bounds, 0, -1.0, 0.0, 0.5, 2.0, 0, -3, 0.0, 9.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.peer_force == 0.5)
+  assert_true(fallback.teacher_pull == 0.6)
+  assert_true(fallback.spread_floor_ratio == 1.0e-12)
+  assert_true(fallback.spread_decay == 1.0)
+  assert_true(fallback.latent_stall == 3)
+  assert_true(fallback.latent_cap == 10)
+  assert_true(fallback.p_react == 0.2)
+  assert_true(fallback.react_blend == 0.5)
+}
+
+///|
+test "TLS: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "TLS: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "TLS: L4 - budget=1 exact init draw, latency cycle under aggressive stall" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 潜伏-强制激活闭环：latent_stall=1+latent_cap=1——安全阀回归防线
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.ackley_function(x)
+  }
+  let r2 = @lib.tiered_latency_search(
+    @lib.make_tls_config(
+      200, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 1, 1, 0.2, 0.5,
+    ),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // 慢激活路径（默认参数）：预算仍精确花满
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(300, 3, bounds),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val == 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "TLS: L5 - modest RS-relative edge (holdout)" {
+  // holdout seeds 9001-9005：主矩阵 Ack 对 IECO 的 -61% 优势在 holdout 消
+  // 失（win 2/5、1/5、3/5——seed 特异，调参-泛化分离第九次复现），唯一
+  // 稳定关系是对 RS 的全胜（主矩阵 20/20）——弱断言固化。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut ack10_rs = 0
+  let mut ras10_rs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t_ack = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let r_ack = @lib.random_search(
+      @lib.make_random_search_config(2000, 10, b),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if t_ack.best_value < r_ack.best_value {
+      ack10_rs = ack10_rs + 1
+    }
+    let t_ras = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let r_ras = @lib.random_search(
+      @lib.make_random_search_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if t_ras.best_value < r_ras.best_value {
+      ras10_rs = ras10_rs + 1
+    }
+  }
+  assert_true(ack10_rs >= 3)
+  assert_true(ras10_rs >= 3)
+}
+
+///|
+test "TLS: L6 counter-examples - elimination lottery is the Gri break engine" {
+  // holdout seeds 9001-9005：Gri d=10/20 IECO 碾压 TLS（38 倍/1.9 倍——
+  // 淘汰重置的全域随机彩票是 Gri 打破聚集的多样性引擎，潜伏替代后打破能
+  // 力消失）；Ras 全维 IECO 优。反例是适用边界，不是待修复 bug。
+  let b = @lib.make_bounds(-5.0, 5.0)
+  let mut gri10 = 0
+  let mut gri20 = 0
+  let mut ras10 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let t10 = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let i10 = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if i10.best_value < t10.best_value {
+      gri10 = gri10 + 1
+    }
+    let t20 = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(4000, 20, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let i20 = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(4000, 20, b),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if i20.best_value < t20.best_value {
+      gri20 = gri20 + 1
+    }
+    let t_ras = @lib.tiered_latency_search(
+      @lib.make_tls_default_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let i_ras = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if i_ras.best_value < t_ras.best_value {
+      ras10 = ras10 + 1
+    }
+  }
+  // holdout 数据：Gri d=10 win 0/5（IECO med 8.1e-4 vs TLS 0.148 = 180
+  // 倍）、d=20 win 0/5（7.6e-5 vs 0.031 = 415 倍）——主矩阵 38 倍/1.9 倍
+  // 在 holdout 加剧，稳定碾压固化；Ras d=10 holdout 反转 TLS 3/5 微优不
+  // 固化（不稳）。
+  assert_true(gri10 >= 4)
+  assert_true(gri20 >= 4)
+}
+
+///|
+test "TLS: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.tiered_latency_search(
+    @lib.make_tls_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

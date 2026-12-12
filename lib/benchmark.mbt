@@ -3059,6 +3059,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       clocked_width_proportional_search(make_cwps_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Tiered Latency Search",
+    run: (e, d, b, r, f) => {
+      tiered_latency_search(make_tls_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 
