@@ -1786,6 +1786,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.kangaroo_escape_search(
+          @lib.make_kes_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -16358,6 +16367,382 @@ test "YO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.yukthi_opus_search(
     @lib.make_yukthi_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== KES: Kangaroo Escape Optimization (第四十六轮，文献路线第二十五轮) =====
+//
+// 来源：arxiv 2609.14249 "A hybrid crossover kangaroo escape optimization
+// framework" 摘要适配（CEC2022+Wilcoxon/Friedman 统计验证；摘要无公式，
+// 四处偏差登记：Lévy 长跳逃逸=重尾步长 s=u^(-1/beta) 截断 step_cap×基础
+// 半径（FHZ Lévy 先例：重尾步长固定地板）/水平交叉=与随机 peer 逐维算术
+// 混合（BLX 先例——信息交换）/垂直交叉=best 拉动差分（DE/BSO 先例——局
+// 部精修）/通道调度=levy_prob 概率逃逸+奇偶轮替双交叉（论文无调度）。
+// 检索：bio-inspired/swarm+continuous/math.OC 三轮角度仅此一候选；
+// quaternion DE 域不适配、cHM/GEGO 已排除。
+//
+// 查重：FHZ（单点爬山+Lévy 重尾步长——重尾固定地板负结果）vs KES 种群
+// 交叉+Lévy 长跳通道；GA/DE 交叉族（BSO 差分/IECO 差分）先例；显示名/
+// 缩写 KES 均未占用。
+//
+// 探针判定（build.md 0.6 条款 4，负结果/多样性登记）：vs RS 20/20 全胜；
+// **vs FHZ（Lévy 家族前科对照）20/20 主矩阵全线碾压+holdout 4-5/5**（交
+// 叉交换通道修复单点重尾地板）；**holdout 低维三杀**：Sph d=5 med 1.26e-5
+// 对 DDS 5.6e-4/VDO 7.0e-4/FHZ 4.4e-3（5/5×3，44 倍）、Gri d=5 med 0.0080
+// 对 DDS 0.392（5/5，49 倍——打破家族第四强确认）、Ack d=5 3/5×2+5/5；
+// GriStd d=30 8.19 vs DDS 129.6（5/5，16 倍）。
+// 反例（固化）：Ras d=5 败 DDS 0/5（密集局部最优交叉无逃逸）、Sph d≥10
+// 败 DDS 10/10×3（⑮地板——Lévy 逃逸通道精修期持续污染）、Gri d≥10/
+// Ack d≥10 全败 vs DDS；vs MRS/CD 全维多数败。
+// 机理（三条）：①**交叉交换通道修复 Lévy 单点重尾地板**（FHZ 20/20 碾压
+// 对照——重尾破坏是单点爬山属性，种群交叉的几何混合稀释重尾破坏——
+// "重尾地板是单点属性而非 Lévy 家族属性"）②⑮地板仍在且被逃逸通道加剧
+// （p_levy 倒 U：0.3 峰值平衡逃逸与污染——Sph 峰 0.3/Gri 峰 0.1 方向冲
+// 突保守保持）③低维优势/高维失败（d=5 全维亮点、d≥10 全败——维度诅咒
+// 下交叉+长跳噪声放大）。
+// 默认参数：pop25/lp0.3（倒 U：Sph 峰 0.3/Gri 峰 0.1 方向冲突）/beta1.5
+// （1.2 Sph 微优 30% 保守）/cap10/cf0.5（倒 U 峰值）/jr0.05（0.1 Sph 微
+// 优但 mean 有 outlier）。holdout seeds 9001-9005 与调参 seeds 分离。
+// 工程教训：Double 幂运算用 @math.pow（.pow 方法 deprecated 弃用警告被
+// deny-warn 升级为错误）。
+
+///|
+test "KES: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Kangaroo Escape Optimization" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_kes_config(
+    100, 3, bounds, 0, -1.0, 0.5, 0.0, 0.0, 0.0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.levy_prob == 0.3)
+  assert_true(fallback.beta == 1.5)
+  assert_true(fallback.step_cap == 10.0)
+  assert_true(fallback.cross_force == 0.5)
+  assert_true(fallback.jump_ratio == 0.05)
+}
+
+///|
+test "KES: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "KES: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "KES: L4 - budget=1 exact init draw, escape channel parity" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // 逃逸通道边界：levy_prob=1.0（纯逃逸随机游走）与 levy_prob=0.0（纯交
+  // 叉）均合法且预算精确花满——通道概率端点回归防线。
+  for lp in [0.0, 1.0] {
+    let calls2 = Ref(0)
+    let f2 = fn(x : Array[Double]) {
+      calls2.val = calls2.val + 1
+      @lib.sphere_function(x)
+    }
+    let r2 = @lib.kangaroo_escape_search(
+      @lib.make_kes_config(100, 3, bounds, 25, lp, 1.5, 10.0, 0.5, 0.05),
+      f2,
+      @lib.make_rng(6.0),
+    )
+    assert_true(calls2.val == r2.evaluations)
+    assert_true(calls2.val == 100)
+    assert_true(r2.best_value.is_finite())
+    for i in 0..<3 {
+      assert_true(r2.best_solution[i].is_finite())
+      assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+    }
+  }
+}
+
+///|
+test "KES: L5 advantage cells - Sph/Gri d=5 sweep + GriStd d=30 (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 vs DDS 5/5+5/5+5/5、
+  // vs VDO 5/5+4/5、vs FHZ 5/5×3
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  // Sph d=5 B=1000：KES med 1.26e-5 vs DDS 5.6e-4 / VDO 7.0e-4 / FHZ 4.4e-3
+  let mut sph5_dds = 0
+  let mut sph5_vdo = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(1000, 5, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(1000, 5, b5, 1.0),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if k.best_value < d.best_value {
+      sph5_dds = sph5_dds + 1
+    }
+    let v = @lib.virus_diffusion_search(
+      @lib.make_vdo_default_config(1000, 5, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if k.best_value < v.best_value {
+      sph5_vdo = sph5_vdo + 1
+    }
+  }
+  assert_true(sph5_dds >= 4)
+  assert_true(sph5_vdo >= 4)
+  // Gri d=5 B=1000：KES med 0.0080 vs DDS 0.392（打破家族第四强确认）
+  let mut gri5 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(1000, 5, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(1000, 5, b5, 1.0),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if k.best_value < d.best_value {
+      gri5 = gri5 + 1
+    }
+  }
+  assert_true(gri5 >= 4)
+  // GriStd d=30 B=6000：KES med 8.19 vs DDS 129.6（16 倍）
+  let gstd = @lib.make_bounds(-600.0, 600.0)
+  let mut gri_std30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(6000, 30, gstd),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(6000, 30, gstd, 1.0),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if k.best_value < d.best_value {
+      gri_std30 = gri_std30 + 1
+    }
+  }
+  assert_true(gri_std30 >= 4)
+}
+
+///|
+test "KES: L6 counter-examples - FHZ sweep reversal + width family + Ras" {
+  // holdout seeds 9001-9005：Ras d=5 败 DDS 0/5（密集局部最优交叉无逃逸）
+  // ；主矩阵 Ras d=10 败 MRS 10/10；Sph d=10 败 DDS 10/10（⑮地板）。
+  // 反例是适用边界，不是待修复 bug。
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let mut ras5_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(1000, 5, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(1000, 5, b5, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d.best_value < k.best_value {
+      ras5_dds = ras5_dds + 1
+    }
+  }
+  assert_true(ras5_dds >= 4)
+  let mut ras10_mrs = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if m.best_value < k.best_value {
+      ras10_mrs = ras10_mrs + 1
+    }
+  }
+  assert_true(ras10_mrs >= 4)
+  let mut sph10_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let k = @lib.kangaroo_escape_search(
+      @lib.make_kes_default_config(2000, 10, b5),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(2000, 10, b5, 1.0),
+      @lib.sphere_function,
+      @lib.make_rng(seed),
+    )
+    if d.best_value < k.best_value {
+      sph10_dds = sph10_dds + 1
+    }
+  }
+  assert_true(sph10_dds >= 4)
+}
+
+///|
+test "KES: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.kangaroo_escape_search(
+    @lib.make_kes_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

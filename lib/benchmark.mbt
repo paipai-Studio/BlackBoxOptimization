@@ -3041,6 +3041,12 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       yukthi_opus_search(make_yukthi_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Kangaroo Escape Optimization",
+    run: (e, d, b, r, f) => {
+      kangaroo_escape_search(make_kes_default_config(e, d, b), f, r)
+    },
+  })
   entries
 }
 

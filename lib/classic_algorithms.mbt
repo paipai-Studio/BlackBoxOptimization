@@ -17805,3 +17805,249 @@ pub fn yukthi_opus_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Kangaroo Escape Optimization (KES: Levy long-jump escape x
+// horizontal-vertical crossover) =====
+//
+// KES is adapted from the arxiv abstract "A hybrid crossover kangaroo escape
+// optimization framework for engineering optimization and UAV path
+// planning" (2609.14249): a hybrid crossover-based framework that pairs a
+// Levy long-jump crossover strategy (global exploration - the kangaroo's
+// escape jump) with a horizontal-vertical crossover strategy (information
+// exchange and local refinement), validated on CEC2022 with Wilcoxon and
+// Friedman tests. The abstract names the strategies without formulas, so
+// this is a mechanism-level adaptation with four registered deviations:
+//   1. LEVY LONG-JUMP ESCAPE -> with probability levy_prob the draw takes a
+//      heavy-tailed step s = u^(-1/beta) (u uniform, capped at step_cap)
+//      times a base radius - the kangaroo's escape jump (the FHZ Levy
+//      precedent: heavy-tailed step sizes carry a fixed precision floor).
+//   2. HORIZONTAL CROSSOVER (information exchange) -> per-dimension
+//      arithmetic blending between the agent and a random peer (the BLX
+//      precedent): cand[d] = x[d] + u * (peer[d] - x[d]).
+//   3. VERTICAL CROSSOVER (local refinement) -> a DE-style best-pull
+//      difference move: cand = x + F * (best - x) + F * (x_b - x_c) (the
+//      DE/BSO differential precedent, registered as combination source).
+//   4. CHANNEL SCHEDULE -> each draw picks escape (levy_prob), horizontal
+//      or vertical by a round-parity split (the paper reports no schedule;
+//      parity keeps the two crossover families budget-balanced).
+//
+// Why this candidate (Phase 0 literature re-survey; the only candidate
+// after three keyword angles - bio-inspired, swarm+continuous, math.OC):
+// the registry's Levy precedent (FHZ) carries a fixed precision floor, and
+// the crossover operators are GA/DE-family variants - the expected profile
+// is a clause-4 combination registration unless the escape/refinement
+// split shows a distinct advantage in the probe. The paper's own CEC2022
+// statistical validation gives a fair prior, but every component mechanism
+// is already registered.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per kangaroo, per-draw guard.
+//   E2: per-round channel draw (escape / horizontal / vertical), one per
+//       kangaroo per round, per-draw guard.
+
+///|
+pub struct KesConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Number of kangaroos.
+  population_size : Int32
+  /// Probability of the Levy escape jump per draw.
+  levy_prob : Double
+  /// Levy tail exponent (heavier tail for smaller beta).
+  beta : Double
+  /// Cap on the heavy-tail step multiplier.
+  step_cap : Double
+  /// Best-pull and difference weight of the vertical crossover.
+  cross_force : Double
+  /// Base step of the escape jump as a fraction of the domain width.
+  jump_ratio : Double
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, levy_prob outside [0, 1] -> 0.3, beta
+/// outside [1.01, 3.0] -> 1.5, step_cap <= 1.0 -> 10.0, cross_force
+/// outside (0, 2] -> 0.5, jump_ratio outside (0, 1] -> 0.05.
+pub fn make_kes_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  levy_prob : Double,
+  beta : Double,
+  step_cap : Double,
+  cross_force : Double,
+  jump_ratio : Double,
+) -> KesConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_levy = if levy_prob >= 0.0 && levy_prob <= 1.0 {
+    levy_prob
+  } else {
+    0.3
+  }
+  let safe_beta = if beta >= 1.01 && beta <= 3.0 { beta } else { 1.5 }
+  let safe_cap = if step_cap > 1.0 { step_cap } else { 10.0 }
+  let safe_force = if cross_force > 0.0 && cross_force <= 2.0 {
+    cross_force
+  } else {
+    0.5
+  }
+  let safe_jump = if jump_ratio > 0.0 && jump_ratio <= 1.0 {
+    jump_ratio
+  } else {
+    0.05
+  }
+  KesConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    levy_prob: safe_levy,
+    beta: safe_beta,
+    step_cap: safe_cap,
+    cross_force: safe_force,
+    jump_ratio: safe_jump,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), escape probability 0.3, Levy tail
+/// beta 1.5, step cap 10, crossover force 0.5, jump base 0.05 of the
+/// width.
+pub fn make_kes_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> KesConfig {
+  make_kes_config(
+    max_evaluations, dimension, bounds, 25, 0.3, 1.5, 10.0, 0.5, 0.05,
+  )
+}
+
+///|
+/// Kangaroo Escape Optimization search: a crossover-paired swarm. Each draw
+/// takes either a heavy-tailed Levy escape jump (global exploration), a
+/// horizontal arithmetic blend with a random peer (information exchange),
+/// or a vertical best-pull difference move (local refinement). Purely
+/// greedy acceptance; the incumbent best spans all channels.
+pub fn kangaroo_escape_search(
+  config : KesConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let levy_prob = config.levy_prob
+  let beta = config.beta
+  let step_cap = config.step_cap
+  let cross_force = config.cross_force
+  let jump_ratio = config.jump_ratio
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  let mut round = 0
+  // ---- Main loop ----
+  while evaluations < max_evals {
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      // pick two distinct peers (excluding the agent itself)
+      let mut a = (RNG::next(rng) * n_pop.to_double()).to_int()
+      if a >= n_pop {
+        a = n_pop - 1
+      }
+      let mut b = (RNG::next(rng) * n_pop.to_double()).to_int()
+      if b >= n_pop {
+        b = n_pop - 1
+      }
+      let r = RNG::next(rng)
+      let candidate : Array[Double] = []
+      if r < levy_prob {
+        // ESCAPE: heavy-tailed Levy jump. s = u^(-1/beta) in [1, step_cap].
+        let u = RNG::next(rng)
+        let s = if u > 1.0e-12 {
+          let raw = @math.pow(u, -1.0 / beta)
+          if raw > step_cap {
+            step_cap
+          } else {
+            raw
+          }
+        } else {
+          step_cap
+        }
+        let step = s * jump_ratio * full_width
+        for d in 0..<dim {
+          let u2 = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[j][d] + u2 * step))
+        }
+      } else if round % 2 == 0 {
+        // HORIZONTAL CROSSOVER: per-dimension arithmetic blend with a peer.
+        for d in 0..<dim {
+          let u = RNG::next(rng)
+          let blended = pop_x[j][d] + u * (pop_x[a][d] - pop_x[j][d])
+          candidate.push(bounds.clamp(blended))
+        }
+      } else {
+        // VERTICAL CROSSOVER: best-pull difference move (local refinement).
+        for d in 0..<dim {
+          let moved = pop_x[j][d] +
+            cross_force * (best[d] - pop_x[j][d]) +
+            cross_force * (pop_x[a][d] - pop_x[b][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+    round = round + 1
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
