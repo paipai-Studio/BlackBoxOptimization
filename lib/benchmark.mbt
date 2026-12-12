@@ -3019,6 +3019,16 @@ pub fn default_algorithms() -> Array[AlgoEntry] {
       virus_diffusion_search(make_vdo_default_config(e, d, b), f, r)
     },
   })
+  entries.push(AlgoEntry::{
+    name: "Improved Educational Competition Optimizer",
+    run: (e, d, b, r, f) => {
+      improved_educational_competition_search(
+        make_ieco_default_config(e, d, b),
+        f,
+        r,
+      )
+    },
+  })
   entries
 }
 

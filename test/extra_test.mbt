@@ -1759,6 +1759,15 @@ fn edge_algos() -> Array[EdgeAlgo] {
         )
       },
     },
+    EdgeAlgo::{
+      run: fn(budget, dim, bounds, rng, f) {
+        @lib.improved_educational_competition_search(
+          @lib.make_ieco_default_config(budget, dim, bounds),
+          f,
+          rng,
+        )
+      },
+    },
   ]
 }
 
@@ -15092,6 +15101,415 @@ test "VDO: L7 stress (d=30 B=2000 completes with exact accounting)" {
   }
   let r = @lib.virus_diffusion_search(
     @lib.make_vdo_default_config(2000, 30, bounds),
+    f,
+    @lib.make_rng(21.0),
+  )
+  assert_true(calls.val == r.evaluations)
+  assert_true(calls.val == 2000)
+  assert_true(r.best_value.is_finite() && r.best_value >= 0.0)
+  assert_true(r.best_solution.length() == 30)
+}
+
+// ===== IECO: Improved Educational Competition Optimizer (第四十三轮，文献路线
+// 第二十二轮) =====
+//
+// 来源：arxiv 2509.09552 "An improved educational competition optimizer with
+// multi-covariance learning operators" 摘要适配（VDO 轮登记的备选候选免调
+// 研落地；摘要无公式，五处偏差登记：竞争分层=排名三等分层信用分配/教师
+// 算子=向 best 比例拉动+精英层自身对角协方差噪声/同伴竞争算子=DE 式差分
+// （组合来源登记）/探索算子=全体对角协方差即时统计（无矩阵分解，异于
+// CMA-ES 累积演化路径）/淘汰重初始化=bottom 层 stall 5 轮全域重置评估）。
+//
+// **探针迭代实录（两轮结构修复，本轮最大教训）**：
+// - 初版（探索绑最差层+精修绑最优层）：全面溃败——vs TLBO ~1/20、vs DDS
+//   ~3/20、Sph d=10 med 0.114 vs TLBO 4.5e-9。
+// - 修复一（分层协方差：teacher 用 top 层自身散布）：方向冲突（Ras 改善
+//   2.5 倍/Sph 劣化 4 倍）——非根因。
+// - 修复二（**反转分层**：探索绑最优层"强者探索"+收敛绑最差层"差者向
+//   师"）：决定性改善——Sph d=10 0.0082（14 倍）/Gri d=10 46 倍 succ 9/10/
+//   Ack d=10 9 倍/Ros d=10 2 倍。**分层-通道配对的方向性是决定性设计变
+//   量**：探索应从强执行（强个体探索步落在有希望区域邻域），弱个体探索
+//   步是噪声游走（差分步长家族"探索质量=执行者质量"教训的分层版）。
+//
+// 探针判定（build.md 0.6 条款 1，正面结果）：vs RS 20/20 全胜；**vs DDS
+// holdout 6/8 cell ≥4/5**（AckStd d=10/30 med 2.49/4.16 对 DDS/MRS 5/5×4
+// —— DDS/MRS 大域聚集 19.0-19.5 被打破、Ros d=30 4/5、Sph d=5 5/5、Gri
+// d=10 4/5 med 8.1e-4、Ack d=10 4/5）；Gri 全维优势区（d=10 succ 9/10 对
+// DDS/MRS 调参 420 倍、d=20/30 对 DDS/MRS/CD 调参 9-24 倍但 d=20 holdout
+// 不稳 2/5 不断言）；GriStd d=30 1.32 vs MRS 40.8（31 倍）。
+// 反例（固化）：**TLBO 教育内卷 0/8 holdout 全败**（确定性教师收敛在教育
+// 隐喻家族内碾压一切分层/协方差设计——AVLA 轮"确定性收敛>随机化学习"第
+// 八次复现）、Ras 全维 vs DDS 0/5（密集局部最优差分竞争无收敛通道）、
+// Gri d=20 holdout 2/5（DDS 在 holdout seeds 自打破）、Sph 中高维败 width
+// 族/VDO（统计 spread 收缩深度=种群轮数上限）、低预算 B=200 败 DDS 10/10
+// （强者探索早期耗散）。
+// 机理（三条）：①**分层-通道配对方向性决定成败**（配对错=负价值、配对
+// 对=正价值——分层信用分配的本质是执行者质量过滤，通道本身全是注册表
+// 既有机制）②**教育内卷不可回避**——TLBO 确定性收敛是教育隐喻家族绝对
+// 上界，任何教育隐喻新设计必须以 TLBO 为内卷基线对照（本轮 IECO 全败于
+// TLBO 但保留对 DDS/MRS 的真实优势区）③**倒 U 参数**：teacher_pull=0.6
+// 与 elim_stall=5 峰值（bottom 层收敛-多样性平衡——太弱不收拢 spread 漂
+// 移、太强塌缩探索早死；重置太快打断统计、太慢游走污染）；peer_force/
+// spread_floor 扫描逐位相同（"强信号主导"第八例）。
+// 默认参数：pop25/pf0.5/**tp0.6**/**estall5**（均倒 U 峰值）/sfr1e-12/
+// sdec1.0。holdout seeds 9001-9005 与调参 seeds 分离。
+// 流程教训：行级 python 交换脚本锚点（"PEER-COMPETITION..."）匹配到文件
+// 头注释区，行号范围错切导致文件结构损坏——git checkout 恢复后用 Edit
+// 小块精确替换重做；**分层交换类实验必须用 Edit 小块或 tmp 文件先改后
+// 追加，禁止全文件行级重排**。
+
+///|
+test "IECO: registry entry exists, matches direct call, deterministic" {
+  let entries = @lib.default_algorithms()
+  let mut found = -1
+  for i in 0..<entries.length() {
+    if entries[i].name == "Improved Educational Competition Optimizer" {
+      found = i
+    }
+  }
+  assert_true(found >= 0)
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let budget = 400
+  let dim = 7
+  let entry_result = (entries[found].run)(
+    budget,
+    dim,
+    bounds,
+    @lib.make_rng(123.0),
+    @lib.sphere_function,
+  )
+  let direct_result = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  // 注册表是默认参数唯一来源：同 seed 逐位一致
+  assert_true(entry_result.evaluations == direct_result.evaluations)
+  assert_true(entry_result.best_value == direct_result.best_value)
+  assert_true(entry_result.evaluations == budget)
+  // 确定性：同 seed 重跑逐位一致
+  let repeat_result = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(budget, dim, bounds),
+    @lib.sphere_function,
+    @lib.make_rng(123.0),
+  )
+  assert_true(repeat_result.best_value == direct_result.best_value)
+  for i in 0..<dim {
+    assert_true(
+      repeat_result.best_solution[i] == direct_result.best_solution[i],
+    )
+  }
+  // 兜底断言：非法参数落回默认
+  let fallback = @lib.make_ieco_config(
+    100, 3, bounds, 0, -1.0, 0.0, 0.5, 2.0, 0,
+  )
+  assert_true(fallback.population_size == 25)
+  assert_true(fallback.peer_force == 0.5)
+  assert_true(fallback.teacher_pull == 0.6)
+  assert_true(fallback.spread_floor_ratio == 1.0e-12)
+  assert_true(fallback.spread_decay == 1.0)
+  assert_true(fallback.elim_stall == 5)
+}
+
+///|
+test "IECO: legal bounds keep solutions in domain, degenerate/reverse safe" {
+  let bounds = @lib.make_bounds(-2.0, 3.0)
+  let r = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(300, 6, bounds),
+    @lib.ackley_function,
+    @lib.make_rng(7.0),
+  )
+  assert_true(r.best_solution.length() == 6)
+  assert_true(r.evaluations == 300)
+  for i in 0..<6 {
+    assert_true(r.best_solution[i] >= -2.0 && r.best_solution[i] <= 3.0)
+    assert_true(r.best_solution[i].is_finite())
+  }
+  assert_true(r.best_value.is_finite())
+  // 退化 bounds（max == min）：安全返回
+  let deg = @lib.make_bounds(2.0, 2.0)
+  let rd = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(60, 3, deg),
+    @lib.sphere_function,
+    @lib.make_rng(2.0),
+  )
+  assert_true(rd.best_value.is_finite() && rd.evaluations == 60)
+  for i in 0..<3 {
+    assert_true(rd.best_solution[i] >= 2.0 && rd.best_solution[i] <= 2.0)
+  }
+  // 反向 bounds：只检查有限性、预算与终止性
+  let rev = @lib.make_bounds(5.0, -5.0)
+  let rv = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(40, 3, rev),
+    @lib.sphere_function,
+    @lib.make_rng(3.0),
+  )
+  assert_true(rv.best_value.is_finite() && rv.evaluations == 40)
+  for i in 0..<3 {
+    assert_true(rv.best_solution[i].is_finite())
+  }
+}
+
+///|
+test "IECO: budget boundary counts (1/2/3/24/25/26/49/50/299/300)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // 预算跨越 pop=25 的初始化裁剪临界（n = min(pop, budget)）
+  for budget in [1, 2, 3, 24, 25, 26, 49, 50, 299, 300] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(budget, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == r.evaluations)
+    assert_true(calls.val <= budget)
+    assert_true(r.best_value.is_finite())
+    assert_true(r.best_solution.length() == 4)
+    for i in 0..<4 {
+      assert_true(r.best_solution[i] >= -5.0 && r.best_solution[i] <= 5.0)
+    }
+  }
+  // budget=0/-1：哨兵、空解、0 次调用
+  for bad in [0, -1] {
+    let calls = Ref(0)
+    let f = fn(x : Array[Double]) {
+      calls.val = calls.val + 1
+      @lib.sphere_function(x)
+    }
+    let r = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(bad, 4, bounds),
+      f,
+      @lib.make_rng(11.0),
+    )
+    assert_true(calls.val == 0 && r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+  // dim=0/-1：不崩溃、0 次调用
+  for bad_dim in [0, -1] {
+    let r = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(100, bad_dim, bounds),
+      @lib.sphere_function,
+      @lib.make_rng(11.0),
+    )
+    assert_true(r.evaluations == 0)
+    assert_true(r.best_value == 1.0e308)
+    assert_true(r.best_solution.length() == 0)
+  }
+}
+
+///|
+test "IECO: L4 - budget=1 exact init draw, elimination cycle with guard" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  // E1：budget=1 恰好一次初始评估，不进入主循环
+  let calls1 = Ref(0)
+  let f1 = fn(x : Array[Double]) {
+    calls1.val = calls1.val + 1
+    @lib.sphere_function(x)
+  }
+  let r1 = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(1, 3, bounds),
+    f1,
+    @lib.make_rng(5.0),
+  )
+  assert_true(calls1.val == 1 && r1.evaluations == 1)
+  assert_true(r1.best_value.is_finite())
+  assert_true(r1.best_solution.length() == 3)
+  // E3：elim_stall=1（bottom 层一次未改进即淘汰重置）——重置评估受守卫，
+  // 计数一致、预算精确花满、无死循环。
+  let calls2 = Ref(0)
+  let f2 = fn(x : Array[Double]) {
+    calls2.val = calls2.val + 1
+    @lib.sphere_function(x)
+  }
+  let r2 = @lib.improved_educational_competition_search(
+    @lib.make_ieco_config(200, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 1),
+    f2,
+    @lib.make_rng(6.0),
+  )
+  assert_true(calls2.val == r2.evaluations)
+  assert_true(calls2.val == 200)
+  assert_true(r2.best_value.is_finite())
+  for i in 0..<3 {
+    assert_true(r2.best_solution[i].is_finite())
+    assert_true(r2.best_solution[i] >= -5.0 && r2.best_solution[i] <= 5.0)
+  }
+  // elim_stall=10 慢淘汰路径：预算仍精确花满（重置是合法路径不泄漏）
+  let calls3 = Ref(0)
+  let f3 = fn(x : Array[Double]) {
+    calls3.val = calls3.val + 1
+    @lib.sphere_function(x)
+  }
+  let r3 = @lib.improved_educational_competition_search(
+    @lib.make_ieco_config(300, 3, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 10),
+    f3,
+    @lib.make_rng(8.0),
+  )
+  assert_true(calls3.val == r3.evaluations)
+  assert_true(calls3.val <= 300)
+  assert_true(r3.best_value.is_finite())
+}
+
+///|
+test "IECO: L5 advantage cells - AckStd wide + Gri break + Ros (holdout)" {
+  // holdout seeds 9001-9005（未参与调参），探针 vs DDS 5/5+5/5+4/5+4/5
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let ackstd = @lib.make_bounds(-32.768, 32.768)
+  // AckStd d=10 B=2000：IECO med 2.49 vs DDS 19.0（DDS 大域聚集被打破）
+  let mut astd10 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(2000, 10, ackstd, 1.0),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < d.best_value {
+      astd10 = astd10 + 1
+    }
+  }
+  assert_true(astd10 >= 4)
+  // AckStd d=30 B=6000：IECO med 4.16 vs DDS 19.4
+  let mut astd30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(6000, 30, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(6000, 30, ackstd, 1.0),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < d.best_value {
+      astd30 = astd30 + 1
+    }
+  }
+  assert_true(astd30 >= 4)
+  // Gri d=10 B=2000：IECO med 8.1e-4 vs DDS 1.2e-3 / MRS 0.041
+  let mut gri10 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let m = @lib.multi_resolution_shrinking_search(
+      @lib.make_mrs_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < m.best_value {
+      gri10 = gri10 + 1
+    }
+  }
+  assert_true(gri10 >= 3)
+  // Ros d=30 B=6000：IECO med 57.9 vs DDS 84.0 / MRS 105.8
+  let mut ros30 = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(6000, 30, b5),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(6000, 30, b5, 1.0),
+      @lib.rosenbrock_function,
+      @lib.make_rng(seed),
+    )
+    if v.best_value < d.best_value {
+      ros30 = ros30 + 1
+    }
+  }
+  assert_true(ros30 >= 3)
+}
+
+///|
+test "IECO: L6 counter-examples - TLBO dominance + Ras differential void" {
+  // holdout seeds 9001-9005：TLBO 教育内卷 0/8 全败（确定性教师收敛是教
+  // 育隐喻家族绝对上界）；Ras 差分竞争无收敛通道 vs DDS 0/5。反例是适用
+  // 边界，不是待修复 bug。
+  let b5 = @lib.make_bounds(-5.0, 5.0)
+  let ackstd = @lib.make_bounds(-32.768, 32.768)
+  let mut gri_tlbo = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b5),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    let t = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, b5, 25),
+      @lib.griewank_function,
+      @lib.make_rng(seed),
+    )
+    if t.best_value < v.best_value {
+      gri_tlbo = gri_tlbo + 1
+    }
+  }
+  assert_true(gri_tlbo >= 4)
+  let mut astd_tlbo = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, ackstd),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    let t = @lib.teaching_learning_based_optimization(
+      @lib.make_tlbo_config(2000, 10, ackstd, 25),
+      @lib.ackley_function,
+      @lib.make_rng(seed),
+    )
+    if t.best_value < v.best_value {
+      astd_tlbo = astd_tlbo + 1
+    }
+  }
+  assert_true(astd_tlbo >= 4)
+  let mut ras_dds = 0
+  for s in 0..<5 {
+    let seed = (9001 + s).to_double()
+    let v = @lib.improved_educational_competition_search(
+      @lib.make_ieco_default_config(2000, 10, b5),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    let d = @lib.dds(
+      @lib.make_dds_config(2000, 10, b5, 1.0),
+      @lib.rastrigin_function,
+      @lib.make_rng(seed),
+    )
+    if d.best_value < v.best_value {
+      ras_dds = ras_dds + 1
+    }
+  }
+  assert_true(ras_dds >= 4)
+}
+
+///|
+test "IECO: L7 stress (d=30 B=2000 completes with exact accounting)" {
+  let bounds = @lib.make_bounds(-5.0, 5.0)
+  let calls = Ref(0)
+  let f = fn(x : Array[Double]) {
+    calls.val = calls.val + 1
+    @lib.rastrigin_function(x)
+  }
+  let r = @lib.improved_educational_competition_search(
+    @lib.make_ieco_default_config(2000, 30, bounds),
     f,
     @lib.make_rng(21.0),
   )

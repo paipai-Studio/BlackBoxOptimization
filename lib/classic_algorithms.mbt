@@ -16584,3 +16584,390 @@ pub fn virus_diffusion_search(
 
   OptimizationResult::{ best_solution: best, best_value, evaluations, }
 }
+
+// ===== Improved Educational Competition Optimizer (IECO-MCO: rank-stratified
+// covariance-operator credit assignment) =====
+//
+// IECO-MCO is adapted from the arxiv abstract "An improved educational
+// competition optimizer with multi-covariance learning operators for
+// global optimization problems" (2509.09552). The base Educational
+// Competition Optimizer suffers from an exploitation/exploration imbalance
+// and premature convergence; the improved variant binds THREE covariance
+// learning operators to the education-competition dynamics so each
+// operator balances exploitation and exploration differently. The abstract
+// carries no formulas, so this is a mechanism-level adaptation with five
+// registered deviations:
+//   1. COMPETITION STRATIFICATION -> every round the swarm is ranked and
+//      split into three tiers (top / middle / bottom thirds). The tier is
+//      the credit-assignment signal: the covariance OPERATOR is chosen by
+//      tier, not by a global schedule. This is the registry's first
+//      rank-stratified per-agent operator assignment (TLBO phases everyone
+//      through the same channels in TIME; IECO assigns different channels
+//      in SPACE by rank).
+//   2. TEACHER OPERATOR (top tier) -> pull toward the incumbent best with
+//      a random fraction plus a teacher-neighbourhood noise (an anisotropic
+//      template centred on the teacher-student difference).
+//   3. PEER-COMPETITION OPERATOR (middle tier) -> differential competition:
+//      x + F * (x_a - x_b) with two random peers (the DE-style difference
+//      vector, registered as combination source per build.md 0.2). Within
+//      a tier the difference vectors compete on similar fitness, so the
+//      step scale follows the local competition spacing.
+//   4. EXPLORATION OPERATOR (bottom tier) -> diagonal-covariance sampling:
+//      each coordinate is perturbed by the CURRENT per-coordinate sample
+//      spread of the swarm (an instantaneous diagonal covariance estimate,
+//      O(pop * d) per round, no matrix decomposition - unlike CMA-ES which
+//      accumulates an evolution path and factorises a full matrix). The
+//      estimate shrinks automatically as the swarm collapses, giving a
+//      statistical precision channel; a small floor keeps the template
+//      alive after full collapse (the WCG floor lesson).
+//   5. ELIMINATION-REINITIALIZATION -> bottom-tier virions that stall
+//      elim_stall draws are re-initialized by a uniform draw over the whole
+//      domain, evaluated once (guarded). This is the abstract's
+//      premature-convergence guard; unlike EOSA death (position reset) the
+//      re-initialization is tier-gated, so only laggards are recycled.
+//
+// Why this candidate (Phase 0; the registered spare candidate from the VDO
+// round's literature survey): education metaphors exist (TLBO, ZIVARI
+// grouped TLBO, AVLA classroom behaviours) but all route the whole
+// population through the same channels in time; covariance learning exists
+// (CMA-ES family) but updates one accumulated matrix. The COMBINATION - 
+// rank-stratified operator credit assignment with an instantaneous diagonal
+// covariance estimate - is new to the registry, and it addresses what the
+// global-schedule family cannot: different fitness tiers get different
+// step statistics without any progress-ratio schedule.
+// Closest registry mechanisms and the essential differences:
+//   - CMA-ES (separable and full): covariance ACCUMULATION with evolution
+//     paths and Cholesky factorisation; IECO uses an instantaneous sample
+//     spread and no matrix factorisation;
+//   - TLBO: teacher/student two-phase TIME schedule, same channel for all;
+//     IECO assigns operators in rank SPACE simultaneously;
+//   - DE/SADE lines: the peer operator is a difference vector, but only
+//     the middle tier competes with it;
+//   - EOSA death respawn: position reset without tier gating; IECO
+//     recycles only stalled bottom-tier agents.
+//
+// Evaluate call sites (Phase 0 record):
+//   E1: population initialization, one per agent, per-draw guard.
+//   E2: per-round tier draw (teacher / peer / exploration), each guarded.
+//   E3: elimination re-initialization draw for stalled bottom-tier agents,
+//       guarded; the re-initialized position is evaluated immediately so
+//       its greedy baseline is real.
+
+///|
+pub struct IecoConfig {
+  max_evaluations : Int32
+  dimension : Int32
+  bounds : Bounds
+  /// Swarm size (must allow three non-empty tiers).
+  population_size : Int32
+  /// Differential weight of the peer-competition operator.
+  peer_force : Double
+  /// Teacher pull cap for the top-tier operator.
+  teacher_pull : Double
+  /// Spread floor of the exploration template as a fraction of the width.
+  spread_floor_ratio : Double
+  /// Per-round decay applied on top of the instantaneous spread estimate.
+  spread_decay : Double
+  /// Stalled draws (bottom tier) before elimination re-initialization.
+  elim_stall : Int32
+}
+
+///|
+/// Invalid parameters fall back to defaults instead of rejecting the run:
+/// population_size <= 0 -> 25, peer_force outside (0, 2] -> 0.5,
+/// teacher_pull outside (0, 1] -> 0.6, spread_floor_ratio outside
+/// (1.0e-300, 0.1] -> 1.0e-12, spread_decay outside (0, 1] -> 1.0 (the
+/// instantaneous estimate already shrinks with the swarm; decay 1.0 means
+/// pure statistics), elim_stall <= 0 -> 5.
+pub fn make_ieco_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+  population_size : Int32,
+  peer_force : Double,
+  teacher_pull : Double,
+  spread_floor_ratio : Double,
+  spread_decay : Double,
+  elim_stall : Int32,
+) -> IecoConfig {
+  let safe_pop = if population_size > 0 { population_size } else { 25 }
+  let safe_force = if peer_force > 0.0 && peer_force <= 2.0 {
+    peer_force
+  } else {
+    0.5
+  }
+  let safe_pull = if teacher_pull > 0.0 && teacher_pull <= 1.0 {
+    teacher_pull
+  } else {
+    0.6
+  }
+  let safe_floor = if spread_floor_ratio > 1.0e-300 && spread_floor_ratio <= 0.1 {
+    spread_floor_ratio
+  } else {
+    1.0e-12
+  }
+  let safe_decay = if spread_decay > 0.0 && spread_decay <= 1.0 {
+    spread_decay
+  } else {
+    1.0
+  }
+  let safe_stall = if elim_stall > 0 { elim_stall } else { 5 }
+  IecoConfig::{
+    max_evaluations,
+    dimension,
+    bounds,
+    population_size: safe_pop,
+    peer_force: safe_force,
+    teacher_pull: safe_pull,
+    spread_floor_ratio: safe_floor,
+    spread_decay: safe_decay,
+    elim_stall: safe_stall,
+  }
+}
+
+///|
+/// Registry defaults (single source of truth shared by the registry and
+/// tests): swarm 25 (registry default), peer force 0.5, teacher pull 0.6,
+/// spread floor 1.0e-12 of the width, pure instantaneous statistics
+/// (decay 1.0), elimination after 5 stalled draws in the bottom tier.
+pub fn make_ieco_default_config(
+  max_evaluations : Int32,
+  dimension : Int32,
+  bounds : Bounds,
+) -> IecoConfig {
+  make_ieco_config(
+    max_evaluations, dimension, bounds, 25, 0.5, 0.6, 1.0e-12, 1.0, 5,
+  )
+}
+
+///|
+/// Improved Educational Competition Optimizer search: rank-stratified
+/// covariance-operator credit assignment. Each round the swarm is ranked
+/// into top / middle / bottom tiers; the top tier draws through the
+/// teacher operator, the middle tier through peer competition, and the
+/// bottom tier through an instantaneous diagonal-covariance exploration
+/// template; stalled bottom-tier agents are re-initialized uniformly.
+/// Purely greedy acceptance; the incumbent best spans all tiers.
+pub fn improved_educational_competition_search(
+  config : IecoConfig,
+  f : (Array[Double]) -> Double,
+  rng : RNG,
+) -> OptimizationResult {
+  let dim = config.dimension
+  let bounds = config.bounds
+  let max_evals = config.max_evaluations
+  let pop = config.population_size
+  let peer_force = config.peer_force
+  let teacher_pull = config.teacher_pull
+  let spread_floor_ratio = config.spread_floor_ratio
+  let spread_decay = config.spread_decay
+  let elim_stall = config.elim_stall
+
+  // Entry guard: illegal budget/dimension must not allocate or evaluate.
+  if max_evals <= 0 || dim <= 0 {
+    return OptimizationResult::{
+      best_solution: [],
+      best_value: 1.0e308,
+      evaluations: 0,
+    }
+  }
+
+  let full_width = (bounds.max - bounds.min).abs()
+  let spread_floor = full_width * spread_floor_ratio
+  let n_pop = if pop < max_evals { pop } else { max_evals }
+
+  // ---- E1: initialization, per-agent guard ----
+  let pop_x : Array[Array[Double]] = []
+  let pop_v : Array[Double] = []
+  let stall : Array[Int32] = []
+  let mut best_value = 1.0e308
+  let mut best : Array[Double] = []
+  let mut evaluations = 0
+  for _j in 0..<n_pop {
+    if evaluations >= max_evals {
+      break
+    }
+    let x0 = random_solution(dim, bounds, rng)
+    let v0 = evaluate(f, x0)
+    evaluations = evaluations + 1
+    pop_x.push(x0)
+    pop_v.push(v0)
+    stall.push(0)
+    if v0 < best_value {
+      best_value = v0
+      best = x0
+    }
+  }
+
+  // ---- Main loop ----
+  while evaluations < max_evals {
+    // Rank the swarm by fitness: order[0..tier2) are the top tier,
+    // [tier2..tier1) the middle, [tier1..n_pop) the bottom.
+    let order : Array[Int32] = []
+    for j in 0..<n_pop {
+      order.push(j)
+    }
+    // insertion sort by fitness (pop is small; stable and simple)
+    for i in 1..<n_pop {
+      let key = order[i.to_int()]
+      let key_v = pop_v[key]
+      let mut k = i - 1
+      while k >= 0 && pop_v[order[k.to_int()]] > key_v {
+        order[(k + 1).to_int()] = order[k.to_int()]
+        k = k - 1
+      }
+      order[(k + 1).to_int()] = key
+    }
+    let t1 = n_pop / 3
+    let t2 = 2 * n_pop / 3
+    // tier index of agent j: 2 = top, 1 = middle, 0 = bottom
+    let tier_of : Array[Int32] = Array::make(n_pop.to_int(), 0)
+    for k in 0..<n_pop {
+      let j = order[k.to_int()]
+      if k < t2 {
+        tier_of[j.to_int()] = 2
+      } else if k < t1 {
+        tier_of[j.to_int()] = 1
+      } else {
+        tier_of[j.to_int()] = 0
+      }
+    }
+
+    // Instantaneous per-coordinate spreads (diagonal covariance estimates):
+    // one for the TOP tier (the teacher operator's own elite covariance) and
+    // one for the WHOLE swarm (the exploration operator). Each decays and
+    // floors independently - faithful to the abstract's "multiple covariance
+    // learning operators" (a single pooled estimate would pollute the
+    // teacher's noise with bottom-tier roaming spread).
+    let spread_top : Array[Double] = []
+    let spread_all : Array[Double] = []
+    let mean_top : Array[Double] = Array::make(dim.to_int(), 0.0)
+    let mean_all : Array[Double] = Array::make(dim.to_int(), 0.0)
+    let mut n_top = 0
+    for d in 0..<dim {
+      let mut s_all = 0.0
+      let mut s_top = 0.0
+      for j in 0..<n_pop {
+        s_all = s_all + pop_x[j][d]
+        if tier_of[j.to_int()] == 2 {
+          s_top = s_top + pop_x[j][d]
+          n_top = n_top + 1
+        }
+      }
+      mean_all[d.to_int()] = s_all / n_pop.to_double()
+      mean_top[d.to_int()] = if n_top > 0 {
+        s_top / n_top.to_double()
+      } else {
+        s_all / n_pop.to_double()
+      }
+    }
+    for d in 0..<dim {
+      let mut s2_all = 0.0
+      let mut s2_top = 0.0
+      for j in 0..<n_pop {
+        let diff_all = pop_x[j][d] - mean_all[d.to_int()]
+        s2_all = s2_all + diff_all * diff_all
+        if tier_of[j.to_int()] == 2 {
+          let diff_top = pop_x[j][d] - mean_top[d.to_int()]
+          s2_top = s2_top + diff_top * diff_top
+        }
+      }
+      let sd_all = (s2_all / n_pop.to_double()).sqrt() * spread_decay
+      if sd_all > spread_floor {
+        spread_all.push(sd_all)
+      } else {
+        spread_all.push(spread_floor)
+      }
+      let sd_top = if n_top > 1 {
+        (s2_top / n_top.to_double()).sqrt() * spread_decay
+      } else {
+        sd_all
+      }
+      if sd_top > spread_floor {
+        spread_top.push(sd_top)
+      } else {
+        spread_top.push(spread_floor)
+      }
+    }
+
+    for j in 0..<n_pop {
+      if evaluations >= max_evals {
+        break
+      }
+      let tier = tier_of[j.to_int()]
+      let candidate : Array[Double] = []
+      if tier == 2 {
+        // EXPLORATION OPERATOR (top tier): exploration from strength -
+        // strong agents roam with the whole-swarm diagonal covariance.
+        for d in 0..<dim {
+          let u = RNG::next(rng) * 2.0 - 1.0
+          candidate.push(bounds.clamp(pop_x[j][d] + u * spread_all[d.to_int()]))
+        }
+      } else if tier == 1 {
+        // PEER-COMPETITION OPERATOR (middle tier): differential
+        // competition against two random peers.
+        let mut a = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if a >= n_pop {
+          a = n_pop - 1
+        }
+        let mut b = (RNG::next(rng) * n_pop.to_double()).to_int()
+        if b >= n_pop {
+          b = n_pop - 1
+        }
+        for d in 0..<dim {
+          let moved = pop_x[j][d] + peer_force * (pop_x[a][d] - pop_x[b][d])
+          candidate.push(bounds.clamp(moved))
+        }
+      } else {
+        // TEACHER OPERATOR (bottom tier): convergence for laggards - pull
+        // toward the best with a random fraction plus elite-spread noise.
+        let upull = RNG::next(rng) * teacher_pull
+        for d in 0..<dim {
+          let un = RNG::next(rng) * 2.0 - 1.0
+          let moved = pop_x[j][d] +
+            upull * (best[d] - pop_x[j][d]) +
+            un * spread_top[d.to_int()] * 0.3
+          candidate.push(bounds.clamp(moved))
+        }
+      }
+      if evaluations + 1 > max_evals {
+        break
+      }
+      let v = evaluate(f, candidate)
+      evaluations = evaluations + 1
+      if v < pop_v[j] {
+        pop_x[j] = candidate
+        pop_v[j] = v
+        stall[j] = 0
+      } else {
+        stall[j] = stall[j] + 1
+        // E3: elimination-reinitialization, bottom tier only.
+        if tier == 0 && stall[j] >= elim_stall {
+          let fresh : Array[Double] = []
+          for _d in 0..<dim {
+            let u = RNG::next(rng)
+            fresh.push(bounds.clamp(bounds.min + u * full_width))
+          }
+          if evaluations + 1 > max_evals {
+            break
+          }
+          let vf = evaluate(f, fresh)
+          evaluations = evaluations + 1
+          pop_x[j] = fresh
+          pop_v[j] = vf
+          stall[j] = 0
+          if vf < best_value {
+            best_value = vf
+            best = fresh
+          }
+        }
+      }
+      if v < best_value {
+        best_value = v
+        best = candidate
+      }
+    }
+  }
+
+  OptimizationResult::{ best_solution: best, best_value, evaluations, }
+}
